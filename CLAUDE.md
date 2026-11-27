@@ -22,12 +22,20 @@ Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm ür
 - Log satırları dahil tüm girdi güvenilmezdir: `panic!`/`unwrap` yerine `Result` dön.
 
 ## Aşamalar
-1. access.log oku → `LogKaydi`; en çok 401/403 alan 10 IP (dosya I/O, regex, Result, HashMap)  ← ŞU AN
-2. Brute force dedektörü, zaman penceresi (struct, ownership, chrono)
-3. Injection kalıpları + alarm (trait, modüller)
-4. Canlı takip + SQLite olay kaydı (tokio, async)
-5. DB'den işlem anomalisi, risk skoru
+1. ✅ access.log oku → `LogKaydi`; en çok 401/403 alan 10 IP
+2. ✅ Brute force dedektörü, zaman penceresi
+3. ✅ Injection kalıpları + `Dedektor`/`AlarmKanali` trait'leri
+4. ✅ Canlı takip (`--takip`) + SQLite olay kaydı
+5. DB'den işlem anomalisi, risk skoru  ← SIRADA
 6. Hash zincirli audit log, dashboard (axum)
 
-## Bilinmeyenler (kullanıcıya sor, varsayma)
-Arka uç dili, barındırma yeri, gerçek log formatı, veritabanı türü. İşletim sistemi: Windows (ileride WSL2).
+Guard bitmiş bir proje değil: kullanıcı zamanla yeni güvenlik prosedürleri ve fikirler ekleyecek.
+
+## Test ortamı
+Gerçek site henüz yok. Yanındaki `../portfoy-demo` (axum + SQLite) demo sitesi test hedefi:
+- `logs/access.log` (combined format, `X-Forwarded-For` sadece 127.0.0.1'den kabul edilir)
+- `site.db`: kullanicilar, oturumlar, islemler, giris_denemeleri, sifre_degisiklikleri
+- Aşama 5'te guard bu veritabanını SALT-OKUNUR açacak.
+
+## Bilinmeyenler
+İşletim sistemi: Windows (ileride WSL2). Gerçek site henüz yok; arka uç dili, barındırma ve DB türü belli olunca sor.
