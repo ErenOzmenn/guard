@@ -1,0 +1,7 @@
+[package]
+name = "portfoy-guard"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Bağımlılıklar `cargo add <isim>` ile eklenecek (sürüm elle yazılmaz).
