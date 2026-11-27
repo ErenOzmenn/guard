@@ -4,7 +4,7 @@
 // bir kuyrukta tutarız. Yeni deneme gelince pencereden taşanları baştan atarız.
 // Kuyrukta `esik` kadar deneme kalırsa alarm veririz.
 
-use super::Alarm;
+use super::{Alarm, Dedektor};
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -27,10 +27,16 @@ impl BruteForceDedektoru {
             son_alarm: HashMap::new(),
         }
     }
+}
 
-    /// Bir kaydı işler; eşik aşıldıysa alarm döner.
+impl Dedektor for BruteForceDedektoru {
+    fn ad(&self) -> &'static str {
+        "brute_force"
+    }
+
+    /// Eşik aşıldıysa alarm döner.
     /// Not: kayıtların zaman sırasıyla geldiğini varsayar (nginx logu öyle yazar).
-    pub fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
+    fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
         if kayit.durum != 401 && kayit.durum != 403 {
             return None;
         }

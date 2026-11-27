@@ -1,11 +1,15 @@
 // Log dosyasını oku, satırları parse et, istatistik ve alarmları yazdır.
 
+mod alert;
 mod analiz;
 mod detectors;
 mod parser;
 
+use alert::{AlarmKanali, KonsolKanali};
 use chrono::TimeDelta;
 use detectors::bruteforce::BruteForceDedektoru;
+use detectors::injection::InjectionDedektoru;
+use detectors::Dedektor;
 use parser::{LogKaydi, Parser};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
@@ -30,25 +34,35 @@ fn main() {
         println!("{:>2}. {:<16} {}", sira + 1, ip, adet);
     }
 
+    // Farklı dedektör tipleri, ortak `Dedektor` trait'i sayesinde tek listede.
     // Eşik ve pencere şimdilik sabit; ileride config.rs'ye taşınacak.
-    let mut brute_force = BruteForceDedektoru::new(5, TimeDelta::seconds(60));
+    let mut dedektorler: Vec<Box<dyn Dedektor>> = vec![
+        Box::new(BruteForceDedektoru::new(5, TimeDelta::seconds(60))),
+        Box::new(InjectionDedektoru::new()),
+    ];
+    let mut kanallar: Vec<Box<dyn AlarmKanali>> = vec![Box::new(KonsolKanali)];
+
+    // Her dedektörün kaç alarm ürettiği (dedektorler ile aynı sırada).
+    let mut alarm_sayilari: Vec<usize> = vec![0; dedektorler.len()];
 
     println!("\nAlarmlar:");
-    let mut alarm_sayisi = 0;
     for kayit in &kayitlar {
-        if let Some(alarm) = brute_force.isle(kayit) {
-            alarm_sayisi += 1;
-            println!(
-                "[{}] {} {:<16} {}",
-                alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
-                alarm.tur,
-                alarm.ip,
-                alarm.aciklama
-            );
+        for (sira, dedektor) in dedektorler.iter_mut().enumerate() {
+            if let Some(alarm) = dedektor.isle(kayit) {
+                alarm_sayilari[sira] += 1;
+                for kanal in kanallar.iter_mut() {
+                    // Bir kanal başarısız olursa diğerleri yine denensin; program durmasın.
+                    if let Err(hata) = kanal.gonder(&alarm) {
+                        eprintln!("Uyarı: alarm gönderilemedi: {hata}");
+                    }
+                }
+            }
         }
     }
-    if alarm_sayisi == 0 {
-        println!("(yok)");
+
+    println!("\nÖzet:");
+    for (dedektor, adet) in dedektorler.iter().zip(&alarm_sayilari) {
+        println!("  {:<12} {} alarm", dedektor.ad(), adet);
     }
 }
 
