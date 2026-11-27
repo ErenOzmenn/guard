@@ -4,9 +4,10 @@
 // API: durum, alarm listesi, alarm durumu, ayarlar, canlı alarm akışı (Server-Sent Events).
 
 use crate::alert::PanelAlarmi;
-use crate::ayarlar::Ayarlar;
+use crate::ayarlar::{chat_id_gecerli, Ayarlar};
 use crate::isleyici::CalismaDurumu;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
+use crate::telegram::TelegramIstemci;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -42,6 +43,7 @@ pub struct PanelDurumu {
     pub ayarlar: watch::Sender<Ayarlar>,
     pub yayin: broadcast::Sender<PanelAlarmi>,
     pub calisma: Arc<CalismaDurumu>,
+    pub telegram: TelegramIstemci,
     pub baslangic: DateTime<Local>,
     pub port: u16,
 }
@@ -57,6 +59,8 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route("/api/canli", get(api_canli))
+        .route("/api/telegram/test", post(api_telegram_test))
+        .route("/api/telegram/sohbetler", post(api_telegram_sohbetler))
         .layer(middleware::from_fn_with_state(durum.clone(), guvenlik))
         .with_state(durum);
 
@@ -135,9 +139,50 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
             "log_durumu": CalismaDurumu::oku(&c.log_durumu),
             "site_db": ayarlar.kaynaklar.site_db,
             "site_db_durumu": CalismaDurumu::oku(&c.site_db_durumu),
+            "telegram_durumu": telegram_durumu(&d, &ayarlar),
         },
     }))
     .into_response()
+}
+
+fn telegram_durumu(d: &PanelDurumu, ayarlar: &Ayarlar) -> String {
+    if !d.telegram.token_var() {
+        return String::from("kapalı (TELEGRAM_BOT_TOKEN .env'de yok)");
+    }
+    if !ayarlar.telegram.aktif {
+        return String::from("kapalı");
+    }
+    let son = CalismaDurumu::oku(&d.calisma.telegram_durumu);
+    if son.is_empty() { String::from("izleniyor (henüz gönderim yok)") } else { son }
+}
+
+#[derive(Deserialize)]
+struct TelegramTestIstegi {
+    chat_id: String,
+}
+
+/// Formdaki (henüz kaydedilmemiş olabilir) sohbet kimliğine deneme mesajı gönderir.
+async fn api_telegram_test(State(d): State<Arc<PanelDurumu>>, Json(istek): Json<TelegramTestIstegi>) -> Response {
+    let chat_id = istek.chat_id.trim();
+    if !chat_id_gecerli(chat_id) {
+        return hata(StatusCode::BAD_REQUEST, "Geçerli bir sohbet kimliği girin.");
+    }
+    let metin = format!(
+        "✅ portfoy-guard test bildirimi\n{}\nBu mesajı görüyorsanız Telegram alarmları çalışıyor.",
+        Local::now().format("%Y-%m-%d %H:%M:%S")
+    );
+    match d.telegram.mesaj_gonder(chat_id, &metin).await {
+        Ok(()) => Json(json!({ "tamam": true })).into_response(),
+        Err(h) => hata(StatusCode::BAD_GATEWAY, h),
+    }
+}
+
+/// Bota yakın zamanda yazan sohbetler: kullanıcı chat id'sini buradan seçer.
+async fn api_telegram_sohbetler(State(d): State<Arc<PanelDurumu>>) -> Response {
+    match d.telegram.son_sohbetler().await {
+        Ok(liste) => Json(liste).into_response(),
+        Err(h) => hata(StatusCode::BAD_GATEWAY, h),
+    }
 }
 
 #[derive(Deserialize)]

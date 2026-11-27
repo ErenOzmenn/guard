@@ -13,6 +13,7 @@ mod servis;
 mod site_db;
 mod storage;
 mod takip;
+mod telegram;
 
 use alert::{AlarmKanali, KonsolKanali, PanelKanali};
 use ayarlar::Ayarlar;
@@ -27,6 +28,7 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 use storage::OlayDeposu;
+use telegram::{TelegramIstemci, TelegramKanali};
 use tokio::sync::{broadcast, watch};
 
 /// `#[tokio::main]`: async main'i çalıştıracak tokio çalışma zamanını (runtime) kurar.
@@ -75,8 +77,15 @@ async fn main() {
 
     let sonuc = if arg.canli() {
         let (ayar_gonderici, ayar_alici) = watch::channel(ayarlar.clone());
+        // Telegram sadece canlı modda: tek seferlik taramada geçmiş alarmlar telefona yağmasın.
+        let telegram = TelegramIstemci::yukle();
+        if telegram.token_var() {
+            println!("Telegram: token bulundu (bildirimler {})", if ayarlar.telegram.aktif { "açık" } else { "kapalı, panelden açılabilir" });
+        }
+        let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
+        isleyici.kanal_ekle(Box::new(kanal));
         if arg.panel {
-            paneli_baslat(&arg, &ayarlar, ayar_gonderici, yayin, &isleyici);
+            paneli_baslat(&arg, &ayarlar, ayar_gonderici, yayin, telegram, &isleyici);
         }
         // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
         servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, arg.bastan, arg.panel).await
@@ -101,6 +110,7 @@ fn paneli_baslat(
     ayarlar: &Ayarlar,
     ayar_gonderici: watch::Sender<Ayarlar>,
     yayin: broadcast::Sender<alert::PanelAlarmi>,
+    telegram: TelegramIstemci,
     isleyici: &Isleyici,
 ) {
     // İlk çalıştırmada ayarlar dosyasını oluştur ki kullanıcı nerede olduğunu görsün.
@@ -116,6 +126,7 @@ fn paneli_baslat(
         ayarlar: ayar_gonderici,
         yayin,
         calisma: isleyici.durum.clone(),
+        telegram,
         baslangic: Local::now(),
         port,
     });

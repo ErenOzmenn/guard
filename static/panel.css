@@ -173,6 +173,13 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .alan input[type=number], .alan input[type=text] { width: 100%; }
 .alan input[type=checkbox] { justify-self: end; width: 18px; height: 18px; accent-color: var(--vurgu); }
 .alan-alt-baslik { font-size: 13px; font-weight: 600; color: var(--soluk); margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--kenar); }
+.tur-secimi { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 4px; }
+.tur-kutu { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.tur-kutu input { width: 16px; height: 16px; accent-color: var(--vurgu); }
+.tg-araclar { border-top: 1px solid var(--kenar); padding-top: 12px; margin-top: 4px; display: grid; gap: 10px; }
+.tg-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; }
+.tg-sonuc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tg-sohbet { font-family: ui-monospace, Consolas, monospace; }
 .ayar-alt { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0; background: var(--zemin); }
 .mesaj { font-size: 14px; }
 .mesaj.basari { color: var(--basari); }

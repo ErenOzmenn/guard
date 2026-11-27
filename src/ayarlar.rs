@@ -15,7 +15,35 @@ pub struct Ayarlar {
     pub brute_force: BruteForceAyarlari,
     pub injection: InjectionAyarlari,
     pub hesap: HesapAyarlari,
+    pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
+}
+
+/// Alarm türleri (panelde ve doğrulamada kullanılır).
+pub const ALARM_TURLERI: [&str; 4] = ["brute_force", "sql_injection", "xss", "hesap_riski"];
+
+/// Telegram bildirimleri. Bot token'ı burada DEĞİL, .env dosyasında durur (sır).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelegramAyarlari {
+    pub aktif: bool,
+    /// Mesajın gideceği sohbet: kişi/grup için sayı (ör. 123456789, -100...), kanal için @ad.
+    pub chat_id: String,
+    /// Gönderilecek alarm türleri. Boşsa hepsi.
+    pub turler: Vec<String>,
+    /// Hız sınırı: bir dakikada en fazla bu kadar mesaj. Fazlası sayılır, sonraki mesajda bildirilir.
+    pub dakikada_en_fazla: u32,
+}
+
+impl Default for TelegramAyarlari {
+    fn default() -> Self {
+        TelegramAyarlari {
+            aktif: false,
+            chat_id: String::new(),
+            turler: Vec::new(),
+            dakikada_en_fazla: 10,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -205,6 +233,21 @@ impl Ayarlar {
             h.push("En az geçmiş işlem 1-1000 olmalı.".to_string());
         }
 
+        let t = &self.telegram;
+        let chat = t.chat_id.trim();
+        if t.aktif && chat.is_empty() {
+            h.push("Telegram açıkken sohbet kimliği (chat id) boş olamaz.".to_string());
+        }
+        if !chat.is_empty() && !chat_id_gecerli(chat) {
+            h.push("Sohbet kimliği bir sayı (ör. 123456789, -1001234567890) ya da @kanal_adi olmalı.".to_string());
+        }
+        if let Some(bilinmeyen) = t.turler.iter().find(|tur| !ALARM_TURLERI.contains(&tur.as_str())) {
+            h.push(format!("Bilinmeyen alarm türü: {bilinmeyen}"));
+        }
+        if !(1..=60).contains(&t.dakikada_en_fazla) {
+            h.push("Telegram hız sınırı dakikada 1-60 mesaj olmalı.".to_string());
+        }
+
         if self.panel.port < 1024 {
             h.push("Panel portu 1024-65535 olmalı.".to_string());
         }
@@ -213,9 +256,38 @@ impl Ayarlar {
     }
 }
 
+/// "123456789", "-1001234567890" ya da "@kanal_adi" (5-32 karakter, harf/rakam/_).
+pub fn chat_id_gecerli(chat: &str) -> bool {
+    if let Some(ad) = chat.strip_prefix('@') {
+        return (5..=32).contains(&ad.len()) && ad.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    }
+    let rakamlar = chat.strip_prefix('-').unwrap_or(chat);
+    !rakamlar.is_empty() && rakamlar.len() <= 20 && rakamlar.chars().all(|c| c.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
+
+    #[test]
+    fn telegram_dogrulama() {
+        let mut a = Ayarlar::default();
+        a.telegram.aktif = true;
+        assert!(a.dogrula().is_err(), "aktif ama chat id boş");
+
+        for gecerli in ["123456789", "-1001234567890", "@portfoy_alarm"] {
+            a.telegram.chat_id = gecerli.into();
+            assert!(a.dogrula().is_ok(), "{gecerli} geçerli olmalı");
+        }
+        for gecersiz in ["abc", "12 34", "@a", "-", "@kanal adı"] {
+            a.telegram.chat_id = gecersiz.into();
+            assert!(a.dogrula().is_err(), "{gecersiz} geçersiz olmalı");
+        }
+
+        a.telegram.chat_id = "123".into();
+        a.telegram.turler = vec!["xss".into(), "uydurma".into()];
+        assert!(a.dogrula().is_err());
+    }
 
     #[test]
     fn varsayilanlar_gecerli() {

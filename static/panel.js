@@ -106,13 +106,16 @@ async function durumuYenile() {
   // Kaynaklar
   kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
   kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
+  kaynakYaz("#kay-tg-durum", null, d.kaynaklar.telegram_durumu, "");
 }
 
 function kaynakYaz(durumSecici, yolSecici, durum, yol) {
   const e = $(durumSecici);
-  e.textContent = durum || "–";
-  e.className = "durum " + (durum.startsWith("hata") ? "kotu" : durum.startsWith("izleniyor") ? "iyi" : "kapali");
-  $(yolSecici).textContent = yol;
+  durum = durum || "–";
+  e.textContent = durum;
+  const iyi = durum.startsWith("izleniyor") || durum.startsWith("çalışıyor");
+  e.className = "durum " + (durum.startsWith("hata") ? "kotu" : iyi ? "iyi" : "kapali");
+  if (yolSecici) $(yolSecici).textContent = yol;
 }
 
 function canliAlarmEkle(a) {
@@ -249,6 +252,17 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "Telegram bildirimleri",
+    aciklama: "Alarmlar telefonuna anında gelsin. Bot token'ı güvenlik için burada değil, .env dosyasında durur (TELEGRAM_BOT_TOKEN).",
+    telegramAraclari: true,
+    alanlar: [
+      { yol: "telegram.aktif", ad: "Açık", tip: "onay" },
+      { yol: "telegram.chat_id", ad: "Sohbet kimliği (chat id)", tip: "metin", genis: true, yardim: "Bota Telegram'da bir mesaj yaz, sonra aşağıdaki \"Sohbetleri bul\" ile seç." },
+      { yol: "telegram.turler", ad: "Gönderilecek alarm türleri", tip: "turler" },
+      { yol: "telegram.dakikada_en_fazla", ad: "Dakikada en fazla mesaj", tip: "sayi", min: 1, max: 60, yardim: "Fazlası gönderilmez; sayısı bir sonraki mesajda bildirilir." },
+    ],
+  },
+  {
     baslik: "Panel",
     alanlar: [
       { yol: "panel.port", ad: "Port", tip: "sayi", min: 1024, max: 65535, yardim: "Değişiklik guard yeniden başlatılınca geçerli olur." },
@@ -275,6 +289,7 @@ function ayarFormunuKur() {
     if (grup.aciklama) fs.append(ogeYap("p", "grup-aciklama", grup.aciklama));
     for (const alan of grup.alanlar) {
       if (alan.altBaslik) { fs.append(ogeYap("div", "alan-alt-baslik", alan.altBaslik)); continue; }
+      if (alan.tip === "turler") { fs.append(turSecimiYap(alan)); continue; }
       const satir = ogeYap("label", alan.genis ? "alan genis" : "alan");
       const girdi = ogeYap("input");
       girdi.name = alan.yol;
@@ -295,12 +310,99 @@ function ayarFormunuKur() {
       if (alan.yardim) satir.append(ogeYap("span", "alan-yardim", alan.yardim));
       fs.append(satir);
     }
+    if (grup.telegramAraclari) fs.append(telegramAraclariYap());
     form.append(fs);
   }
 }
 
+const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "hesap_riski"];
+
+/** Alarm türü onay kutuları. Ayarda boş liste "hepsi" demek. */
+function turSecimiYap(alan) {
+  const kap = ogeYap("div", "alan genis");
+  kap.append(ogeYap("span", "alan-ad", alan.ad));
+  const kutular = ogeYap("div", "tur-secimi");
+  for (const tur of ALARM_TURLERI) {
+    const etiket = ogeYap("label", "tur-kutu");
+    const girdi = ogeYap("input");
+    girdi.type = "checkbox";
+    girdi.dataset.turListesi = alan.yol;
+    girdi.value = tur;
+    etiket.append(girdi, turEtiketi(tur));
+    kutular.append(etiket);
+  }
+  kap.append(kutular);
+  return kap;
+}
+
+function telegramAraclariYap() {
+  const kap = ogeYap("div", "tg-araclar");
+  const dugmeler = ogeYap("div", "tg-dugmeler");
+  const bul = ogeYap("button", "", "Sohbetleri bul");
+  bul.type = "button";
+  const test = ogeYap("button", "", "Test bildirimi gönder");
+  test.type = "button";
+  dugmeler.append(bul, test);
+  const sonuc = ogeYap("div", "tg-sonuc mesaj");
+  sonuc.setAttribute("role", "status");
+  kap.append(dugmeler, sonuc);
+
+  bul.addEventListener("click", async () => {
+    bul.disabled = true;
+    sonuc.className = "tg-sonuc mesaj";
+    sonuc.textContent = "Telegram'a soruluyor…";
+    try {
+      const liste = await api("/api/telegram/sohbetler", { metot: "POST", govde: {} });
+      sonuc.replaceChildren();
+      if (!liste.length) {
+        sonuc.textContent = "Sohbet bulunamadı. Telegram'da bota bir mesaj yazıp tekrar dene.";
+        return;
+      }
+      sonuc.append(ogeYap("span", "", "Seçmek için tıkla:"));
+      for (const s of liste) {
+        const secim = ogeYap("button", "kucuk tg-sohbet", `${s.ad} (${s.tur}) · ${s.chat_id}`);
+        secim.type = "button";
+        secim.addEventListener("click", () => {
+          $('#ayar-formu input[name="telegram.chat_id"]').value = s.chat_id;
+          sonuc.className = "tg-sonuc mesaj basari";
+          sonuc.textContent = `Sohbet kimliği ${s.chat_id} yazıldı. Kaydetmeyi unutma.`;
+        });
+        sonuc.append(secim);
+      }
+    } catch (h) {
+      sonuc.className = "tg-sonuc mesaj hata";
+      sonuc.textContent = h.message;
+    } finally {
+      bul.disabled = false;
+    }
+  });
+
+  test.addEventListener("click", async () => {
+    const chatId = $('#ayar-formu input[name="telegram.chat_id"]').value.trim();
+    test.disabled = true;
+    sonuc.className = "tg-sonuc mesaj";
+    sonuc.textContent = "Gönderiliyor…";
+    try {
+      await api("/api/telegram/test", { metot: "POST", govde: { chat_id: chatId } });
+      sonuc.className = "tg-sonuc mesaj basari";
+      sonuc.textContent = "Test mesajı gönderildi. Telegram'ı kontrol et.";
+    } catch (h) {
+      sonuc.className = "tg-sonuc mesaj hata";
+      sonuc.textContent = h.message;
+    } finally {
+      test.disabled = false;
+    }
+  });
+  return kap;
+}
+
 function formuDoldur(ayarlar) {
   for (const girdi of $("#ayar-formu").querySelectorAll("input")) {
+    if (girdi.dataset.turListesi) {
+      const secili = yoldanOku(ayarlar, girdi.dataset.turListesi) || [];
+      girdi.checked = secili.length === 0 || secili.includes(girdi.value);
+      continue;
+    }
     const deger = yoldanOku(ayarlar, girdi.name);
     if (girdi.type === "checkbox") girdi.checked = !!deger;
     else girdi.value = deger ?? "";
@@ -310,12 +412,23 @@ function formuDoldur(ayarlar) {
 function formdanOku() {
   // Formda olmayan alanlar kaybolmasın diye son yüklenen ayarların kopyası üzerine yazılır.
   const ayarlar = structuredClone(ayarDurumu.son);
+  const turListeleri = {};
   for (const girdi of $("#ayar-formu").querySelectorAll("input")) {
+    if (girdi.dataset.turListesi) {
+      const liste = (turListeleri[girdi.dataset.turListesi] ??= []);
+      if (girdi.checked) liste.push(girdi.value);
+      continue;
+    }
     let deger;
     if (girdi.type === "checkbox") deger = girdi.checked;
     else if (girdi.dataset.tip === "sayi") deger = Number(girdi.value);
     else deger = girdi.value.trim();
     yolaYaz(ayarlar, girdi.name, deger);
+  }
+  for (const [yol, liste] of Object.entries(turListeleri)) {
+    if (!liste.length) throw new Error("En az bir alarm türü seçilmeli.");
+    // Hepsi seçiliyse boş liste kaydedilir: ileride eklenecek yeni türler de otomatik gelsin.
+    yolaYaz(ayarlar, yol, liste.length === ALARM_TURLERI.length ? [] : liste);
   }
   return ayarlar;
 }

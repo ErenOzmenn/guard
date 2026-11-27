@@ -27,6 +27,8 @@ pub struct CalismaDurumu {
     /// Kaynakların durumu: "çalışıyor", "kapalı" ya da hata mesajı.
     pub log_durumu: Mutex<String>,
     pub site_db_durumu: Mutex<String>,
+    /// Son Telegram gönderiminin sonucu (boşsa henüz gönderim yok).
+    pub telegram_durumu: Mutex<String>,
 }
 
 impl CalismaDurumu {
@@ -77,6 +79,11 @@ impl Isleyici {
             kanallar,
             durum: Arc::new(CalismaDurumu::default()),
         }
+    }
+
+    /// Sonradan bir alarm kanalı ekler (ör. işleyicinin durumuna ihtiyaç duyan Telegram kanalı).
+    pub fn kanal_ekle(&mut self, kanal: Box<dyn AlarmKanali>) {
+        self.kanallar.push(kanal);
     }
 
     /// Yeni ayarlarla dedektörleri yeniden kurar.
