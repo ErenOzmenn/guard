@@ -6,4 +6,6 @@ edition = "2021"
 [dependencies]
 chrono = "0.4.45"
 regex = "1.13.2"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+tokio = { version = "1.54.1", features = ["full"] }
 # Bağımlılıklar `cargo add <isim>` ile eklenecek (sürüm elle yazılmaz).
