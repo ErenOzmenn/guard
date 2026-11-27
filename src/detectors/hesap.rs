@@ -1,37 +1,20 @@
 // Hesap risk analizcisi: sitenin veritabanındaki olaylardan kullanıcı başına risk skoru.
 //
-// Her şüpheli belirti bir "etken" olarak puan ekler. Son PENCERE içindeki etkenlerin
-// toplamı ESIK'i geçerse alarm. Tek bir belirti (ör. yeni IP) tek başına alarm vermez;
+// Her şüpheli belirti bir "etken" olarak puan ekler. Son pencere içindeki etkenlerin
+// toplamı eşiği geçerse alarm. Tek bir belirti (ör. yeni IP) tek başına alarm vermez;
 // birkaçı bir araya gelince (yeni IP + şifre değişikliği + büyük işlem) verir.
+// Bütün eşik ve puanlar ayarlardan (panel / ayarlar.json) gelir.
 
 use super::Alarm;
+use crate::ayarlar::HesapAyarlari;
 use crate::site_db::HesapOlayi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Skorun hesaplandığı zaman penceresi (dakika).
-const PENCERE_DK: i64 = 60;
-/// Bu skora ulaşınca alarm.
-const ESIK: u32 = 60;
-/// Alarmdan sonra skor en az bu kadar artarsa yeni ("risk yükseldi") alarm.
-const YUKSELME: u32 = 30;
-/// "Kısa süre içinde" tanımları (dakika).
-const GIRIS_PENCERESI_DK: i64 = 10;
-const SIFRE_SONRASI_DK: i64 = 30;
-/// İşlem, kullanıcının medyan işleminin bu katıysa olağan dışı.
-const HACIM_CARPANI: f64 = 5.0;
-/// Hacim kıyası için gereken en az geçmiş işlem.
-const MIN_GECMIS: usize = 3;
 /// Kullanıcı başına saklanan son işlem tutarı sayısı.
 const GECMIS_UZUNLUGU: usize = 50;
-
-// Etken puanları
-const PUAN_BASARISIZ_SONRASI_GIRIS: u32 = 25;
-const PUAN_YENI_IP: u32 = 15;
-const PUAN_ESZAMANLI_IP: u32 = 30;
-const PUAN_SIFRE_DEGISIKLIGI: u32 = 10;
-const PUAN_BUYUK_ISLEM: u32 = 30;
-const PUAN_SIFRE_SONRASI_BUYUK_ISLEM: u32 = 40;
+/// Kullanıcı başına saklanan son başarılı giriş sayısı.
+const GIRIS_GECMISI: usize = 20;
 
 type Zaman = DateTime<FixedOffset>;
 
@@ -56,23 +39,29 @@ struct KullaniciDurumu {
 
 impl KullaniciDurumu {
     fn etken_ekle(&mut self, zaman: Zaman, puan: u32, neden: String) {
-        self.etkenler.push(Etken { zaman, puan, neden });
+        // Puanı 0 yapılan etken kapatılmış sayılır.
+        if puan > 0 {
+            self.etkenler.push(Etken { zaman, puan, neden });
+        }
     }
 }
 
 pub struct HesapRiskAnalizcisi {
+    ayarlar: HesapAyarlari,
     kullanicilar: HashMap<String, KullaniciDurumu>,
 }
 
 impl HesapRiskAnalizcisi {
-    pub fn new() -> Self {
+    pub fn new(ayarlar: HesapAyarlari) -> Self {
         HesapRiskAnalizcisi {
+            ayarlar,
             kullanicilar: HashMap::new(),
         }
     }
 
     /// Olayları zaman sırasıyla vermek gerekir (site_db öyle döner).
     pub fn isle(&mut self, olay: &HesapOlayi) -> Option<Alarm> {
+        let a = &self.ayarlar;
         let zaman = olay.zaman();
         let kullanici = olay.kullanici().to_string();
         let d = self.kullanicilar.entry(kullanici.clone()).or_default();
@@ -81,23 +70,23 @@ impl HesapRiskAnalizcisi {
             HesapOlayi::Giris { basarili: false, .. } => {
                 d.basarisiz_girisler.push_back(zaman);
             }
-            HesapOlayi::Giris { ip, basarili: true, .. } => giris_degerlendir(d, zaman, ip),
+            HesapOlayi::Giris { ip, basarili: true, .. } => giris_degerlendir(a, d, zaman, ip),
             HesapOlayi::SifreDegisikligi { ip, .. } => {
                 d.son_sifre_degisikligi = Some(zaman);
                 d.son_ip = Some(ip.clone());
-                d.etken_ekle(zaman, PUAN_SIFRE_DEGISIKLIGI, format!("şifre değiştirildi ({ip})"));
+                d.etken_ekle(zaman, a.puanlar.sifre_degisikligi, format!("şifre değiştirildi ({ip})"));
             }
             HesapOlayi::Islem { sembol, tur, tutar, .. } => {
-                islem_degerlendir(d, zaman, sembol, tur, *tutar)
+                islem_degerlendir(a, d, zaman, sembol, tur, *tutar)
             }
         }
 
-        skor_degerlendir(d, &kullanici, zaman)
+        skor_degerlendir(a, d, &kullanici, zaman)
     }
 }
 
-fn giris_degerlendir(d: &mut KullaniciDurumu, zaman: Zaman, ip: &str) {
-    let giris_penceresi = TimeDelta::minutes(GIRIS_PENCERESI_DK);
+fn giris_degerlendir(a: &HesapAyarlari, d: &mut KullaniciDurumu, zaman: Zaman, ip: &str) {
+    let giris_penceresi = TimeDelta::minutes(a.giris_penceresi_dk);
 
     let yakin_basarisiz = d
         .basarisiz_girisler
@@ -107,46 +96,57 @@ fn giris_degerlendir(d: &mut KullaniciDurumu, zaman: Zaman, ip: &str) {
     if yakin_basarisiz >= 3 {
         d.etken_ekle(
             zaman,
-            PUAN_BASARISIZ_SONRASI_GIRIS,
+            a.puanlar.basarisiz_sonrasi_giris,
             format!("{yakin_basarisiz} başarısız denemenin ardından başarılı giriş"),
         );
     }
 
     // İlk görülen IP "yeni" sayılmaz: kullanıcıyı ilk kez görüyoruz, kıyaslayacak bir şey yok.
     if !d.bilinen_ipler.is_empty() && !d.bilinen_ipler.contains(ip) {
-        d.etken_ekle(zaman, PUAN_YENI_IP, format!("daha önce görülmemiş IP'den giriş ({ip})"));
+        d.etken_ekle(zaman, a.puanlar.yeni_ip, format!("daha önce görülmemiş IP'den giriş ({ip})"));
     }
 
     let baska_ipden_yakin_giris = d
         .basarili_girisler
         .iter()
-        .find(|(t, onceki_ip)| zaman - *t <= giris_penceresi && onceki_ip != ip);
-    if let Some((_, onceki_ip)) = baska_ipden_yakin_giris {
-        let neden = format!("{GIRIS_PENCERESI_DK} dk içinde farklı IP'lerden giriş ({onceki_ip}, {ip})");
-        d.etken_ekle(zaman, PUAN_ESZAMANLI_IP, neden);
+        .find(|(t, onceki_ip)| zaman - *t <= giris_penceresi && onceki_ip != ip)
+        .map(|(_, onceki_ip)| onceki_ip.clone());
+    if let Some(onceki_ip) = baska_ipden_yakin_giris {
+        let neden = format!(
+            "{} dk içinde farklı IP'lerden giriş ({onceki_ip}, {ip})",
+            a.giris_penceresi_dk
+        );
+        d.etken_ekle(zaman, a.puanlar.eszamanli_ip, neden);
     }
 
     d.bilinen_ipler.insert(ip.to_string());
     d.basarili_girisler.push_back((zaman, ip.to_string()));
-    while d.basarili_girisler.len() > 20 {
+    while d.basarili_girisler.len() > GIRIS_GECMISI {
         d.basarili_girisler.pop_front();
     }
     d.basarisiz_girisler.clear();
     d.son_ip = Some(ip.to_string());
 }
 
-fn islem_degerlendir(d: &mut KullaniciDurumu, zaman: Zaman, sembol: &str, tur: &str, tutar: f64) {
-    let medyan = if d.islem_tutarlari.len() >= MIN_GECMIS {
+fn islem_degerlendir(
+    a: &HesapAyarlari,
+    d: &mut KullaniciDurumu,
+    zaman: Zaman,
+    sembol: &str,
+    tur: &str,
+    tutar: f64,
+) {
+    let medyan = if d.islem_tutarlari.len() >= a.min_gecmis {
         medyan(&d.islem_tutarlari)
     } else {
         None
     };
 
     if let Some(m) = medyan {
-        if tutar >= HACIM_CARPANI * m {
+        if tutar >= a.hacim_carpani * m {
             d.etken_ekle(
                 zaman,
-                PUAN_BUYUK_ISLEM,
+                a.puanlar.buyuk_islem,
                 format!(
                     "olağan dışı işlem: {sembol} {tur} {tutar:.0} TL (medyanın {:.1} katı)",
                     tutar / m
@@ -155,10 +155,10 @@ fn islem_degerlendir(d: &mut KullaniciDurumu, zaman: Zaman, sembol: &str, tur: &
 
             if let Some(sifre_zamani) = d.son_sifre_degisikligi {
                 let gecen = zaman - sifre_zamani;
-                if gecen >= TimeDelta::zero() && gecen <= TimeDelta::minutes(SIFRE_SONRASI_DK) {
+                if gecen >= TimeDelta::zero() && gecen <= TimeDelta::minutes(a.sifre_sonrasi_dk) {
                     d.etken_ekle(
                         zaman,
-                        PUAN_SIFRE_SONRASI_BUYUK_ISLEM,
+                        a.puanlar.sifre_sonrasi_buyuk_islem,
                         format!("şifre değişikliğinden {} dk sonra büyük işlem", gecen.num_minutes()),
                     );
                 }
@@ -172,17 +172,22 @@ fn islem_degerlendir(d: &mut KullaniciDurumu, zaman: Zaman, sembol: &str, tur: &
     }
 }
 
-fn skor_degerlendir(d: &mut KullaniciDurumu, kullanici: &str, zaman: Zaman) -> Option<Alarm> {
-    let pencere = TimeDelta::minutes(PENCERE_DK);
+fn skor_degerlendir(
+    a: &HesapAyarlari,
+    d: &mut KullaniciDurumu,
+    kullanici: &str,
+    zaman: Zaman,
+) -> Option<Alarm> {
+    let pencere = TimeDelta::minutes(a.pencere_dk);
     d.etkenler.retain(|e| zaman - e.zaman <= pencere);
     let skor: u32 = d.etkenler.iter().map(|e| e.puan).sum();
 
-    if skor < ESIK {
+    if skor < a.esik {
         return None;
     }
     // Aynı risk için tekrar tekrar alarm verme; ama risk belirgin şekilde arttıysa ver.
     if let Some((onceki_zaman, onceki_skor)) = d.son_alarm {
-        if zaman - onceki_zaman <= pencere && skor < onceki_skor + YUKSELME {
+        if zaman - onceki_zaman <= pencere && skor < onceki_skor + a.yukselme {
             return None;
         }
     }
@@ -241,9 +246,13 @@ mod testler {
         }
     }
 
-    fn calistir(olaylar: &[HesapOlayi]) -> Vec<Alarm> {
-        let mut a = HesapRiskAnalizcisi::new();
+    fn calistir_ayarla(ayarlar: HesapAyarlari, olaylar: &[HesapOlayi]) -> Vec<Alarm> {
+        let mut a = HesapRiskAnalizcisi::new(ayarlar);
         olaylar.iter().filter_map(|o| a.isle(o)).collect()
+    }
+
+    fn calistir(olaylar: &[HesapOlayi]) -> Vec<Alarm> {
+        calistir_ayarla(HesapAyarlari::default(), olaylar)
     }
 
     /// Kullanıcının normal davranışı: aynı IP, küçük işlemler.
@@ -254,6 +263,18 @@ mod testler {
             islem(1_200.0, 2),
             islem(900.0, 3),
         ]
+    }
+
+    /// Saldırgan: 3 başarısız + başarılı giriş, şifre değişikliği, büyük satış.
+    fn ele_gecirme() -> Vec<HesapOlayi> {
+        let mut olaylar = normal_gecmis();
+        for dk in 100..103 {
+            olaylar.push(giris("203.0.113.77", false, dk));
+        }
+        olaylar.push(giris("203.0.113.77", true, 103));
+        olaylar.push(sifre("203.0.113.77", 104));
+        olaylar.push(islem(50_000.0, 106));
+        olaylar
     }
 
     #[test]
@@ -278,22 +299,29 @@ mod testler {
 
     #[test]
     fn hesap_ele_gecirme_senaryosu_alarm_verir() {
-        let mut olaylar = normal_gecmis();
-        // Saldırgan: 3 başarısız + başarılı giriş (+25), yeni IP (+15),
-        // şifre değişikliği (+10), büyük satış (+30) ve şifre sonrası büyük işlem (+40).
-        for dk in 100..103 {
-            olaylar.push(giris("203.0.113.77", false, dk));
-        }
-        olaylar.push(giris("203.0.113.77", true, 103));
-        olaylar.push(sifre("203.0.113.77", 104));
-        olaylar.push(islem(50_000.0, 106));
-
-        let alarmlar = calistir(&olaylar);
+        // 25 + 15 + 10 + 30 + 40 = 120
+        let alarmlar = calistir(&ele_gecirme());
         assert_eq!(alarmlar.len(), 1);
         assert_eq!(alarmlar[0].tur, "hesap_riski");
         assert_eq!(alarmlar[0].ip, "203.0.113.77");
         assert!(alarmlar[0].aciklama.contains("skor=120"));
         assert!(alarmlar[0].aciklama.contains("şifre değişikliğinden 2 dk sonra"));
+    }
+
+    #[test]
+    fn esik_ayardan_gelir() {
+        let mut ayarlar = HesapAyarlari::default();
+        ayarlar.esik = 200;
+        assert!(calistir_ayarla(ayarlar, &ele_gecirme()).is_empty());
+    }
+
+    #[test]
+    fn puani_sifir_olan_etken_kapali() {
+        let mut ayarlar = HesapAyarlari::default();
+        ayarlar.puanlar.sifre_sonrasi_buyuk_islem = 0;
+        let alarmlar = calistir_ayarla(ayarlar, &ele_gecirme());
+        assert!(alarmlar[0].aciklama.contains("skor=80"));
+        assert!(!alarmlar[0].aciklama.contains("şifre değişikliğinden"));
     }
 
     #[test]

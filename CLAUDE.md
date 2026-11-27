@@ -26,8 +26,13 @@ Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm ür
 2. ✅ Brute force dedektörü, zaman penceresi
 3. ✅ Injection kalıpları + `Dedektor`/`AlarmKanali` trait'leri
 4. ✅ Canlı takip (`--takip`) + SQLite olay kaydı
-5. DB'den işlem anomalisi, risk skoru  ← SIRADA
-6. Hash zincirli audit log, dashboard (axum)
+5. ✅ Site DB'sinden (salt-okunur) hesap risk skoru
+6. ✅ İzleme paneli: `--panel` → http://127.0.0.1:8080 (axum + static/ içindeki HTML/CSS/JS)
+   - Ayarlar `ayarlar.json`'da; panelden değişince yeniden başlatmadan uygulanır (watch kanalı)
+   - Canlı alarmlar SSE ile; panel sadece 127.0.0.1, Host kontrolü + X-Guard-Istegi başlığı (CSRF)
+   - static/ dosyaları include_str! ile gömülü: değişince yeniden derle
+7. Gerçek zamanlı alarm kanalı (Telegram / e-posta)  ← SIRADA
+8. Hash zincirli audit log
 
 Guard bitmiş bir proje değil: kullanıcı zamanla yeni güvenlik prosedürleri ve fikirler ekleyecek.
 

@@ -22,7 +22,8 @@ pub struct InjectionDedektoru {
 }
 
 impl InjectionDedektoru {
-    pub fn new() -> Self {
+    /// `sql` / `xss`: hangi kural gruplarının açık olacağı (panel ayarlarından).
+    pub fn new(sql: bool, xss: bool) -> Self {
         // (tür, kural adı, desen). Desenler küçük harfe çevrilmiş metne uygulanır.
         let tanimlar: [(&'static str, &'static str, &str); 9] = [
             ("sql_injection", "tirnak + OR karsilastirmasi", r"'\s*or\s*'?\w*'?\s*="),
@@ -38,6 +39,7 @@ impl InjectionDedektoru {
 
         let kurallar = tanimlar
             .iter()
+            .filter(|(tur, _, _)| (*tur == "sql_injection" && sql) || (*tur == "xss" && xss))
             .map(|(tur, ad, desen)| Kural {
                 tur,
                 ad,
@@ -152,7 +154,14 @@ mod testler {
     }
 
     fn tur(yol: &str) -> Option<&'static str> {
-        InjectionDedektoru::new().isle(&kayit(yol)).map(|a| a.tur)
+        InjectionDedektoru::new(true, true).isle(&kayit(yol)).map(|a| a.tur)
+    }
+
+    #[test]
+    fn kapali_kural_grubu_alarm_vermez() {
+        let mut sadece_xss = InjectionDedektoru::new(false, true);
+        assert!(sadece_xss.isle(&kayit("/islemler?id=1+UNION+SELECT+1")).is_none());
+        assert!(sadece_xss.isle(&kayit("/ara?q=%3Cscript%3E")).is_some());
     }
 
     #[test]

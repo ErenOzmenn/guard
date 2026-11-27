@@ -4,7 +4,7 @@
 // ve burada sadece SELECT sorguları vardır. Gerçek sitede buna ek olarak
 // veritabanı kullanıcısının kendisi de sadece SELECT yetkili olmalı.
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Local};
 use rusqlite::{params, Connection, OpenFlags};
 use std::path::Path;
 use std::time::Duration;
@@ -141,10 +141,12 @@ impl SiteVeritabani {
     }
 }
 
-/// "2026-11-27T12:00:00Z" -> tarih. Bozuk değer programı durdurmaz, olay atlanır.
+/// "2026-11-27T12:00:00Z" -> yerel saatte tarih. Site UTC kaydediyor, loglar yerel saatte;
+/// alarmlar karışık görünmesin diye hepsini yerel saate çeviriyoruz.
+/// Bozuk değer programı durdurmaz, olay atlanır.
 fn zaman_coz(metin: &str) -> Option<DateTime<FixedOffset>> {
     match DateTime::parse_from_rfc3339(metin) {
-        Ok(z) => Some(z),
+        Ok(z) => Some(z.with_timezone(&Local).fixed_offset()),
         Err(_) => {
             eprintln!("Uyarı: site veritabanında geçersiz zaman atlandı: {metin:?}");
             None

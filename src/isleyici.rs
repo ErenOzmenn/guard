@@ -4,32 +4,85 @@
 // Site veritabanından gelen hesap alarmları da aynı kanallardan geçer.
 
 use crate::alert::AlarmKanali;
+use crate::ayarlar::Ayarlar;
+use crate::detectors::bruteforce::BruteForceDedektoru;
+use crate::detectors::injection::InjectionDedektoru;
 use crate::detectors::{Alarm, Dedektor};
 use crate::parser::{LogKaydi, Parser};
+use chrono::{Local, TimeDelta};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Servisin anlık durumu. Panel bunu ayrı bir görevden okur; o yüzden `Arc` ile paylaşılır
+/// ve içindeki her alan kendi başına güvenli (atomik sayaç ya da Mutex).
+#[derive(Default)]
+pub struct CalismaDurumu {
+    pub gecerli: AtomicU64,
+    pub bozuk: AtomicU64,
+    /// Dedektör adı -> ürettiği alarm sayısı (bu çalıştırmada).
+    pub alarm_sayilari: Mutex<BTreeMap<&'static str, u64>>,
+    /// Son işlenen log satırının zamanı.
+    pub son_satir: Mutex<Option<String>>,
+    /// Kaynakların durumu: "çalışıyor", "kapalı" ya da hata mesajı.
+    pub log_durumu: Mutex<String>,
+    pub site_db_durumu: Mutex<String>,
+}
+
+impl CalismaDurumu {
+    pub fn yaz(alan: &Mutex<String>, deger: impl Into<String>) {
+        if let Ok(mut d) = alan.lock() {
+            *d = deger.into();
+        }
+    }
+
+    pub fn oku(alan: &Mutex<String>) -> String {
+        alan.lock().map(|d| d.clone()).unwrap_or_default()
+    }
+
+    fn alarm_say(&self, kaynak: &'static str) {
+        if let Ok(mut sayilar) = self.alarm_sayilari.lock() {
+            *sayilar.entry(kaynak).or_insert(0) += 1;
+        }
+    }
+}
 
 pub struct Isleyici {
     parser: Parser,
     dedektorler: Vec<Box<dyn Dedektor>>,
     kanallar: Vec<Box<dyn AlarmKanali>>,
-    /// Her dedektörün ürettiği alarm sayısı (dedektorler ile aynı sırada).
-    alarm_sayilari: Vec<usize>,
-    hesap_alarm_sayisi: usize,
-    pub gecerli: usize,
-    pub bozuk: usize,
+    pub durum: Arc<CalismaDurumu>,
+}
+
+/// Ayarlarda açık olan dedektörleri kurar.
+fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
+    let mut liste: Vec<Box<dyn Dedektor>> = Vec::new();
+    if a.brute_force.aktif {
+        liste.push(Box::new(BruteForceDedektoru::new(
+            a.brute_force.esik,
+            TimeDelta::seconds(a.brute_force.pencere_sn),
+        )));
+    }
+    if a.injection.sql || a.injection.xss {
+        liste.push(Box::new(InjectionDedektoru::new(a.injection.sql, a.injection.xss)));
+    }
+    liste
 }
 
 impl Isleyici {
-    pub fn new(dedektorler: Vec<Box<dyn Dedektor>>, kanallar: Vec<Box<dyn AlarmKanali>>) -> Self {
-        let alarm_sayilari = vec![0; dedektorler.len()];
+    pub fn new(ayarlar: &Ayarlar, kanallar: Vec<Box<dyn AlarmKanali>>) -> Self {
         Isleyici {
             parser: Parser::new(),
-            dedektorler,
+            dedektorler: dedektorleri_kur(ayarlar),
             kanallar,
-            alarm_sayilari,
-            hesap_alarm_sayisi: 0,
-            gecerli: 0,
-            bozuk: 0,
+            durum: Arc::new(CalismaDurumu::default()),
         }
+    }
+
+    /// Yeni ayarlarla dedektörleri yeniden kurar.
+    /// Not: dedektörlerin hafızası (ör. brute force sayaçları) sıfırlanır.
+    pub fn ayarlari_uygula(&mut self, ayarlar: &Ayarlar) {
+        self.dedektorler = dedektorleri_kur(ayarlar);
     }
 
     /// Satırı parse edip dedektörlerden geçirir.
@@ -42,16 +95,19 @@ impl Isleyici {
         let kayit = match self.parser.parse(satir) {
             Ok(kayit) => kayit,
             Err(hata) => {
-                self.bozuk += 1;
+                self.durum.bozuk.fetch_add(1, Ordering::Relaxed);
                 eprintln!("Uyarı: satır atlandı: {hata}");
                 return None;
             }
         };
-        self.gecerli += 1;
+        self.durum.gecerli.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut son) = self.durum.son_satir.lock() {
+            *son = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+        }
 
-        for (sira, dedektor) in self.dedektorler.iter_mut().enumerate() {
+        for dedektor in self.dedektorler.iter_mut() {
             if let Some(alarm) = dedektor.isle(&kayit) {
-                self.alarm_sayilari[sira] += 1;
+                self.durum.alarm_say(dedektor.ad());
                 kanallara_gonder(&mut self.kanallar, &alarm);
             }
         }
@@ -61,16 +117,20 @@ impl Isleyici {
 
     /// Hesap risk analizcisinden gelen alarmı kanallara gönderir.
     pub fn hesap_alarmi(&mut self, alarm: &Alarm) {
-        self.hesap_alarm_sayisi += 1;
+        self.durum.alarm_say("hesap_riski");
         kanallara_gonder(&mut self.kanallar, alarm);
     }
 
     pub fn ozet_yazdir(&self) {
-        println!("\nÖzet: {} geçerli kayıt, {} bozuk satır", self.gecerli, self.bozuk);
-        for (dedektor, adet) in self.dedektorler.iter().zip(&self.alarm_sayilari) {
-            println!("  {:<12} {} alarm", dedektor.ad(), adet);
+        println!(
+            "\nÖzet: {} geçerli kayıt, {} bozuk satır",
+            self.durum.gecerli.load(Ordering::Relaxed),
+            self.durum.bozuk.load(Ordering::Relaxed)
+        );
+        let sayilar = self.durum.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
+        for ad in ["brute_force", "injection", "hesap_riski"] {
+            println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
-        println!("  {:<12} {} alarm", "hesap_riski", self.hesap_alarm_sayisi);
     }
 }
 

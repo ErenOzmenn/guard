@@ -6,11 +6,36 @@
 use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
+
+/// Bir alarmın inceleme durumu.
+pub const DURUMLAR: [&str; 2] = ["yeni", "incelendi"];
 
 pub struct OlayDeposu {
     baglanti: Connection,
+}
+
+/// Veritabanından okunan alarm (panelde listelenir).
+#[derive(Debug, Serialize)]
+pub struct KayitliAlarm {
+    pub id: i64,
+    pub tur: String,
+    pub ip: String,
+    pub zaman: String,
+    pub aciklama: String,
+    pub durum: String,
+}
+
+/// Alarm listesi filtresi. `None` olan alan filtrelenmez.
+#[derive(Debug, Default)]
+pub struct AlarmFiltresi {
+    pub tur: Option<String>,
+    pub ip: Option<String>,
+    pub durum: Option<String>,
+    pub limit: i64,
 }
 
 impl OlayDeposu {
@@ -26,6 +51,8 @@ impl OlayDeposu {
     }
 
     fn hazirla(baglanti: Connection) -> rusqlite::Result<Self> {
+        // Servis yazarken panel de okuyup yazabilir: kilit varsa hemen hata verme, biraz bekle.
+        baglanti.busy_timeout(Duration::from_secs(2))?;
         baglanti.execute_batch(
             "CREATE TABLE IF NOT EXISTS alarmlar (
                  id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,7 +66,68 @@ impl OlayDeposu {
              );
              CREATE INDEX IF NOT EXISTS idx_alarmlar_ip ON alarmlar(ip);",
         )?;
+
+        // Şema göçü (migration): eski olaylar.db dosyalarında `durum` sütunu yok, ekle.
+        let durum_var: bool = baglanti.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('alarmlar') WHERE name = 'durum'",
+            [],
+            |s| s.get(0),
+        )?;
+        if !durum_var {
+            baglanti.execute_batch(
+                "ALTER TABLE alarmlar ADD COLUMN durum TEXT NOT NULL DEFAULT 'yeni';",
+            )?;
+        }
         Ok(OlayDeposu { baglanti })
+    }
+
+    /// Filtreye uyan alarmlar, en yeniden eskiye.
+    pub fn alarmlari_listele(&self, f: &AlarmFiltresi) -> rusqlite::Result<Vec<KayitliAlarm>> {
+        // Boş filtre "hepsi" demek: `?1 IS NULL OR tur = ?1`. Metin yine parametre olarak gider.
+        let mut sorgu = self.baglanti.prepare(
+            "SELECT id, tur, ip, zaman, aciklama, durum FROM alarmlar
+              WHERE (?1 IS NULL OR tur = ?1)
+                AND (?2 IS NULL OR ip = ?2)
+                AND (?3 IS NULL OR durum = ?3)
+              ORDER BY id DESC LIMIT ?4",
+        )?;
+        let satirlar = sorgu.query_map(params![f.tur, f.ip, f.durum, f.limit], |s| {
+            Ok(KayitliAlarm {
+                id: s.get(0)?,
+                tur: s.get(1)?,
+                ip: s.get(2)?,
+                zaman: s.get(3)?,
+                aciklama: s.get(4)?,
+                durum: s.get(5)?,
+            })
+        })?;
+        satirlar.collect()
+    }
+
+    /// Alarmın durumunu değiştirir. Alarm bulunduysa true.
+    pub fn durum_guncelle(&self, id: i64, durum: &str) -> rusqlite::Result<bool> {
+        let degisen = self.baglanti.execute(
+            "UPDATE alarmlar SET durum = ?1 WHERE id = ?2",
+            params![durum, id],
+        )?;
+        Ok(degisen > 0)
+    }
+
+    /// Son 24 saatte kaydedilen alarmların türe göre sayısı.
+    pub fn son_24_saat_ozeti(&self) -> rusqlite::Result<Vec<(String, i64)>> {
+        let mut sorgu = self.baglanti.prepare(
+            "SELECT tur, COUNT(*) FROM alarmlar
+              WHERE kaydedilme >= datetime('now', '-1 day')
+              GROUP BY tur ORDER BY COUNT(*) DESC",
+        )?;
+        let satirlar = sorgu.query_map([], |s| Ok((s.get(0)?, s.get(1)?)))?;
+        satirlar.collect()
+    }
+
+    /// İncelenmeyi bekleyen alarm sayısı.
+    pub fn yeni_alarm_sayisi(&self) -> rusqlite::Result<i64> {
+        self.baglanti
+            .query_row("SELECT COUNT(*) FROM alarmlar WHERE durum = 'yeni'", [], |s| s.get(0))
     }
 
     /// Bir alarmı kaydeder. Aynısı zaten varsa sessizce atlar.
@@ -114,5 +202,44 @@ mod testler {
             .query_row("SELECT aciklama FROM alarmlar", [], |s| s.get(0))
             .unwrap();
         assert_eq!(saklanan, kotu);
+    }
+
+    #[test]
+    fn listeleme_filtre_ve_durum() {
+        let depo = OlayDeposu::bellekte().unwrap();
+        depo.kaydet(&alarm_zamanli("a", "2026-11-27T06:11:40+03:00")).unwrap();
+        depo.kaydet(&alarm_zamanli("b", "2026-11-27T06:11:41+03:00")).unwrap();
+
+        let hepsi = AlarmFiltresi { limit: 10, ..Default::default() };
+        let liste = depo.alarmlari_listele(&hepsi).unwrap();
+        assert_eq!(liste.len(), 2);
+        assert_eq!(liste[0].aciklama, "b"); // en yeni önce
+        assert_eq!(depo.yeni_alarm_sayisi().unwrap(), 2);
+
+        assert!(depo.durum_guncelle(liste[0].id, "incelendi").unwrap());
+        assert!(!depo.durum_guncelle(9999, "incelendi").unwrap());
+        assert_eq!(depo.yeni_alarm_sayisi().unwrap(), 1);
+
+        let sadece_yeni = AlarmFiltresi { durum: Some("yeni".into()), limit: 10, ..Default::default() };
+        assert_eq!(depo.alarmlari_listele(&sadece_yeni).unwrap().len(), 1);
+        let baska_ip = AlarmFiltresi { ip: Some("192.0.2.1".into()), limit: 10, ..Default::default() };
+        assert!(depo.alarmlari_listele(&baska_ip).unwrap().is_empty());
+
+        assert_eq!(depo.son_24_saat_ozeti().unwrap(), vec![("sql_injection".to_string(), 2)]);
+    }
+
+    #[test]
+    fn eski_semaya_durum_sutunu_eklenir() {
+        let b = Connection::open_in_memory().unwrap();
+        b.execute_batch(
+            "CREATE TABLE alarmlar (id INTEGER PRIMARY KEY AUTOINCREMENT, tur TEXT NOT NULL,
+               ip TEXT NOT NULL, zaman TEXT NOT NULL, aciklama TEXT NOT NULL,
+               kaydedilme TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (tur, ip, zaman));
+             INSERT INTO alarmlar (tur, ip, zaman, aciklama) VALUES ('xss', '192.0.2.4', 'z', 'eski');",
+        )
+        .unwrap();
+        let depo = OlayDeposu::hazirla(b).unwrap();
+        let liste = depo.alarmlari_listele(&AlarmFiltresi { limit: 10, ..Default::default() }).unwrap();
+        assert_eq!(liste[0].durum, "yeni");
     }
 }

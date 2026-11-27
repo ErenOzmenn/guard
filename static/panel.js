@@ -1,0 +1,381 @@
+// Portföy Guard paneli.
+// GÜVENLİK: Alarm açıklamaları ve IP'ler saldırganın gönderdiği metni içerebilir.
+// Bu yüzden veriler sayfaya HER ZAMAN textContent ile yazılır, asla innerHTML ile.
+"use strict";
+
+const $ = (secici) => document.querySelector(secici);
+
+/** Yeni bir DOM öğesi; metin varsa textContent ile (HTML olarak işlenmez). */
+function ogeYap(etiket, sinif, metin) {
+  const e = document.createElement(etiket);
+  if (sinif) e.className = sinif;
+  if (metin !== undefined && metin !== null) e.textContent = String(metin);
+  return e;
+}
+
+/** API isteği. Değiştiren isteklerde CSRF koruması için özel başlık gönderilir. */
+async function api(yol, secenekler = {}) {
+  const basliklar = { "Accept": "application/json" };
+  if (secenekler.govde !== undefined) basliklar["Content-Type"] = "application/json";
+  if (secenekler.metot && secenekler.metot !== "GET") basliklar["X-Guard-Istegi"] = "1";
+  const cevap = await fetch(yol, {
+    method: secenekler.metot || "GET",
+    headers: basliklar,
+    body: secenekler.govde !== undefined ? JSON.stringify(secenekler.govde) : undefined,
+  });
+  let veri = null;
+  try { veri = await cevap.json(); } catch (_) { /* JSON olmayan cevap */ }
+  if (!cevap.ok) {
+    const hatalar = (veri && veri.hatalar) || [`İstek başarısız (${cevap.status})`];
+    throw Object.assign(new Error(hatalar.join(" ")), { hatalar });
+  }
+  return veri;
+}
+
+const TUR_RENK = {
+  brute_force: "var(--c-brute)",
+  sql_injection: "var(--c-sql)",
+  xss: "var(--c-xss)",
+  hesap_riski: "var(--c-hesap)",
+};
+
+function turEtiketi(tur) {
+  return ogeYap("span", `tur tur-${/^[a-z_]+$/.test(tur) ? tur : "diger"}`, tur);
+}
+
+/** "2026-11-27T16:49:30+03:00" -> "2026-11-27 16:49:30" */
+function zamanYaz(z) {
+  return String(z || "").replace("T", " ").slice(0, 19);
+}
+
+function sureYaz(sn) {
+  const g = Math.floor(sn / 86400), s = Math.floor((sn % 86400) / 3600), d = Math.floor((sn % 3600) / 60);
+  if (g) return `${g}g ${s}s`;
+  if (s) return `${s}s ${d}dk`;
+  return `${d}dk ${sn % 60}sn`;
+}
+
+/* ---------------- Sekmeler ---------------- */
+
+function sekmeAc(ad) {
+  document.querySelectorAll(".sekme").forEach((b) => b.classList.toggle("etkin", b.dataset.sekme === ad));
+  document.querySelectorAll(".bolum").forEach((b) => b.classList.toggle("etkin", b.id === ad));
+  if (ad === "alarmlar") alarmlariYukle();
+  if (ad === "ayarlar" && !ayarDurumu.yuklendi) ayarlariYukle();
+  history.replaceState(null, "", `#${ad}`);
+}
+
+/* ---------------- Genel ---------------- */
+
+async function durumuYenile() {
+  let d;
+  try { d = await api("/api/durum"); } catch (_) { return; }
+
+  $("#k-yeni").textContent = d.yeni_alarm;
+  $("#k-gecerli").textContent = d.gecerli.toLocaleString("tr-TR");
+  $("#k-bozuk").textContent = d.bozuk ? `${d.bozuk} bozuk satır atlandı` : "";
+  const toplam24 = d.ozet_24s.reduce((t, o) => t + o.adet, 0);
+  $("#k-24s").textContent = toplam24;
+  $("#k-sure").textContent = sureYaz(d.calisma_suresi_sn);
+  $("#k-son-satir").textContent = d.son_satir ? `son satır ${d.son_satir.slice(11)}` : "henüz satır yok";
+
+  const rozet = $("#yeni-rozet");
+  rozet.textContent = d.yeni_alarm;
+  rozet.classList.toggle("gizli", !d.yeni_alarm);
+  document.title = d.yeni_alarm ? `(${d.yeni_alarm}) Portföy Guard` : "Portföy Guard";
+
+  // Tür dağılımı
+  const kap = $("#tur-dagilimi");
+  kap.replaceChildren();
+  if (!d.ozet_24s.length) {
+    kap.append(ogeYap("p", "bos", "Son 24 saatte alarm yok."));
+  } else {
+    const enCok = Math.max(...d.ozet_24s.map((o) => o.adet));
+    for (const o of d.ozet_24s) {
+      const satir = ogeYap("div", "dagilim-satir");
+      const cubuk = ogeYap("div", "cubuk");
+      const dolgu = ogeYap("span");
+      dolgu.style.width = `${Math.max(4, (o.adet / enCok) * 100)}%`;
+      dolgu.style.background = TUR_RENK[o.tur] || "var(--soluk)";
+      cubuk.append(dolgu);
+      satir.append(turEtiketi(o.tur), cubuk, ogeYap("span", "dagilim-sayi", o.adet));
+      kap.append(satir);
+    }
+  }
+
+  // Kaynaklar
+  kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
+  kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
+}
+
+function kaynakYaz(durumSecici, yolSecici, durum, yol) {
+  const e = $(durumSecici);
+  e.textContent = durum || "–";
+  e.className = "durum " + (durum.startsWith("hata") ? "kotu" : durum.startsWith("izleniyor") ? "iyi" : "kapali");
+  $(yolSecici).textContent = yol;
+}
+
+function canliAlarmEkle(a) {
+  const liste = $("#canli-liste");
+  liste.querySelector(".bos")?.remove();
+  const li = ogeYap("li", "yeni");
+  li.append(
+    ogeYap("span", "zaman", a.zaman),
+    turEtiketi(a.tur),
+    ogeYap("span", "ip", a.ip),
+    ogeYap("span", "metin-acik", a.aciklama),
+  );
+  liste.prepend(li);
+  while (liste.children.length > 30) liste.lastElementChild.remove();
+}
+
+function canliBaglan() {
+  const durum = $("#baglanti");
+  const metin = durum.querySelector(".metin");
+  const kaynak = new EventSource("/api/canli");
+  kaynak.addEventListener("open", () => {
+    durum.className = "baglanti canli";
+    metin.textContent = "Canlı";
+  });
+  kaynak.addEventListener("error", () => {
+    // EventSource kendisi yeniden bağlanmayı dener.
+    durum.className = "baglanti kopuk";
+    metin.textContent = "Bağlantı yok";
+  });
+  kaynak.addEventListener("alarm", (olay) => {
+    let a;
+    try { a = JSON.parse(olay.data); } catch (_) { return; }
+    canliAlarmEkle(a);
+    durumuYenile();
+    if ($("#alarmlar").classList.contains("etkin")) alarmlariYukle();
+  });
+}
+
+/* ---------------- Alarmlar ---------------- */
+
+async function alarmlariYukle() {
+  const form = new FormData($("#filtre"));
+  const sorgu = new URLSearchParams();
+  for (const [ad, deger] of form) if (String(deger).trim()) sorgu.set(ad, String(deger).trim());
+  sorgu.set("limit", "200");
+
+  let liste;
+  try { liste = await api(`/api/alarmlar?${sorgu}`); } catch (h) { return; }
+
+  const govde = $("#alarm-tablo");
+  govde.replaceChildren();
+  $("#alarm-bos").classList.toggle("gizli", liste.length > 0);
+
+  for (const a of liste) {
+    const tr = ogeYap("tr", a.durum === "incelendi" ? "incelendi" : "");
+    const turHucre = ogeYap("td");
+    turHucre.append(turEtiketi(a.tur));
+    const durumHucre = ogeYap("td");
+    const dugme = ogeYap("button", "kucuk", a.durum === "yeni" ? "İncelendi yap" : "Yeniye al");
+    dugme.type = "button";
+    dugme.addEventListener("click", async () => {
+      dugme.disabled = true;
+      try {
+        await api(`/api/alarmlar/${encodeURIComponent(a.id)}/durum`, {
+          metot: "POST",
+          govde: { durum: a.durum === "yeni" ? "incelendi" : "yeni" },
+        });
+      } finally {
+        alarmlariYukle();
+        durumuYenile();
+      }
+    });
+    durumHucre.append(dugme);
+    tr.append(
+      ogeYap("td", "zaman", zamanYaz(a.zaman)),
+      turHucre,
+      ogeYap("td", "ip", a.ip),
+      ogeYap("td", "metin-acik", a.aciklama),
+      durumHucre,
+    );
+    govde.append(tr);
+  }
+}
+
+/* ---------------- Ayarlar ---------------- */
+
+// Formdaki her alan: ayarlar.json'daki yolu, etiketi, türü ve açıklaması.
+const AYAR_SEMASI = [
+  {
+    baslik: "Kaynaklar",
+    aciklama: "Guard'ın izlediği dosyalar.",
+    alanlar: [
+      { yol: "kaynaklar.log_yolu", ad: "Erişim logu", tip: "metin", genis: true, yardim: "nginx combined biçiminde log dosyası." },
+      { yol: "kaynaklar.site_db", ad: "Site veritabanı", tip: "metin", genis: true, yardim: "Boş bırakılırsa hesap analizi yapılmaz. Salt-okunur açılır." },
+      { yol: "kaynaklar.site_db_kontrol_sn", ad: "Veritabanı kontrol aralığı (sn)", tip: "sayi", min: 1, max: 3600 },
+    ],
+  },
+  {
+    baslik: "Brute force",
+    aciklama: "Aynı IP'den kısa sürede çok sayıda başarısız istek (401/403).",
+    alanlar: [
+      { yol: "brute_force.aktif", ad: "Açık", tip: "onay" },
+      { yol: "brute_force.esik", ad: "Deneme sayısı", tip: "sayi", min: 2, max: 10000, yardim: "Bu kadar başarısız deneme…" },
+      { yol: "brute_force.pencere_sn", ad: "Zaman penceresi (sn)", tip: "sayi", min: 1, max: 86400, yardim: "…bu kadar saniye içinde olursa alarm." },
+    ],
+  },
+  {
+    baslik: "Injection",
+    aciklama: "İstek adresinde saldırı kalıpları (URL kodlaması çözülerek).",
+    alanlar: [
+      { yol: "injection.sql", ad: "SQL injection kuralları", tip: "onay" },
+      { yol: "injection.xss", ad: "XSS kuralları", tip: "onay" },
+    ],
+  },
+  {
+    baslik: "Hesap riski",
+    aciklama: "Site veritabanındaki olaylardan kullanıcı başına risk skoru. Etkenlerin puanları toplanır; eşiği geçince alarm.",
+    alanlar: [
+      { yol: "hesap.aktif", ad: "Açık", tip: "onay" },
+      { yol: "hesap.esik", ad: "Alarm eşiği (puan)", tip: "sayi", min: 1, max: 10000 },
+      { yol: "hesap.pencere_dk", ad: "Skor penceresi (dk)", tip: "sayi", min: 1, max: 10080, yardim: "Bundan eski etkenler skora sayılmaz." },
+      { yol: "hesap.yukselme", ad: "Tekrar alarm için artış (puan)", tip: "sayi", min: 0, max: 10000, yardim: "Alarmdan sonra skor bu kadar artarsa 'risk yükseldi' alarmı." },
+      { yol: "hesap.giris_penceresi_dk", ad: "Giriş penceresi (dk)", tip: "sayi", min: 1, max: 10080, yardim: "Başarısız denemeler ve farklı IP'lerden girişler için 'kısa süre'." },
+      { yol: "hesap.sifre_sonrasi_dk", ad: "Şifre sonrası süre (dk)", tip: "sayi", min: 1, max: 10080 },
+      { yol: "hesap.hacim_carpani", ad: "Olağan dışı hacim çarpanı", tip: "sayi", min: 1, max: 1000, adim: 0.1, yardim: "İşlem, kullanıcının medyan işleminin bu katıysa olağan dışı." },
+      { yol: "hesap.min_gecmis", ad: "Kıyas için en az işlem", tip: "sayi", min: 1, max: 1000 },
+      { altBaslik: "Etken puanları (0 = kapalı)" },
+      { yol: "hesap.puanlar.basarisiz_sonrasi_giris", ad: "Başarısız denemeler sonrası giriş", tip: "sayi", min: 0, max: 1000 },
+      { yol: "hesap.puanlar.yeni_ip", ad: "Daha önce görülmemiş IP", tip: "sayi", min: 0, max: 1000 },
+      { yol: "hesap.puanlar.eszamanli_ip", ad: "Farklı IP'lerden yakın giriş", tip: "sayi", min: 0, max: 1000 },
+      { yol: "hesap.puanlar.sifre_degisikligi", ad: "Şifre değişikliği", tip: "sayi", min: 0, max: 1000 },
+      { yol: "hesap.puanlar.buyuk_islem", ad: "Olağan dışı büyük işlem", tip: "sayi", min: 0, max: 1000 },
+      { yol: "hesap.puanlar.sifre_sonrasi_buyuk_islem", ad: "Şifre sonrası büyük işlem", tip: "sayi", min: 0, max: 1000 },
+    ],
+  },
+  {
+    baslik: "Panel",
+    alanlar: [
+      { yol: "panel.port", ad: "Port", tip: "sayi", min: 1024, max: 65535, yardim: "Değişiklik guard yeniden başlatılınca geçerli olur." },
+    ],
+  },
+];
+
+const ayarDurumu = { yuklendi: false, son: null };
+
+const yoldanOku = (nesne, yol) => yol.split(".").reduce((o, k) => (o == null ? undefined : o[k]), nesne);
+function yolaYaz(nesne, yol, deger) {
+  const parcalar = yol.split(".");
+  const son = parcalar.pop();
+  const hedef = parcalar.reduce((o, k) => (o[k] ??= {}), nesne);
+  hedef[son] = deger;
+}
+
+function ayarFormunuKur() {
+  const form = $("#ayar-formu");
+  form.replaceChildren();
+  for (const grup of AYAR_SEMASI) {
+    const fs = ogeYap("fieldset", "ayar-grubu");
+    fs.append(ogeYap("legend", "", grup.baslik));
+    if (grup.aciklama) fs.append(ogeYap("p", "grup-aciklama", grup.aciklama));
+    for (const alan of grup.alanlar) {
+      if (alan.altBaslik) { fs.append(ogeYap("div", "alan-alt-baslik", alan.altBaslik)); continue; }
+      const satir = ogeYap("label", alan.genis ? "alan genis" : "alan");
+      const girdi = ogeYap("input");
+      girdi.name = alan.yol;
+      girdi.dataset.tip = alan.tip;
+      if (alan.tip === "onay") girdi.type = "checkbox";
+      else if (alan.tip === "sayi") {
+        girdi.type = "number";
+        if (alan.min !== undefined) girdi.min = alan.min;
+        if (alan.max !== undefined) girdi.max = alan.max;
+        girdi.step = alan.adim || 1;
+        girdi.required = true;
+      } else {
+        girdi.type = "text";
+        girdi.spellcheck = false;
+        girdi.autocomplete = "off";
+      }
+      satir.append(ogeYap("span", "alan-ad", alan.ad), girdi);
+      if (alan.yardim) satir.append(ogeYap("span", "alan-yardim", alan.yardim));
+      fs.append(satir);
+    }
+    form.append(fs);
+  }
+}
+
+function formuDoldur(ayarlar) {
+  for (const girdi of $("#ayar-formu").querySelectorAll("input")) {
+    const deger = yoldanOku(ayarlar, girdi.name);
+    if (girdi.type === "checkbox") girdi.checked = !!deger;
+    else girdi.value = deger ?? "";
+  }
+}
+
+function formdanOku() {
+  // Formda olmayan alanlar kaybolmasın diye son yüklenen ayarların kopyası üzerine yazılır.
+  const ayarlar = structuredClone(ayarDurumu.son);
+  for (const girdi of $("#ayar-formu").querySelectorAll("input")) {
+    let deger;
+    if (girdi.type === "checkbox") deger = girdi.checked;
+    else if (girdi.dataset.tip === "sayi") deger = Number(girdi.value);
+    else deger = girdi.value.trim();
+    yolaYaz(ayarlar, girdi.name, deger);
+  }
+  return ayarlar;
+}
+
+function mesajGoster(tur, baslik, liste = []) {
+  const m = $("#ayar-mesaj");
+  m.className = `mesaj ${tur}`;
+  m.replaceChildren(ogeYap("span", "", baslik));
+  if (liste.length) {
+    const ul = ogeYap("ul");
+    for (const s of liste) ul.append(ogeYap("li", "", s));
+    m.append(ul);
+  }
+}
+
+async function ayarlariYukle() {
+  try {
+    ayarDurumu.son = await api("/api/ayarlar");
+    ayarDurumu.yuklendi = true;
+    formuDoldur(ayarDurumu.son);
+    $("#ayar-mesaj").replaceChildren();
+  } catch (h) {
+    mesajGoster("hata", "Ayarlar yüklenemedi.", h.hatalar || []);
+  }
+}
+
+async function ayarlariKaydet() {
+  const form = $("#ayar-formu");
+  if (!form.reportValidity()) return;
+  const dugme = $("#ayar-kaydet");
+  dugme.disabled = true;
+  try {
+    const cevap = await api("/api/ayarlar", { metot: "PUT", govde: formdanOku() });
+    ayarDurumu.son = cevap.ayarlar;
+    formuDoldur(cevap.ayarlar);
+    mesajGoster("basari", "Kaydedildi ve uygulandı.", cevap.uyarilar || []);
+    durumuYenile();
+  } catch (h) {
+    mesajGoster("hata", "Kaydedilemedi:", h.hatalar || [h.message]);
+  } finally {
+    dugme.disabled = false;
+  }
+}
+
+/* ---------------- Başlangıç ---------------- */
+
+document.addEventListener("DOMContentLoaded", () => {
+  document.querySelectorAll(".sekme").forEach((b) => b.addEventListener("click", () => sekmeAc(b.dataset.sekme)));
+  $("#filtre").addEventListener("submit", (o) => { o.preventDefault(); alarmlariYukle(); });
+  $("#filtre").addEventListener("change", () => alarmlariYukle());
+  $("#ayar-kaydet").addEventListener("click", ayarlariKaydet);
+  $("#ayar-geri").addEventListener("click", () => {
+    if (ayarDurumu.son) { formuDoldur(ayarDurumu.son); mesajGoster("", "Değişiklikler geri alındı."); }
+  });
+
+  ayarFormunuKur();
+  durumuYenile();
+  setInterval(durumuYenile, 5000);
+  canliBaglan();
+
+  const baslangic = location.hash.slice(1);
+  sekmeAc(["genel", "alarmlar", "ayarlar"].includes(baslangic) ? baslangic : "genel");
+});

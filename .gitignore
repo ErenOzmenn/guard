@@ -16,3 +16,7 @@ logs/
 *.sqlite
 # test-data/ içindeki sahte loglar commit edilir; gerçek loglar edilmez
 !test-data/*.log
+
+# Makineye özel ayarlar (panelden değişir)
+ayarlar.json
+ayarlar.json.tmp

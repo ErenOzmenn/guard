@@ -1,108 +1,120 @@
-// Komut satırı ayarları ve dedektör eşikleri.
+// Komut satırı argümanları.
 //
 // Kullanım:
-//   portfoy-guard [--takip] [--bastan] [--db YOL] [--site-db YOL] [LOG_DOSYASI]
+//   portfoy-guard [--panel] [--takip] [--bastan] [--ayarlar YOL] [--db YOL] [--site-db YOL] [LOG_DOSYASI]
 //
-//   (seçenek yok)  Dosyayı bir kez baştan sona tara, özet yazdır.
-//   --takip        Dosyayı canlı takip et (Ctrl+C ile durur).
-//   --bastan       --takip ile: mevcut satırları da işle (varsayılan: sadece yeniler).
+//   (seçenek yok)  Log dosyasını bir kez baştan sona tara, özet yazdır.
+//   --panel        Servis modu: canlı takip + izleme paneli (http://127.0.0.1:8080).
+//   --takip        Panelsiz canlı takip (Ctrl+C ile durur).
+//   --bastan       Canlı takipte mevcut satırları da işle (varsayılan: sadece yeniler).
+//   --ayarlar YOL  Ayarlar dosyası (varsayılan: ayarlar.json). Eşikler, puanlar, kaynaklar.
 //   --db YOL       Alarm veritabanı (varsayılan: olaylar.db).
-//   --site-db YOL  Sitenin veritabanı: SALT-OKUNUR açılır, hesap riski analiz edilir.
+//   --site-db YOL  Sitenin veritabanı (ayarlar dosyasındakinin yerine geçer).
+//   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
 
-/// Brute force: bu kadar başarısız deneme...
-pub const BRUTE_FORCE_ESIK: usize = 5;
-/// ...bu kadar saniye içinde olursa alarm.
-pub const BRUTE_FORCE_PENCERE_SN: i64 = 60;
-/// Canlı takipte site veritabanının kaç saniyede bir kontrol edileceği.
-pub const SITE_DB_KONTROL_SN: u64 = 5;
-
 #[derive(Debug, PartialEq)]
-pub struct Ayarlar {
-    pub log_yolu: PathBuf,
+pub struct Argumanlar {
+    pub log_yolu: Option<PathBuf>,
     pub db_yolu: PathBuf,
     pub site_db: Option<PathBuf>,
+    pub ayarlar_yolu: PathBuf,
     pub takip: bool,
     pub bastan: bool,
+    pub panel: bool,
 }
 
-impl Ayarlar {
+impl Argumanlar {
     /// Argümanları okur. Program adı (ilk argüman) dahil EDİLMEMELİ.
     /// `impl Iterator`: Vec, env::args() ya da testteki dizi; hepsini kabul eder.
-    pub fn argumanlardan(argumanlar: impl Iterator<Item = String>) -> Result<Ayarlar, String> {
-        let mut ayarlar = Ayarlar {
-            log_yolu: PathBuf::from("test-data/sample.log"),
+    pub fn oku(argumanlar: impl Iterator<Item = String>) -> Result<Argumanlar, String> {
+        let mut a = Argumanlar {
+            log_yolu: None,
             db_yolu: PathBuf::from("olaylar.db"),
             site_db: None,
+            ayarlar_yolu: PathBuf::from("ayarlar.json"),
             takip: false,
             bastan: false,
+            panel: false,
         };
-        let mut log_verildi = false;
 
         let mut argumanlar = argumanlar;
         while let Some(arguman) = argumanlar.next() {
             match arguman.as_str() {
-                "--takip" => ayarlar.takip = true,
-                "--bastan" => ayarlar.bastan = true,
-                "--db" => match argumanlar.next() {
-                    Some(yol) => ayarlar.db_yolu = PathBuf::from(yol),
-                    None => return Err(String::from("--db için bir dosya yolu gerekli")),
-                },
-                "--site-db" => match argumanlar.next() {
-                    Some(yol) => ayarlar.site_db = Some(PathBuf::from(yol)),
-                    None => return Err(String::from("--site-db için bir dosya yolu gerekli")),
-                },
+                "--panel" => a.panel = true,
+                "--takip" => a.takip = true,
+                "--bastan" => a.bastan = true,
+                "--db" => a.db_yolu = PathBuf::from(deger(&mut argumanlar, "--db")?),
+                "--site-db" => a.site_db = Some(PathBuf::from(deger(&mut argumanlar, "--site-db")?)),
+                "--ayarlar" => a.ayarlar_yolu = PathBuf::from(deger(&mut argumanlar, "--ayarlar")?),
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
                 yol => {
-                    if log_verildi {
+                    if a.log_yolu.is_some() {
                         return Err(format!("birden fazla log dosyası verildi: {yol}"));
                     }
-                    ayarlar.log_yolu = PathBuf::from(yol);
-                    log_verildi = true;
+                    a.log_yolu = Some(PathBuf::from(yol));
                 }
             }
         }
 
-        if ayarlar.bastan && !ayarlar.takip {
-            return Err(String::from("--bastan sadece --takip ile kullanılabilir"));
+        if a.bastan && !(a.takip || a.panel) {
+            return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
         }
-        Ok(ayarlar)
+        Ok(a)
     }
+
+    /// Canlı mod mu (panelli ya da panelsiz)?
+    pub fn canli(&self) -> bool {
+        self.takip || self.panel
+    }
+}
+
+/// `--db YOL` gibi değer alan bir seçeneğin değerini okur.
+fn deger(argumanlar: &mut impl Iterator<Item = String>, secenek: &str) -> Result<String, String> {
+    argumanlar
+        .next()
+        .ok_or_else(|| format!("{secenek} için bir dosya yolu gerekli"))
 }
 
 #[cfg(test)]
 mod testler {
     use super::*;
 
-    fn oku(argumanlar: &[&str]) -> Result<Ayarlar, String> {
-        Ayarlar::argumanlardan(argumanlar.iter().map(|a| a.to_string()))
+    fn oku(argumanlar: &[&str]) -> Result<Argumanlar, String> {
+        Argumanlar::oku(argumanlar.iter().map(|a| a.to_string()))
     }
 
     #[test]
     fn varsayilanlar() {
         let a = oku(&[]).unwrap();
-        assert_eq!(a.log_yolu, PathBuf::from("test-data/sample.log"));
+        assert_eq!(a.log_yolu, None);
         assert_eq!(a.db_yolu, PathBuf::from("olaylar.db"));
+        assert_eq!(a.ayarlar_yolu, PathBuf::from("ayarlar.json"));
         assert_eq!(a.site_db, None);
-        assert!(!a.takip && !a.bastan);
+        assert!(!a.takip && !a.bastan && !a.panel && !a.canli());
     }
 
     #[test]
     fn tum_secenekler() {
-        let a = oku(&["--takip", "--bastan", "--db", "x.db", "--site-db", "site.db", "access.log"]).unwrap();
-        assert_eq!(a.log_yolu, PathBuf::from("access.log"));
+        let a = oku(&[
+            "--panel", "--bastan", "--db", "x.db", "--site-db", "site.db", "--ayarlar", "a.json", "access.log",
+        ])
+        .unwrap();
+        assert_eq!(a.log_yolu, Some(PathBuf::from("access.log")));
         assert_eq!(a.db_yolu, PathBuf::from("x.db"));
         assert_eq!(a.site_db, Some(PathBuf::from("site.db")));
-        assert!(a.takip && a.bastan);
+        assert_eq!(a.ayarlar_yolu, PathBuf::from("a.json"));
+        assert!(a.panel && a.bastan && a.canli());
     }
 
     #[test]
     fn hatali_kullanimlar() {
         assert!(oku(&["--db"]).is_err());
         assert!(oku(&["--site-db"]).is_err());
+        assert!(oku(&["--ayarlar"]).is_err());
         assert!(oku(&["--bilinmeyen"]).is_err());
         assert!(oku(&["a.log", "b.log"]).is_err());
         assert!(oku(&["--bastan"]).is_err());

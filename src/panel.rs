@@ -1,0 +1,227 @@
+// İzleme paneli: http://127.0.0.1:<port>
+//
+// Arayüz (static/ klasörü) programın içine gömülür, ayrı dosya kopyalamaya gerek yok.
+// API: durum, alarm listesi, alarm durumu, ayarlar, canlı alarm akışı (Server-Sent Events).
+
+use crate::alert::PanelAlarmi;
+use crate::ayarlar::Ayarlar;
+use crate::isleyici::CalismaDurumu;
+use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{DateTime, Local};
+use serde::Deserialize;
+use serde_json::json;
+use std::convert::Infallible;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tokio::sync::{broadcast, watch};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+const HTML: &str = include_str!("../static/panel.html");
+const CSS: &str = include_str!("../static/panel.css");
+const JS: &str = include_str!("../static/panel.js");
+
+/// Değişiklik isteklerinde (PUT/POST) zorunlu başlık. Başka bir site tarayıcını kullanarak
+/// bu başlıkla istek gönderemez (tarayıcı önce izin sorar, biz izin vermeyiz): CSRF koruması.
+const ISTEK_BASLIGI: &str = "x-guard-istegi";
+
+/// Panelin bütün handler'larla paylaştığı durum.
+pub struct PanelDurumu {
+    pub db_yolu: PathBuf,
+    pub ayarlar_yolu: PathBuf,
+    /// Güncel ayarlar. Panel yeni ayar gönderir, servis döngüsü dinleyip uygular.
+    pub ayarlar: watch::Sender<Ayarlar>,
+    pub yayin: broadcast::Sender<PanelAlarmi>,
+    pub calisma: Arc<CalismaDurumu>,
+    pub baslangic: DateTime<Local>,
+    pub port: u16,
+}
+
+pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
+    let port = durum.port;
+    let uygulama = Router::new()
+        .route("/", get(|| async { dosya(HTML, "text/html; charset=utf-8") }))
+        .route("/panel.css", get(|| async { dosya(CSS, "text/css; charset=utf-8") }))
+        .route("/panel.js", get(|| async { dosya(JS, "text/javascript; charset=utf-8") }))
+        .route("/api/durum", get(api_durum))
+        .route("/api/alarmlar", get(api_alarmlar))
+        .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
+        .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
+        .route("/api/canli", get(api_canli))
+        .layer(middleware::from_fn_with_state(durum.clone(), guvenlik))
+        .with_state(durum);
+
+    // Sadece bu bilgisayardan erişilebilir.
+    let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    axum::serve(dinleyici, uygulama).await
+}
+
+fn dosya(icerik: &'static str, tur: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, tur)], icerik).into_response()
+}
+
+fn hata(kod: StatusCode, mesaj: impl Into<String>) -> Response {
+    (kod, Json(json!({ "hatalar": [mesaj.into()] }))).into_response()
+}
+
+/// Her istekten önce çalışan güvenlik kontrolleri ve her cevaba eklenen güvenlik başlıkları.
+async fn guvenlik(State(d): State<Arc<PanelDurumu>>, istek: Request, sonraki: Next) -> Response {
+    // DNS rebinding'e karşı: kötü niyetli bir alan adı 127.0.0.1'e yönlendirilse bile
+    // Host başlığı o alan adı olur; sadece kendi adresimizi kabul ediyoruz.
+    let host = istek
+        .headers()
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let izinli = [format!("127.0.0.1:{}", d.port), format!("localhost:{}", d.port)];
+    if !izinli.iter().any(|h| h == host) {
+        return (StatusCode::FORBIDDEN, "Geçersiz Host başlığı").into_response();
+    }
+
+    if istek.method() != Method::GET && !istek.headers().contains_key(ISTEK_BASLIGI) {
+        return hata(StatusCode::FORBIDDEN, "Eksik güvenlik başlığı");
+    }
+
+    let mut cevap = sonraki.run(istek).await;
+    let b = cevap.headers_mut();
+    // Sadece kendi dosyalarımızdan script/stil yüklenebilir (XSS'e karşı ek katman).
+    b.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'"),
+    );
+    b.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    b.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    b.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    cevap
+}
+
+// Not: Aşağıdaki handler'lar SQLite'a doğrudan (bloklayarak) erişiyor. Sorgular küçük ve
+// panel tek kullanıcılı olduğu için sorun değil; yük artarsa `spawn_blocking`'e taşınmalı.
+
+async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
+    let depo = match OlayDeposu::ac(&d.db_yolu) {
+        Ok(depo) => depo,
+        Err(h) => return hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    };
+    let c = &d.calisma;
+    let ayarlar = d.ayarlar.borrow().clone();
+    let ozet: Vec<_> = depo
+        .son_24_saat_ozeti()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(tur, adet)| json!({ "tur": tur, "adet": adet }))
+        .collect();
+    let bu_oturum = c.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
+
+    Json(json!({
+        "calisma_suresi_sn": (Local::now() - d.baslangic).num_seconds(),
+        "gecerli": c.gecerli.load(Ordering::Relaxed),
+        "bozuk": c.bozuk.load(Ordering::Relaxed),
+        "son_satir": c.son_satir.lock().ok().and_then(|s| s.clone()),
+        "bu_oturum_alarmlari": bu_oturum,
+        "ozet_24s": ozet,
+        "yeni_alarm": depo.yeni_alarm_sayisi().unwrap_or(0),
+        "kaynaklar": {
+            "log_yolu": ayarlar.kaynaklar.log_yolu,
+            "log_durumu": CalismaDurumu::oku(&c.log_durumu),
+            "site_db": ayarlar.kaynaklar.site_db,
+            "site_db_durumu": CalismaDurumu::oku(&c.site_db_durumu),
+        },
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct AlarmSorgusu {
+    tur: Option<String>,
+    ip: Option<String>,
+    durum: Option<String>,
+    limit: Option<i64>,
+}
+
+/// Boş metin "filtre yok" demek.
+fn bos_degilse(deger: Option<String>) -> Option<String> {
+    deger.map(|d| d.trim().to_string()).filter(|d| !d.is_empty())
+}
+
+async fn api_alarmlar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<AlarmSorgusu>) -> Response {
+    let filtre = AlarmFiltresi {
+        tur: bos_degilse(s.tur),
+        ip: bos_degilse(s.ip),
+        durum: bos_degilse(s.durum),
+        limit: s.limit.unwrap_or(100).clamp(1, 500),
+    };
+    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarmlari_listele(&filtre)) {
+        Ok(liste) => Json(liste).into_response(),
+        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct DurumIstegi {
+    durum: String,
+}
+
+async fn api_alarm_durumu(
+    State(d): State<Arc<PanelDurumu>>,
+    Path(id): Path<i64>,
+    Json(istek): Json<DurumIstegi>,
+) -> Response {
+    if !DURUMLAR.contains(&istek.durum.as_str()) {
+        return hata(StatusCode::BAD_REQUEST, "Geçersiz durum.");
+    }
+    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.durum_guncelle(id, &istek.durum)) {
+        Ok(true) => Json(json!({ "tamam": true })).into_response(),
+        Ok(false) => hata(StatusCode::NOT_FOUND, "Alarm bulunamadı."),
+        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
+}
+
+async fn api_ayarlar(State(d): State<Arc<PanelDurumu>>) -> Json<Ayarlar> {
+    Json(d.ayarlar.borrow().clone())
+}
+
+async fn api_ayarlari_kaydet(State(d): State<Arc<PanelDurumu>>, Json(yeni): Json<Ayarlar>) -> Response {
+    if let Err(hatalar) = yeni.dogrula() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "hatalar": hatalar }))).into_response();
+    }
+
+    // Kaydetmeyi engellemeyen ama kullanıcının bilmesi gereken durumlar.
+    let mut uyarilar = Vec::new();
+    if !std::path::Path::new(&yeni.kaynaklar.log_yolu).is_file() {
+        uyarilar.push(format!("Log dosyası bulunamadı: {}", yeni.kaynaklar.log_yolu));
+    }
+    let site_db = yeni.kaynaklar.site_db.trim();
+    if !site_db.is_empty() && !std::path::Path::new(site_db).is_file() {
+        uyarilar.push(format!("Site veritabanı bulunamadı: {site_db}"));
+    }
+    if yeni.panel.port != d.port {
+        uyarilar.push("Panel portu değişikliği guard yeniden başlatılınca geçerli olur.".to_string());
+    }
+
+    if let Err(h) = yeni.kaydet(&d.ayarlar_yolu) {
+        return hata(StatusCode::INTERNAL_SERVER_ERROR, format!("ayarlar kaydedilemedi: {h}"));
+    }
+    d.ayarlar.send_replace(yeni.clone());
+    Json(json!({ "ayarlar": yeni, "uyarilar": uyarilar })).into_response()
+}
+
+/// Canlı alarm akışı. Tarayıcı `EventSource` ile bağlanır, bağlantı açık kalır;
+/// her yeni alarm anında "alarm" olayı olarak gönderilir.
+async fn api_canli(State(d): State<Arc<PanelDurumu>>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let akis = BroadcastStream::new(d.yayin.subscribe()).filter_map(|sonuc| match sonuc {
+        Ok(alarm) => Event::default().event("alarm").json_data(&alarm).ok().map(Ok),
+        // Tarayıcı çok yavaş kaldıysa kaçırılan alarmlar atlanır; liste zaten DB'den yenilenir.
+        Err(_) => None,
+    });
+    Sse::new(akis).keep_alive(KeepAlive::default())
+}

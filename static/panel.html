@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portföy Guard</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <header class="ust">
+    <div class="marka">
+      <span class="logo" aria-hidden="true">◆</span>
+      <span>Portföy Guard</span>
+    </div>
+    <nav class="sekmeler" role="tablist">
+      <button class="sekme etkin" data-sekme="genel" role="tab">Genel</button>
+      <button class="sekme" data-sekme="alarmlar" role="tab">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></button>
+      <button class="sekme" data-sekme="ayarlar" role="tab">Ayarlar</button>
+    </nav>
+    <div id="baglanti" class="baglanti" title="Canlı bağlantı durumu">
+      <span class="nokta"></span><span class="metin">Bağlanıyor…</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- GENEL -->
+    <section id="genel" class="bolum etkin">
+      <div class="kartlar">
+        <div class="kart"><div class="kart-etiket">İncelenmeyi bekleyen</div><div class="kart-deger" id="k-yeni">–</div></div>
+        <div class="kart"><div class="kart-etiket">İşlenen log satırı</div><div class="kart-deger" id="k-gecerli">–</div><div class="kart-alt" id="k-bozuk"></div></div>
+        <div class="kart"><div class="kart-etiket">Son 24 saat alarm</div><div class="kart-deger" id="k-24s">–</div></div>
+        <div class="kart"><div class="kart-etiket">Çalışma süresi</div><div class="kart-deger" id="k-sure">–</div><div class="kart-alt" id="k-son-satir"></div></div>
+      </div>
+
+      <div class="iki-sutun">
+        <div class="panel-kutu">
+          <h2>Son 24 saat, türe göre</h2>
+          <div id="tur-dagilimi" class="dagilim"><p class="bos">Henüz alarm yok.</p></div>
+        </div>
+        <div class="panel-kutu">
+          <h2>Kaynaklar</h2>
+          <dl class="kaynaklar">
+            <dt>Erişim logu</dt><dd><span id="kay-log-durum" class="durum"></span><code id="kay-log"></code></dd>
+            <dt>Site veritabanı</dt><dd><span id="kay-db-durum" class="durum"></span><code id="kay-db"></code></dd>
+          </dl>
+        </div>
+      </div>
+
+      <div class="panel-kutu">
+        <h2>Canlı alarm akışı</h2>
+        <ul id="canli-liste" class="akis"><li class="bos">Yeni alarm bekleniyor…</li></ul>
+      </div>
+    </section>
+
+    <!-- ALARMLAR -->
+    <section id="alarmlar" class="bolum">
+      <form id="filtre" class="filtre">
+        <label>Tür
+          <select name="tur">
+            <option value="">Hepsi</option>
+            <option value="brute_force">brute_force</option>
+            <option value="sql_injection">sql_injection</option>
+            <option value="xss">xss</option>
+            <option value="hesap_riski">hesap_riski</option>
+          </select>
+        </label>
+        <label>IP <input name="ip" placeholder="ör. 203.0.113.66" autocomplete="off"></label>
+        <label>Durum
+          <select name="durum">
+            <option value="">Hepsi</option>
+            <option value="yeni" selected>Yeni</option>
+            <option value="incelendi">İncelendi</option>
+          </select>
+        </label>
+        <button type="submit">Filtrele</button>
+      </form>
+      <div class="tablo-kap">
+        <table class="tablo">
+          <thead><tr><th>Zaman</th><th>Tür</th><th>IP</th><th>Açıklama</th><th>Durum</th></tr></thead>
+          <tbody id="alarm-tablo"></tbody>
+        </table>
+      </div>
+      <p id="alarm-bos" class="bos gizli">Bu filtreye uyan alarm yok.</p>
+    </section>
+
+    <!-- AYARLAR -->
+    <section id="ayarlar" class="bolum">
+      <p class="aciklama">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
+      <form id="ayar-formu" class="ayar-formu"></form>
+      <div class="ayar-alt">
+        <button id="ayar-kaydet" class="birincil" type="button">Kaydet ve uygula</button>
+        <button id="ayar-geri" type="button">Değişiklikleri geri al</button>
+        <div id="ayar-mesaj" class="mesaj" role="status"></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
