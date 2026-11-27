@@ -1,6 +1,9 @@
-// Parça 1: Log dosyasını satır satır oku ve kaç satır olduğunu say.
-// Henüz parse yok; sadece dosya I/O ve hata yönetimi (Result) öğreniyoruz.
+// Log dosyasını oku, satırları parse et, en çok 401/403 alan 10 IP'yi yazdır.
 
+mod analiz;
+mod parser;
+
+use parser::{LogKaydi, Parser};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::process;
@@ -8,26 +11,42 @@ use std::process;
 fn main() {
     let yol = "test-data/sample.log";
 
-    match satir_say(yol) {
-        Ok(adet) => println!("{yol}: {adet} satır okundu"),
+    let (kayitlar, bozuk) = match dosyayi_oku(yol) {
+        Ok(sonuc) => sonuc,
         Err(hata) => {
             eprintln!("Hata: '{yol}' okunamadı: {hata}");
             process::exit(1);
         }
+    };
+
+    println!("{yol}: {} geçerli kayıt, {bozuk} bozuk satır\n", kayitlar.len());
+
+    println!("En çok 401/403 alan IP'ler:");
+    let ilk_on = analiz::en_cok_reddedilen_ipler(&kayitlar, 10);
+    for (sira, (ip, adet)) in ilk_on.iter().enumerate() {
+        println!("{:>2}. {:<16} {}", sira + 1, ip, adet);
     }
 }
 
-/// Dosyayı açar, satırları tek tek okur ve sayısını döner.
-/// Herhangi bir I/O hatasında panik yerine `Err` döner.
-fn satir_say(yol: &str) -> io::Result<usize> {
+/// Dosyadaki geçerli kayıtları ve bozuk satır sayısını döner.
+fn dosyayi_oku(yol: &str) -> io::Result<(Vec<LogKaydi>, usize)> {
     let dosya = File::open(yol)?;
     let okuyucu = BufReader::new(dosya);
+    let parser = Parser::new();
 
-    let mut sayac: usize = 0;
-    for satir in okuyucu.lines() {
-        let _satir: String = satir?;
-        sayac += 1;
+    let mut kayitlar: Vec<LogKaydi> = Vec::new();
+    let mut bozuk: usize = 0;
+
+    for (index, satir) in okuyucu.lines().enumerate() {
+        let satir = satir?;
+        match parser.parse(&satir) {
+            Ok(kayit) => kayitlar.push(kayit),
+            Err(hata) => {
+                bozuk += 1;
+                eprintln!("Uyarı: satır {} atlandı: {hata}", index + 1);
+            }
+        }
     }
 
-    Ok(sayac)
+    Ok((kayitlar, bozuk))
 }
