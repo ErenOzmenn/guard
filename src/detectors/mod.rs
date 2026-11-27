@@ -1,6 +1,7 @@
 // Dedektörlerin ortak tipleri ve arayüzü.
 
 pub mod bruteforce;
+pub mod hesap;
 pub mod injection;
 
 use crate::parser::LogKaydi;
