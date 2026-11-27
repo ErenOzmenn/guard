@@ -1,0 +1,152 @@
+// Brute force dedektörü: aynı IP'den kısa sürede çok sayıda 401/403.
+//
+// Kayan pencere (sliding window): her IP için son başarısız denemelerin zamanlarını
+// bir kuyrukta tutarız. Yeni deneme gelince pencereden taşanları baştan atarız.
+// Kuyrukta `esik` kadar deneme kalırsa alarm veririz.
+
+use super::Alarm;
+use crate::parser::LogKaydi;
+use chrono::{DateTime, FixedOffset, TimeDelta};
+use std::collections::{HashMap, VecDeque};
+
+pub struct BruteForceDedektoru {
+    esik: usize,
+    pencere: TimeDelta,
+    /// IP -> pencere içindeki başarısız denemelerin zamanları (eskiden yeniye)
+    denemeler: HashMap<String, VecDeque<DateTime<FixedOffset>>>,
+    /// IP -> son alarm zamanı (aynı saldırı için alarm yağmurunu önler)
+    son_alarm: HashMap<String, DateTime<FixedOffset>>,
+}
+
+impl BruteForceDedektoru {
+    pub fn new(esik: usize, pencere: TimeDelta) -> Self {
+        BruteForceDedektoru {
+            esik,
+            pencere,
+            denemeler: HashMap::new(),
+            son_alarm: HashMap::new(),
+        }
+    }
+
+    /// Bir kaydı işler; eşik aşıldıysa alarm döner.
+    /// Not: kayıtların zaman sırasıyla geldiğini varsayar (nginx logu öyle yazar).
+    pub fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
+        if kayit.durum != 401 && kayit.durum != 403 {
+            return None;
+        }
+
+        let simdi = kayit.zaman;
+        let kuyruk = self.denemeler.entry(kayit.ip.clone()).or_default();
+        kuyruk.push_back(simdi);
+
+        // Pencerenin dışına düşen eski denemeleri at.
+        while let Some(&en_eski) = kuyruk.front() {
+            if simdi - en_eski > self.pencere {
+                kuyruk.pop_front();
+            } else {
+                break;
+            }
+        }
+
+        let adet = kuyruk.len();
+        if adet < self.esik {
+            return None;
+        }
+
+        // Bu IP için yakın zamanda zaten alarm verdiysek tekrar verme.
+        if let Some(&onceki) = self.son_alarm.get(&kayit.ip) {
+            if simdi - onceki <= self.pencere {
+                return None;
+            }
+        }
+        self.son_alarm.insert(kayit.ip.clone(), simdi);
+
+        Some(Alarm {
+            tur: "brute_force",
+            ip: kayit.ip.clone(),
+            zaman: simdi,
+            aciklama: format!(
+                "{} saniye içinde {} başarısız deneme (401/403)",
+                self.pencere.num_seconds(),
+                adet
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    /// Başlangıçtan `saniye` sonra, verilen IP ve durumla bir kayıt üretir.
+    fn kayit(ip: &str, saniye: i64, durum: u16) -> LogKaydi {
+        let baslangic = DateTime::parse_from_rfc3339("2026-11-27T03:14:00+03:00").unwrap();
+        LogKaydi {
+            ip: ip.to_string(),
+            zaman: baslangic + TimeDelta::seconds(saniye),
+            metot: String::from("POST"),
+            yol: String::from("/api/login"),
+            durum,
+            user_agent: String::from("test"),
+        }
+    }
+
+    fn dedektor() -> BruteForceDedektoru {
+        BruteForceDedektoru::new(5, TimeDelta::seconds(60))
+    }
+
+    /// Kayıtları sırayla işler, üretilen alarmları toplar.
+    fn calistir(d: &mut BruteForceDedektoru, kayitlar: &[LogKaydi]) -> Vec<Alarm> {
+        kayitlar.iter().filter_map(|k| d.isle(k)).collect()
+    }
+
+    #[test]
+    fn pencere_icinde_esik_asilirsa_alarm() {
+        let mut d = dedektor();
+        let kayitlar: Vec<LogKaydi> = (0..5).map(|i| kayit("203.0.113.1", i, 401)).collect();
+        let alarmlar = calistir(&mut d, &kayitlar);
+        assert_eq!(alarmlar.len(), 1);
+        assert_eq!(alarmlar[0].ip, "203.0.113.1");
+    }
+
+    #[test]
+    fn esik_altinda_alarm_yok() {
+        let mut d = dedektor();
+        let kayitlar: Vec<LogKaydi> = (0..4).map(|i| kayit("203.0.113.1", i, 401)).collect();
+        assert!(calistir(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn pencereye_yayilmis_denemeler_alarm_vermez() {
+        let mut d = dedektor();
+        // 5 deneme ama her biri 30 sn arayla: herhangi 60 sn'de en fazla 3 deneme var.
+        let kayitlar: Vec<LogKaydi> = (0..5).map(|i| kayit("203.0.113.1", i * 30, 401)).collect();
+        assert!(calistir(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn basarili_istekler_sayilmaz() {
+        let mut d = dedektor();
+        let kayitlar: Vec<LogKaydi> = (0..10).map(|i| kayit("192.0.2.1", i, 200)).collect();
+        assert!(calistir(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn ayni_saldiri_icin_tek_alarm() {
+        let mut d = dedektor();
+        let kayitlar: Vec<LogKaydi> = (0..12).map(|i| kayit("203.0.113.1", i, 401)).collect();
+        assert_eq!(calistir(&mut d, &kayitlar).len(), 1);
+    }
+
+    #[test]
+    fn ipler_birbirinden_bagimsiz_sayilir() {
+        let mut d = dedektor();
+        let mut kayitlar = Vec::new();
+        for i in 0..3 {
+            kayitlar.push(kayit("203.0.113.1", i, 401));
+            kayitlar.push(kayit("203.0.113.2", i, 401));
+        }
+        // İki IP'nin toplamı 6, ama tek tek 3'er: alarm olmamalı.
+        assert!(calistir(&mut d, &kayitlar).is_empty());
+    }
+}

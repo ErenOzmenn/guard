@@ -36,7 +36,7 @@ mod testler {
     fn kayit(ip: &str, durum: u16) -> LogKaydi {
         LogKaydi {
             ip: ip.to_string(),
-            zaman: String::from("27/Nov/2026:03:14:01 +0300"),
+            zaman: chrono::DateTime::parse_from_rfc3339("2026-11-27T03:14:01+03:00").unwrap(),
             metot: String::from("POST"),
             yol: String::from("/api/login"),
             durum,
