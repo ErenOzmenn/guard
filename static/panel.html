@@ -21,6 +21,7 @@
     <div id="baglanti" class="baglanti" title="Canlı bağlantı durumu">
       <span class="nokta"></span><span class="metin">Bağlanıyor…</span>
     </div>
+    <button id="cikis" class="kucuk" type="button">Çıkış</button>
   </header>
 
   <main>
@@ -44,7 +45,9 @@
             <dt>Erişim logu</dt><dd><span id="kay-log-durum" class="durum"></span><code id="kay-log"></code></dd>
             <dt>Site veritabanı</dt><dd><span id="kay-db-durum" class="durum"></span><code id="kay-db"></code></dd>
             <dt>Telegram</dt><dd><span id="kay-tg-durum" class="durum"></span></dd>
+            <dt>Denetim kaydı</dt><dd><span id="denetim-durum" class="durum"></span><code id="denetim-ayrinti"></code></dd>
           </dl>
+          <button id="denetim-dogrula" class="kucuk" type="button">Zinciri şimdi doğrula</button>
         </div>
       </div>
 
@@ -63,6 +66,9 @@
             <option value="brute_force">brute_force</option>
             <option value="sql_injection">sql_injection</option>
             <option value="xss">xss</option>
+            <option value="tarama">tarama</option>
+            <option value="saldiri_araci">saldiri_araci</option>
+            <option value="cok_404">cok_404</option>
             <option value="hesap_riski">hesap_riski</option>
           </select>
         </label>
@@ -94,6 +100,19 @@
         <button id="ayar-geri" type="button">Değişiklikleri geri al</button>
         <div id="ayar-mesaj" class="mesaj" role="status"></div>
       </div>
+
+      <form id="sifre-formu" class="ayar-grubu sifre-formu">
+        <h3>Panel şifresini değiştir</h3>
+        <p class="grup-aciklama">En az 10 karakter. Değiştirince bu tarayıcı dışındaki bütün oturumlar kapanır.</p>
+        <label class="alan genis"><span class="alan-ad">Mevcut şifre</span>
+          <input name="eski" type="password" autocomplete="current-password" required></label>
+        <label class="alan genis"><span class="alan-ad">Yeni şifre</span>
+          <input name="yeni" type="password" autocomplete="new-password" minlength="10" required></label>
+        <label class="alan genis"><span class="alan-ad">Yeni şifre (tekrar)</span>
+          <input name="tekrar" type="password" autocomplete="new-password" minlength="10" required></label>
+        <button type="submit">Şifreyi değiştir</button>
+        <div id="sifre-mesaj" class="mesaj" role="status"></div>
+      </form>
     </section>
   </main>
 </body>

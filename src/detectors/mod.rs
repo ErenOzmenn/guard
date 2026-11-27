@@ -3,6 +3,7 @@
 pub mod bruteforce;
 pub mod hesap;
 pub mod injection;
+pub mod tarama;
 
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset};

@@ -14,6 +14,9 @@
   --c-sql: #8a3ffc;
   --c-xss: #b25e09;
   --c-hesap: #0b7285;
+  --c-tarama: #5c6b00;
+  --c-arac: #a3195b;
+  --c-404: #6b7280;
   color-scheme: light;
 }
 
@@ -34,6 +37,9 @@
     --c-sql: #b48cff;
     --c-xss: #f0a44b;
     --c-hesap: #4cc9db;
+    --c-tarama: #c3d94e;
+    --c-arac: #f472b6;
+    --c-404: #a1a9b8;
     color-scheme: dark;
   }
 }
@@ -120,6 +126,9 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 .tur-sql_injection { color: var(--c-sql); }
 .tur-xss { color: var(--c-xss); }
 .tur-hesap_riski { color: var(--c-hesap); }
+.tur-tarama { color: var(--c-tarama); }
+.tur-saldiri_araci { color: var(--c-arac); }
+.tur-cok_404 { color: var(--c-404); }
 
 /* Canlı akış */
 .akis { list-style: none; margin: 0; padding: 0; }
@@ -185,6 +194,25 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .mesaj.basari { color: var(--basari); }
 .mesaj.hata { color: var(--tehlike); }
 .mesaj ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* Şifre değiştirme */
+.sifre-formu { max-width: 480px; margin-top: 16px; display: grid; gap: 4px; }
+.sifre-formu h3 { margin: 0; font-size: 16px; }
+.sifre-formu button { justify-self: start; margin-top: 8px; }
+.kaynaklar + button { margin-top: 12px; }
+
+/* Giriş sayfası */
+.giris-sayfasi { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.giris-kutu {
+  width: 100%; max-width: 360px; padding: 28px; background: var(--yuzey);
+  border: 1px solid var(--kenar); border-radius: 14px; box-shadow: var(--golge);
+}
+.giris-kutu .marka { font-size: 18px; margin-bottom: 20px; }
+.giris-kutu form { display: grid; gap: 10px; }
+.giris-kutu label { color: var(--soluk); font-size: 13px; }
+.giris-kutu input { width: 100%; }
+.giris-kutu .aciklama { font-size: 12px; margin: 16px 0 0; }
+.giris-kutu .mesaj:empty { display: none; }
 
 @media (max-width: 760px) {
   .ust { flex-wrap: wrap; height: auto; padding: 10px 16px; gap: 8px; }

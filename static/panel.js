@@ -23,6 +23,11 @@ async function api(yol, secenekler = {}) {
     headers: basliklar,
     body: secenekler.govde !== undefined ? JSON.stringify(secenekler.govde) : undefined,
   });
+  if (cevap.status === 401) {
+    // Oturum bitmiş ya da hiç yok: giriş sayfasına.
+    location.href = "/giris";
+    throw Object.assign(new Error("Giriş gerekli."), { hatalar: ["Giriş gerekli."] });
+  }
   let veri = null;
   try { veri = await cevap.json(); } catch (_) { /* JSON olmayan cevap */ }
   if (!cevap.ok) {
@@ -36,6 +41,9 @@ const TUR_RENK = {
   brute_force: "var(--c-brute)",
   sql_injection: "var(--c-sql)",
   xss: "var(--c-xss)",
+  tarama: "var(--c-tarama)",
+  saldiri_araci: "var(--c-arac)",
+  cok_404: "var(--c-404)",
   hesap_riski: "var(--c-hesap)",
 };
 
@@ -231,6 +239,18 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "Tarama ve keşif",
+    aciklama: "Saldırganın saldırı öncesi siteyi yoklaması.",
+    alanlar: [
+      { yol: "tarama.hassas_yol", ad: "Hassas yol denemeleri", tip: "onay", yardim: "/.env, /.git, /wp-admin, yedek dosyaları (.sql, .bak), ../ ile dizin atlama." },
+      { yol: "tarama.saldiri_araci", ad: "Saldırı aracı user-agent'ları", tip: "onay", yardim: "sqlmap, hydra, nikto, nmap, gobuster, nuclei…" },
+      { yol: "tarama.cok_404", ad: "Kısa sürede çok sayıda 404", tip: "onay" },
+      { yol: "tarama.esik_404", ad: "404 sayısı", tip: "sayi", min: 2, max: 10000 },
+      { yol: "tarama.pencere_404_sn", ad: "404 penceresi (sn)", tip: "sayi", min: 1, max: 86400 },
+      { yol: "tarama.tekrar_sn", ad: "Aynı IP için tekrar alarm aralığı (sn)", tip: "sayi", min: 0, max: 86400, yardim: "Bu süre içinde aynı IP'den aynı türde ikinci alarm verilmez." },
+    ],
+  },
+  {
     baslik: "Hesap riski",
     aciklama: "Site veritabanındaki olaylardan kullanıcı başına risk skoru. Etkenlerin puanları toplanır; eşiği geçince alarm.",
     alanlar: [
@@ -315,7 +335,7 @@ function ayarFormunuKur() {
   }
 }
 
-const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "hesap_riski"];
+const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "hesap_riski"];
 
 /** Alarm türü onay kutuları. Ayarda boş liste "hepsi" demek. */
 function turSecimiYap(alan) {
@@ -473,9 +493,66 @@ async function ayarlariKaydet() {
   }
 }
 
+/* ---------------- Denetim kaydı ---------------- */
+
+async function denetimiYenile() {
+  const durum = $("#denetim-durum");
+  const ayrinti = $("#denetim-ayrinti");
+  try {
+    const r = await api("/api/denetim");
+    if (r.saglam) {
+      durum.textContent = `sağlam (${r.kayit_sayisi} kayıt)`;
+      durum.className = "durum iyi";
+      ayrinti.textContent = r.son_hash ? `son hash ${r.son_hash.slice(0, 16)}…` : "";
+      ayrinti.title = r.son_hash || "";
+    } else {
+      durum.textContent = `BOZUK: kayıt #${r.ilk_bozuk_id}`;
+      durum.className = "durum kotu";
+      ayrinti.textContent = r.neden || "";
+    }
+  } catch (h) {
+    durum.textContent = "doğrulanamadı";
+    durum.className = "durum kotu";
+    ayrinti.textContent = h.message;
+  }
+}
+
+/* ---------------- Oturum ---------------- */
+
+async function cikisYap() {
+  try { await api("/api/cikis", { metot: "POST", govde: {} }); } catch (_) { /* yine de çık */ }
+  location.href = "/giris";
+}
+
+async function sifreDegistir(olay) {
+  olay.preventDefault();
+  const form = olay.target;
+  const mesaj = $("#sifre-mesaj");
+  const v = Object.fromEntries(new FormData(form));
+  if (v.yeni !== v.tekrar) {
+    mesaj.className = "mesaj hata";
+    mesaj.textContent = "Yeni şifreler aynı değil.";
+    return;
+  }
+  try {
+    await api("/api/sifre", { metot: "POST", govde: { eski: v.eski, yeni: v.yeni } });
+    form.reset();
+    mesaj.className = "mesaj basari";
+    mesaj.textContent = "Şifre değiştirildi. Diğer oturumlar kapatıldı.";
+  } catch (h) {
+    mesaj.className = "mesaj hata";
+    mesaj.textContent = h.message;
+  }
+}
+
 /* ---------------- Başlangıç ---------------- */
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("#cikis").addEventListener("click", cikisYap);
+  $("#sifre-formu").addEventListener("submit", sifreDegistir);
+  $("#denetim-dogrula").addEventListener("click", denetimiYenile);
+  denetimiYenile();
+  setInterval(denetimiYenile, 60000);
   document.querySelectorAll(".sekme").forEach((b) => b.addEventListener("click", () => sekmeAc(b.dataset.sekme)));
   $("#filtre").addEventListener("submit", (o) => { o.preventDefault(); alarmlariYukle(); });
   $("#filtre").addEventListener("change", () => alarmlariYukle());

@@ -7,6 +7,7 @@ use crate::alert::AlarmKanali;
 use crate::ayarlar::Ayarlar;
 use crate::detectors::bruteforce::BruteForceDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
+use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::{Alarm, Dedektor};
 use crate::parser::{LogKaydi, Parser};
 use chrono::{Local, TimeDelta};
@@ -67,6 +68,10 @@ fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
     }
     if a.injection.sql || a.injection.xss {
         liste.push(Box::new(InjectionDedektoru::new(a.injection.sql, a.injection.xss)));
+    }
+    let t = &a.tarama;
+    if t.hassas_yol || t.saldiri_araci || t.cok_404 {
+        liste.push(Box::new(TaramaDedektoru::new(t.clone())));
     }
     liste
 }
@@ -135,7 +140,7 @@ impl Isleyici {
             self.durum.bozuk.load(Ordering::Relaxed)
         );
         let sayilar = self.durum.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
-        for ad in ["brute_force", "injection", "hesap_riski"] {
+        for ad in ["brute_force", "injection", "tarama", "hesap_riski"] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
     }

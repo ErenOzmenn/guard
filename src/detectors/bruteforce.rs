@@ -16,7 +16,12 @@ pub struct BruteForceDedektoru {
     denemeler: HashMap<String, VecDeque<DateTime<FixedOffset>>>,
     /// IP -> son alarm zamanı (aynı saldırı için alarm yağmurunu önler)
     son_alarm: HashMap<String, DateTime<FixedOffset>>,
+    /// Kaç başarısız istek işlendi; her TEMIZLIK_ARALIGI'nda bir bellek temizliği yapılır.
+    islenen: u64,
 }
+
+/// Bu kadar başarısız istekte bir, artık ilgisiz IP'ler bellekten silinir.
+const TEMIZLIK_ARALIGI: u64 = 1000;
 
 impl BruteForceDedektoru {
     pub fn new(esik: usize, pencere: TimeDelta) -> Self {
@@ -25,7 +30,23 @@ impl BruteForceDedektoru {
             pencere,
             denemeler: HashMap::new(),
             son_alarm: HashMap::new(),
+            islenen: 0,
         }
+    }
+
+    /// Penceresi tamamen dolmuş (son denemesi `pencere`den eski) IP'leri siler.
+    /// Bu olmadan, günlerce çalışan serviste her farklı IP bellekte sonsuza kadar kalırdı;
+    /// saldırgan binlerce sahte IP ile belleği şişirebilirdi.
+    fn temizle(&mut self, simdi: DateTime<FixedOffset>) {
+        let pencere = self.pencere;
+        self.denemeler
+            .retain(|_, kuyruk| kuyruk.back().is_some_and(|son| simdi - *son <= pencere));
+        self.son_alarm.retain(|_, zaman| simdi - *zaman <= pencere);
+    }
+
+    #[cfg(test)]
+    fn izlenen_ip_sayisi(&self) -> usize {
+        self.denemeler.len()
     }
 }
 
@@ -42,6 +63,11 @@ impl Dedektor for BruteForceDedektoru {
         }
 
         let simdi = kayit.zaman;
+        self.islenen += 1;
+        if self.islenen % TEMIZLIK_ARALIGI == 0 {
+            self.temizle(simdi);
+        }
+
         let kuyruk = self.denemeler.entry(kayit.ip.clone()).or_default();
         kuyruk.push_back(simdi);
 
@@ -154,5 +180,20 @@ mod testler {
         }
         // İki IP'nin toplamı 6, ama tek tek 3'er: alarm olmamalı.
         assert!(calistir(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn eski_ipler_bellekten_silinir() {
+        let mut d = dedektor();
+        // 999 farklı IP'den birer deneme (saldırganın sahte IP yağmuru).
+        let eskiler: Vec<LogKaydi> = (0..999)
+            .map(|i| kayit(&format!("198.51.100.{}", i % 250), i / 250, 401))
+            .collect();
+        calistir(&mut d, &eskiler);
+        assert!(d.izlenen_ip_sayisi() > 200);
+
+        // 1 saat sonra gelen 1000. deneme temizliği tetikler: eskiler pencere dışında.
+        calistir(&mut d, &[kayit("203.0.113.9", 3600, 401)]);
+        assert_eq!(d.izlenen_ip_sayisi(), 1);
     }
 }

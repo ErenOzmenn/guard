@@ -82,7 +82,7 @@ impl Dedektor for InjectionDedektoru {
 
 /// Yüzde kodlamasını (%27 gibi) çözer, `+` işaretini boşluğa çevirir.
 /// Geçersiz kodlamaları (%ZZ) olduğu gibi bırakır; asla panik yapmaz.
-fn url_coz(girdi: &str) -> String {
+pub(crate) fn url_coz(girdi: &str) -> String {
     let baytlar = girdi.as_bytes();
     let mut cikti: Vec<u8> = Vec::with_capacity(baytlar.len());
     let mut i = 0;
@@ -121,7 +121,7 @@ fn hex_deger(b: u8) -> Option<u8> {
 
 /// Saldırganın kontrol ettiği metni alarmda göstermeden önce zararsızlaştırır:
 /// kontrol karakterlerini (terminal kaçış kodları dahil) görünür hale getirir ve kısaltır.
-fn guvenli_ozet(metin: &str) -> String {
+pub(crate) fn guvenli_ozet(metin: &str) -> String {
     let mut ozet = String::new();
     for (sayac, karakter) in metin.chars().enumerate() {
         if sayac >= OZET_UZUNLUGU {

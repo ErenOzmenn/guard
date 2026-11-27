@@ -5,11 +5,12 @@
 
 use crate::alert::PanelAlarmi;
 use crate::ayarlar::{chat_id_gecerli, Ayarlar};
+use crate::giris::{self, GirisHatasi, GirisYoneticisi};
 use crate::isleyici::CalismaDurumu;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
 use crate::telegram::TelegramIstemci;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -30,6 +31,11 @@ use tokio_stream::{Stream, StreamExt};
 const HTML: &str = include_str!("../static/panel.html");
 const CSS: &str = include_str!("../static/panel.css");
 const JS: &str = include_str!("../static/panel.js");
+const GIRIS_HTML: &str = include_str!("../static/giris.html");
+const GIRIS_JS: &str = include_str!("../static/giris.js");
+
+/// Giriş yapmadan erişilebilen adresler (giriş sayfasının kendisi ve onun dosyaları).
+const ACIK_YOLLAR: [&str; 4] = ["/giris", "/giris.js", "/panel.css", "/api/giris"];
 
 /// Değişiklik isteklerinde (PUT/POST) zorunlu başlık. Başka bir site tarayıcını kullanarak
 /// bu başlıkla istek gönderemez (tarayıcı önce izin sorar, biz izin vermeyiz): CSRF koruması.
@@ -44,6 +50,7 @@ pub struct PanelDurumu {
     pub yayin: broadcast::Sender<PanelAlarmi>,
     pub calisma: Arc<CalismaDurumu>,
     pub telegram: TelegramIstemci,
+    pub giris: GirisYoneticisi,
     pub baslangic: DateTime<Local>,
     pub port: u16,
 }
@@ -54,6 +61,12 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
         .route("/", get(|| async { dosya(HTML, "text/html; charset=utf-8") }))
         .route("/panel.css", get(|| async { dosya(CSS, "text/css; charset=utf-8") }))
         .route("/panel.js", get(|| async { dosya(JS, "text/javascript; charset=utf-8") }))
+        .route("/giris", get(|| async { dosya(GIRIS_HTML, "text/html; charset=utf-8") }))
+        .route("/giris.js", get(|| async { dosya(GIRIS_JS, "text/javascript; charset=utf-8") }))
+        .route("/api/giris", post(api_giris))
+        .route("/api/cikis", post(api_cikis))
+        .route("/api/sifre", post(api_sifre))
+        .route("/api/denetim", get(api_denetim))
         .route("/api/durum", get(api_durum))
         .route("/api/alarmlar", get(api_alarmlar))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
@@ -87,15 +100,24 @@ async fn guvenlik(State(d): State<Arc<PanelDurumu>>, istek: Request, sonraki: Ne
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
     let izinli = [format!("127.0.0.1:{}", d.port), format!("localhost:{}", d.port)];
-    if !izinli.iter().any(|h| h == host) {
-        return (StatusCode::FORBIDDEN, "Geçersiz Host başlığı").into_response();
-    }
+    let yol = istek.uri().path().to_string();
+    let giris_yapildi = istek_anahtari(istek.headers()).is_some_and(|a| d.giris.oturum_gecerli(&a));
 
-    if istek.method() != Method::GET && !istek.headers().contains_key(ISTEK_BASLIGI) {
-        return hata(StatusCode::FORBIDDEN, "Eksik güvenlik başlığı");
-    }
+    let mut cevap = if !izinli.iter().any(|h| h == host) {
+        (StatusCode::FORBIDDEN, "Geçersiz Host başlığı").into_response()
+    } else if istek.method() != Method::GET && !istek.headers().contains_key(ISTEK_BASLIGI) {
+        hata(StatusCode::FORBIDDEN, "Eksik güvenlik başlığı")
+    } else if !giris_yapildi && !ACIK_YOLLAR.contains(&yol.as_str()) {
+        // Giriş yapılmamış: API'ye 401, sayfalara giriş sayfasına yönlendirme.
+        if yol.starts_with("/api/") {
+            hata(StatusCode::UNAUTHORIZED, "Giriş gerekli.")
+        } else {
+            (StatusCode::FOUND, [(header::LOCATION, "/giris")]).into_response()
+        }
+    } else {
+        sonraki.run(istek).await
+    };
 
-    let mut cevap = sonraki.run(istek).await;
     let b = cevap.headers_mut();
     // Sadece kendi dosyalarımızdan script/stil yüklenebilir (XSS'e karşı ek katman).
     b.insert(
@@ -106,6 +128,63 @@ async fn guvenlik(State(d): State<Arc<PanelDurumu>>, istek: Request, sonraki: Ne
     b.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     b.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     cevap
+}
+
+fn istek_anahtari(basliklar: &HeaderMap) -> Option<String> {
+    let cerez = basliklar.get(header::COOKIE)?.to_str().ok()?;
+    giris::cerezden_anahtar(cerez)
+}
+
+#[derive(Deserialize)]
+struct GirisIstegi {
+    sifre: String,
+}
+
+async fn api_giris(State(d): State<Arc<PanelDurumu>>, Json(istek): Json<GirisIstegi>) -> Response {
+    match d.giris.giris_yap(istek.sifre).await {
+        Ok(anahtar) => (
+            [(header::SET_COOKIE, giris::oturum_cerezi(&anahtar))],
+            Json(json!({ "tamam": true })),
+        )
+            .into_response(),
+        Err(GirisHatasi::YanlisSifre) => {
+            eprintln!("Uyarı: panele hatalı şifreyle giriş denemesi");
+            hata(StatusCode::UNAUTHORIZED, "Şifre hatalı.")
+        }
+        Err(GirisHatasi::Kilitli { kalan_sn }) => hata(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("Çok fazla hatalı deneme. {kalan_sn} sn sonra tekrar deneyin."),
+        ),
+        Err(GirisHatasi::Sunucu(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, h),
+    }
+}
+
+async fn api_cikis(State(d): State<Arc<PanelDurumu>>, basliklar: HeaderMap) -> Response {
+    if let Some(anahtar) = istek_anahtari(&basliklar) {
+        d.giris.cikis(&anahtar);
+    }
+    ([(header::SET_COOKIE, giris::cerez_sil())], Json(json!({ "tamam": true }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct SifreIstegi {
+    eski: String,
+    yeni: String,
+}
+
+async fn api_sifre(State(d): State<Arc<PanelDurumu>>, basliklar: HeaderMap, Json(istek): Json<SifreIstegi>) -> Response {
+    let anahtar = istek_anahtari(&basliklar).unwrap_or_default();
+    match d.giris.sifre_degistir(istek.eski, istek.yeni, &anahtar).await {
+        Ok(()) => Json(json!({ "tamam": true })).into_response(),
+        Err(h) => hata(StatusCode::BAD_REQUEST, h),
+    }
+}
+
+async fn api_denetim(State(d): State<Arc<PanelDurumu>>) -> Response {
+    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.zinciri_dogrula()) {
+        Ok(rapor) => Json(rapor).into_response(),
+        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
 }
 
 // Not: Aşağıdaki handler'lar SQLite'a doğrudan (bloklayarak) erişiyor. Sorgular küçük ve

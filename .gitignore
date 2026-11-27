@@ -20,3 +20,5 @@ logs/
 # Makineye özel ayarlar (panelden değişir)
 ayarlar.json
 ayarlar.json.tmp
+panel-sifre.hash
+panel-sifre.hash.tmp

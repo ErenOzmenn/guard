@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Giriş · Portföy Guard</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/giris.js" defer></script>
+</head>
+<body class="giris-sayfasi">
+  <main class="giris-kutu">
+    <div class="marka"><span class="logo" aria-hidden="true">◆</span><span>Portföy Guard</span></div>
+    <form id="giris-formu">
+      <label for="sifre">Panel şifresi</label>
+      <input id="sifre" name="sifre" type="password" autocomplete="current-password" required autofocus>
+      <button class="birincil" type="submit">Giriş yap</button>
+      <p id="giris-mesaj" class="mesaj hata" role="alert"></p>
+    </form>
+    <p class="aciklama">İlk açılışta şifre guard'ın terminaline yazılır. Unuttuysan: <code>--panel-sifresi-sifirla</code></p>
+  </main>
+</body>
+</html>

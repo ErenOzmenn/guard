@@ -38,14 +38,36 @@ where
             // Dosyanın sonundayız: yeni veri gelmesini bekle.
             sleep(BEKLEME).await;
 
-            // Dosya küçüldüyse kırpılmış ya da yerine yenisi konmuştur (log rotation):
-            // baştan aç. Dosya o an yoksa (rotation sırasında) sadece beklemeye devam et.
-            if let Ok(bilgi) = fs::metadata(yol).await {
-                if bilgi.len() < konum {
-                    okuyucu = BufReader::new(File::open(yol).await?);
-                    konum = 0;
-                    tampon.clear();
+            // Log rotation iki şekilde olur:
+            // - copytruncate: aynı dosya kırpılır -> boyutu okuduğumuz yerden küçük olur.
+            // - create: dosya yeniden adlandırılır (access.log -> access.log.1), yerine yenisi
+            //   açılır -> yoldaki dosya artık açık tuttuğumuz dosya değildir.
+            // Dosya o an yoksa (rotation tam ortasında) sadece beklemeye devam et.
+            let Ok(yoldaki) = fs::metadata(yol).await else {
+                continue;
+            };
+            let acik = okuyucu.get_ref().metadata().await.ok();
+            let yer_degisti = match (acik.as_ref().and_then(dosya_kimligi), dosya_kimligi(&yoldaki)) {
+                (Some(a), Some(b)) => a != b,
+                // Kimlik bilgisi olmayan sistemlerde (Windows) boyut kontrolüne güveniriz.
+                _ => false,
+            };
+            if yer_degisti || yoldaki.len() < konum {
+                // Yeni dosyaya geçmeden önce eski dosyaya son anda yazılmış satırları oku.
+                loop {
+                    let n = okuyucu.read_until(b'\n', &mut tampon).await?;
+                    if n == 0 {
+                        break;
+                    }
+                    if tampon.last() == Some(&b'\n') {
+                        satiri_ver(&mut tampon, &mut her_satir);
+                    }
                 }
+                if !tampon.is_empty() {
+                    satiri_ver(&mut tampon, &mut her_satir);
+                }
+                okuyucu = BufReader::new(File::open(yol).await?);
+                konum = 0;
             }
             continue;
         }
@@ -61,11 +83,30 @@ where
             continue;
         }
 
-        // Geçersiz UTF-8 baytlar programı durdurmasın: � ile değiştir.
-        let satir = String::from_utf8_lossy(&tampon);
-        her_satir(satir.trim_end_matches(['\r', '\n']));
-        tampon.clear();
+        satiri_ver(&mut tampon, &mut her_satir);
     }
+}
+
+/// Tampondaki satırı geri çağırıma verir ve tamponu boşaltır.
+fn satiri_ver<F: FnMut(&str)>(tampon: &mut Vec<u8>, her_satir: &mut F) {
+    // Geçersiz UTF-8 baytlar programı durdurmasın: � ile değiştir.
+    let satir = String::from_utf8_lossy(tampon);
+    her_satir(satir.trim_end_matches(['\r', '\n']));
+    tampon.clear();
+}
+
+/// Dosyanın kimliği (aygıt + inode). Aynı yoldaki dosya değişti mi diye bakmak için.
+#[cfg(unix)]
+fn dosya_kimligi(bilgi: &std::fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((bilgi.dev(), bilgi.ino()))
+}
+
+/// Windows'ta kararlı (stable) Rust bu bilgiyi vermiyor; boyut kontrolü yeterli oluyor,
+/// çünkü yeni açılan log dosyası neredeyse her zaman eskisinden küçüktür.
+#[cfg(not(unix))]
+fn dosya_kimligi(_bilgi: &std::fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(test)]
@@ -155,5 +196,30 @@ mod testler {
 
         assert_eq!(satirlar, vec!["yeni"]);
         let _ = fs::remove_file(&yol).await;
+    }
+
+    #[tokio::test]
+    async fn yeniden_adlandirilan_dosya_takip_edilir() {
+        let yol = gecici_dosya("rotate");
+        let eski_ad = yol.with_extension("log.1");
+        let _ = fs::remove_file(&eski_ad).await;
+        fs::write(&yol, "baslangicta var olan uzun bir satir\n").await.unwrap();
+
+        let satirlar = calistir(&yol, false, async {
+            sleep(Duration::from_millis(300)).await;
+            // nginx eski dosyaya son bir satır yazar...
+            ekle(&yol, b"rotation oncesi son satir\n").await;
+            // ...logrotate (create modu) dosyayı yeniden adlandırıp yerine yenisini açar...
+            fs::rename(&yol, &eski_ad).await.unwrap();
+            fs::write(&yol, "").await.unwrap();
+            sleep(Duration::from_millis(400)).await;
+            // ...nginx artık yeni dosyaya yazar.
+            ekle(&yol, b"yeni dosyada\n").await;
+        })
+        .await;
+
+        assert_eq!(satirlar, vec!["rotation oncesi son satir", "yeni dosyada"]);
+        let _ = fs::remove_file(&yol).await;
+        let _ = fs::remove_file(&eski_ad).await;
     }
 }

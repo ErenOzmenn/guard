@@ -6,6 +6,7 @@ mod analiz;
 mod ayarlar;
 mod config;
 mod detectors;
+mod giris;
 mod isleyici;
 mod panel;
 mod parser;
@@ -19,6 +20,7 @@ use alert::{AlarmKanali, KonsolKanali, PanelKanali};
 use ayarlar::Ayarlar;
 use chrono::Local;
 use config::Argumanlar;
+use giris::GirisYoneticisi;
 use isleyici::Isleyici;
 use panel::PanelDurumu;
 use servis::HesapIzleyici;
@@ -68,6 +70,23 @@ async fn main() {
         }
     };
 
+    if arg.dogrula {
+        process::exit(zinciri_dogrula(&depo, &arg));
+    }
+    if arg.sifre_sifirla {
+        match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
+            Ok(sifre) => {
+                println!("Yeni panel şifresi: {sifre}");
+                println!("Bu şifre bir daha gösterilmeyecek; panele girdikten sonra değiştirebilirsin.");
+                process::exit(0);
+            }
+            Err(hata) => {
+                eprintln!("Hata: şifre kaydedilemedi: {hata}");
+                process::exit(1);
+            }
+        }
+    }
+
     let (yayin, _) = broadcast::channel(256);
     let mut kanallar: Vec<Box<dyn AlarmKanali>> = vec![Box::new(KonsolKanali), Box::new(depo)];
     if arg.panel {
@@ -105,6 +124,29 @@ async fn main() {
     }
 }
 
+/// `--dogrula`: zinciri doğrular, sonucu yazar; çıkış kodu döner (0 sağlam, 1 bozuk/hata).
+fn zinciri_dogrula(depo: &OlayDeposu, arg: &Argumanlar) -> i32 {
+    match depo.zinciri_dogrula() {
+        Ok(r) if r.saglam => {
+            println!("Denetim zinciri SAĞLAM: {} kayıt ({})", r.kayit_sayisi, arg.db_yolu.display());
+            println!("Son hash: {}", r.son_hash);
+            0
+        }
+        Ok(r) => {
+            println!(
+                "Denetim zinciri BOZUK: kayıt #{} -> {}",
+                r.ilk_bozuk_id.unwrap_or(0),
+                r.neden.unwrap_or_default()
+            );
+            1
+        }
+        Err(hata) => {
+            eprintln!("Hata: zincir okunamadı: {hata}");
+            1
+        }
+    }
+}
+
 fn paneli_baslat(
     arg: &Argumanlar,
     ayarlar: &Ayarlar,
@@ -119,6 +161,24 @@ fn paneli_baslat(
             eprintln!("Uyarı: {} oluşturulamadı: {hata}", arg.ayarlar_yolu.display());
         }
     }
+    let (giris, yeni_sifre) = match GirisYoneticisi::yukle_ya_da_olustur(&arg.sifre_yolu()) {
+        Ok(sonuc) => sonuc,
+        Err(hata) => {
+            eprintln!("Hata: panel şifresi okunamadı ({}): {hata}", arg.sifre_yolu().display());
+            eprintln!("Panel başlatılmadı. Sıfırlamak için: portfoy-guard --panel-sifresi-sifirla");
+            return;
+        }
+    };
+    if let Some(sifre) = yeni_sifre {
+        println!();
+        println!("==================== PANEL ŞİFRESİ (ilk açılış) ====================");
+        println!("  {sifre}");
+        println!("  Bu şifre bir daha gösterilmeyecek. Not al ya da panele girip değiştir.");
+        println!("  Unutursan: portfoy-guard --panel-sifresi-sifirla");
+        println!("=====================================================================");
+        println!();
+    }
+
     let port = ayarlar.panel.port;
     let durum = Arc::new(PanelDurumu {
         db_yolu: arg.db_yolu.clone(),
@@ -127,6 +187,7 @@ fn paneli_baslat(
         yayin,
         calisma: isleyici.durum.clone(),
         telegram,
+        giris,
         baslangic: Local::now(),
         port,
     });

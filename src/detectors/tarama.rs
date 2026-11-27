@@ -1,0 +1,270 @@
+// Tarama dedektörü: saldırganın "keşif" aşamasını yakalar.
+//
+// Üç kural (her biri ayarlardan açılıp kapatılabilir):
+// - tarama:        hassas yol denemesi (/.env, /.git, /wp-admin, yedek dosyaları...)
+// - saldiri_araci: bilinen saldırı aracı user-agent'ı (sqlmap, hydra, nikto...)
+// - cok_404:       aynı IP'den kısa sürede çok sayıda 404 (dizin/dosya tahmin etme)
+//
+// Aynı IP için aynı türde alarm `tekrar_sn` boyunca tekrarlanmaz (alarm yağmuru olmasın).
+
+use super::injection::{guvenli_ozet, url_coz};
+use super::{Alarm, Dedektor};
+use crate::ayarlar::TaramaAyarlari;
+use crate::parser::LogKaydi;
+use chrono::{DateTime, FixedOffset, TimeDelta};
+use std::collections::{HashMap, VecDeque};
+
+/// Normal bir kullanıcının istemeyeceği, tarayıcıların ilk denediği yollar (küçük harf).
+const HASSAS_YOLLAR: [&str; 26] = [
+    "/.env", "/.git", "/.svn", "/.hg", "/.aws", "/.ssh", "/.htaccess", "/.htpasswd",
+    "/.ds_store", "/.vscode", "/.idea", "/wp-admin", "/wp-login.php", "/wp-config",
+    "/xmlrpc.php", "/phpmyadmin", "/pma", "/admin", "/administrator", "/server-status",
+    "/actuator", "/config.php", "/config.json", "/backup", "/cgi-bin", "/vendor/phpunit",
+];
+
+/// Yedek / döküm dosyası uzantıları: site.sql, db.bak, www.zip gibi.
+const HASSAS_UZANTILAR: [&str; 8] = [".sql", ".bak", ".old", ".swp", ".zip", ".tar", ".gz", ".7z"];
+
+/// Bilinen saldırı / tarama araçları (user-agent içinde, küçük harf).
+const SALDIRI_ARACLARI: [&str; 18] = [
+    "sqlmap", "hydra", "nikto", "nmap", "masscan", "nuclei", "dirbuster", "gobuster",
+    "feroxbuster", "ffuf", "wfuzz", "zgrab", "acunetix", "netsparker", "wpscan", "whatweb",
+    "medusa", "commix",
+];
+
+/// Bu kadar istekte bir, artık ilgisiz IP'ler bellekten silinir.
+const TEMIZLIK_ARALIGI: u64 = 1000;
+
+type Zaman = DateTime<FixedOffset>;
+
+pub struct TaramaDedektoru {
+    ayarlar: TaramaAyarlari,
+    /// IP -> pencere içindeki 404 zamanları
+    hatalar_404: HashMap<String, VecDeque<Zaman>>,
+    /// (alarm türü, IP) -> son alarm zamanı
+    son_alarm: HashMap<(&'static str, String), Zaman>,
+    islenen: u64,
+}
+
+impl TaramaDedektoru {
+    pub fn new(ayarlar: TaramaAyarlari) -> Self {
+        TaramaDedektoru {
+            ayarlar,
+            hatalar_404: HashMap::new(),
+            son_alarm: HashMap::new(),
+            islenen: 0,
+        }
+    }
+
+    /// Bu tür için bu IP'ye yakın zamanda alarm verildiyse false; verilmediyse kaydeder, true.
+    fn alarm_verilebilir(&mut self, tur: &'static str, ip: &str, simdi: Zaman) -> bool {
+        let anahtar = (tur, ip.to_string());
+        if let Some(onceki) = self.son_alarm.get(&anahtar) {
+            if simdi - *onceki < TimeDelta::seconds(self.ayarlar.tekrar_sn) {
+                return false;
+            }
+        }
+        self.son_alarm.insert(anahtar, simdi);
+        true
+    }
+
+    fn temizle(&mut self, simdi: Zaman) {
+        let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
+        let tekrar = TimeDelta::seconds(self.ayarlar.tekrar_sn);
+        self.hatalar_404
+            .retain(|_, k| k.back().is_some_and(|son| simdi - *son <= pencere));
+        self.son_alarm.retain(|_, z| simdi - *z < tekrar);
+    }
+
+    fn alarm(tur: &'static str, kayit: &LogKaydi, aciklama: String) -> Alarm {
+        Alarm {
+            tur,
+            ip: kayit.ip.clone(),
+            zaman: kayit.zaman,
+            aciklama,
+        }
+    }
+}
+
+/// İstek yolu (sorgu kısmı hariç), URL kodlaması çözülmüş ve küçük harf.
+fn sade_yol(yol: &str) -> String {
+    let sorgusuz = yol.split('?').next().unwrap_or("");
+    url_coz(&url_coz(sorgusuz)).to_lowercase()
+}
+
+fn hassas_mi(yol: &str) -> bool {
+    HASSAS_YOLLAR.iter().any(|h| yol.starts_with(h))
+        || HASSAS_UZANTILAR.iter().any(|u| yol.ends_with(u))
+        // Dizin atlama (path traversal): /../../etc/passwd
+        || yol.contains("../")
+        || yol.contains("/etc/passwd")
+}
+
+fn saldiri_araci(user_agent: &str) -> Option<&'static str> {
+    let ua = user_agent.to_lowercase();
+    SALDIRI_ARACLARI.iter().copied().find(|arac| ua.contains(arac))
+}
+
+impl Dedektor for TaramaDedektoru {
+    fn ad(&self) -> &'static str {
+        "tarama"
+    }
+
+    fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
+        let simdi = kayit.zaman;
+        self.islenen += 1;
+        if self.islenen % TEMIZLIK_ARALIGI == 0 {
+            self.temizle(simdi);
+        }
+
+        // 1) Saldırı aracı: en net belirti, önce bakılır.
+        if self.ayarlar.saldiri_araci {
+            if let Some(arac) = saldiri_araci(&kayit.user_agent) {
+                if self.alarm_verilebilir("saldiri_araci", &kayit.ip, simdi) {
+                    return Some(Self::alarm(
+                        "saldiri_araci",
+                        kayit,
+                        format!("saldırı aracı tespit edildi: {arac} | UA: {}", guvenli_ozet(&kayit.user_agent)),
+                    ));
+                }
+            }
+        }
+
+        // 2) Hassas yol denemesi.
+        if self.ayarlar.hassas_yol {
+            let yol = sade_yol(&kayit.yol);
+            if hassas_mi(&yol) && self.alarm_verilebilir("tarama", &kayit.ip, simdi) {
+                return Some(Self::alarm(
+                    "tarama",
+                    kayit,
+                    format!(
+                        "hassas yol denemesi: {} {} -> {}",
+                        kayit.metot,
+                        guvenli_ozet(&yol),
+                        kayit.durum
+                    ),
+                ));
+            }
+        }
+
+        // 3) Kısa sürede çok sayıda 404.
+        if self.ayarlar.cok_404 && kayit.durum == 404 {
+            let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
+            let kuyruk = self.hatalar_404.entry(kayit.ip.clone()).or_default();
+            kuyruk.push_back(simdi);
+            while kuyruk.front().is_some_and(|ilk| simdi - *ilk > pencere) {
+                kuyruk.pop_front();
+            }
+            let adet = kuyruk.len();
+            if adet >= self.ayarlar.esik_404 && self.alarm_verilebilir("cok_404", &kayit.ip, simdi) {
+                return Some(Self::alarm(
+                    "cok_404",
+                    kayit,
+                    format!(
+                        "{} saniye içinde {adet} adet 404 (dizin/dosya tahmini)",
+                        self.ayarlar.pencere_404_sn
+                    ),
+                ));
+            }
+        }
+
+        None
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    fn kayit(ip: &str, sn: i64, yol: &str, durum: u16, ua: &str) -> LogKaydi {
+        LogKaydi {
+            ip: ip.to_string(),
+            zaman: DateTime::parse_from_rfc3339("2026-11-27T05:30:00+03:00").unwrap() + TimeDelta::seconds(sn),
+            metot: String::from("GET"),
+            yol: yol.to_string(),
+            durum,
+            user_agent: ua.to_string(),
+        }
+    }
+
+    fn turler(d: &mut TaramaDedektoru, kayitlar: &[LogKaydi]) -> Vec<&'static str> {
+        kayitlar.iter().filter_map(|k| d.isle(k)).map(|a| a.tur).collect()
+    }
+
+    fn dedektor() -> TaramaDedektoru {
+        TaramaDedektoru::new(TaramaAyarlari::default())
+    }
+
+    #[test]
+    fn hassas_yollar_yakalanir() {
+        for yol in [
+            "/.env", "/.git/config", "/wp-login.php", "/admin", "/yedek/site.sql",
+            "/%2e%65nv", "/static/../../etc/passwd", "/.ENV",
+        ] {
+            let mut d = dedektor();
+            assert_eq!(turler(&mut d, &[kayit("203.0.113.99", 0, yol, 404, "curl/8.4.0")]), vec!["tarama"], "{yol}");
+        }
+    }
+
+    #[test]
+    fn normal_yollar_temiz() {
+        let mut d = dedektor();
+        let kayitlar: Vec<LogKaydi> = ["/", "/portfoy", "/islemler?id=5", "/ara?q=.env", "/analiz/hisse/THYAO"]
+            .iter()
+            .map(|y| kayit("192.0.2.10", 0, y, 200, "Mozilla/5.0"))
+            .collect();
+        assert!(turler(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn saldiri_araci_yakalanir_ve_tekrarlanmaz() {
+        let mut d = dedektor();
+        let kayitlar = vec![
+            kayit("198.51.100.77", 0, "/islemler?id=1", 400, "sqlmap/1.8#stable"),
+            kayit("198.51.100.77", 1, "/islemler?id=2", 400, "sqlmap/1.8#stable"),
+        ];
+        assert_eq!(turler(&mut d, &kayitlar), vec!["saldiri_araci"]);
+    }
+
+    #[test]
+    fn cok_404_esigi() {
+        let mut d = dedektor();
+        let esik = TaramaAyarlari::default().esik_404;
+        let kayitlar: Vec<LogKaydi> = (0..esik as i64)
+            .map(|i| kayit("203.0.113.50", i, &format!("/sayfa{i}"), 404, "Mozilla/5.0"))
+            .collect();
+        let sonuc = turler(&mut d, &kayitlar);
+        assert_eq!(sonuc, vec!["cok_404"]);
+    }
+
+    #[test]
+    fn yayilmis_404ler_alarm_vermez() {
+        let mut d = dedektor();
+        // Her biri 10 sn arayla: 60 sn'lik pencerede en fazla 7 tane.
+        let kayitlar: Vec<LogKaydi> = (0..30)
+            .map(|i| kayit("192.0.2.20", i * 10, &format!("/eski-link-{i}"), 404, "Mozilla/5.0"))
+            .collect();
+        assert!(turler(&mut d, &kayitlar).is_empty());
+    }
+
+    #[test]
+    fn kapali_kurallar_calismaz() {
+        let mut ayarlar = TaramaAyarlari::default();
+        ayarlar.hassas_yol = false;
+        ayarlar.saldiri_araci = false;
+        let mut d = TaramaDedektoru::new(ayarlar);
+        assert!(turler(&mut d, &[kayit("203.0.113.1", 0, "/.env", 404, "nikto")]).is_empty());
+    }
+
+    #[test]
+    fn tekrar_suresi_dolunca_yeniden_alarm() {
+        let mut d = dedektor();
+        let tekrar = TaramaAyarlari::default().tekrar_sn;
+        let kayitlar = vec![
+            kayit("203.0.113.1", 0, "/.env", 404, "curl"),
+            kayit("203.0.113.1", 5, "/.git/config", 404, "curl"),
+            kayit("203.0.113.1", tekrar + 1, "/wp-admin", 404, "curl"),
+        ];
+        assert_eq!(turler(&mut d, &kayitlar), vec!["tarama", "tarama"]);
+    }
+}

@@ -31,8 +31,15 @@ Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm ür
    - Ayarlar `ayarlar.json`'da; panelden değişince yeniden başlatmadan uygulanır (watch kanalı)
    - Canlı alarmlar SSE ile; panel sadece 127.0.0.1, Host kontrolü + X-Guard-Istegi başlığı (CSRF)
    - static/ dosyaları include_str! ile gömülü: değişince yeniden derle
-7. Gerçek zamanlı alarm kanalı (Telegram / e-posta)  ← SIRADA
-8. Hash zincirli audit log
+7. ✅ Telegram alarm kanalı (token SADECE .env'de: TELEGRAM_BOT_TOKEN; tür filtresi, hız sınırı)
+8. ✅ Hash zincirli audit log: olaylar.db'de onceki_hash/hash + silme/değiştirmeyi engelleyen
+   tetikleyiciler; `--dogrula` ve panelde "Denetim kaydı". Sınır: sondan silme için dış çapa gerekir.
+9. ✅ Tarama dedektörü: hassas yollar, saldırı aracı user-agent'ları, kısa sürede çok 404
+10. ✅ Panel girişi: ilk açılışta rastgele şifre terminale yazılır, hash'i panel-sifre.hash'te;
+    `--panel-sifresi-sifirla`. 5 dk'da 5 yanlış denemede kilit.
+
+Sıradaki fikirler: son hash'i dışarıya (Telegram) çapalamak, panelde grafikler,
+demo site için hazır saldırı senaryosu scripti, e-posta kanalı.
 
 Guard bitmiş bir proje değil: kullanıcı zamanla yeni güvenlik prosedürleri ve fikirler ekleyecek.
 

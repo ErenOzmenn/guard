@@ -10,6 +10,8 @@
 //   --ayarlar YOL  Ayarlar dosyası (varsayılan: ayarlar.json). Eşikler, puanlar, kaynaklar.
 //   --db YOL       Alarm veritabanı (varsayılan: olaylar.db).
 //   --site-db YOL  Sitenin veritabanı (ayarlar dosyasındakinin yerine geçer).
+//   --dogrula      Alarm veritabanının hash zincirini doğrula ve çık (bozuksa çıkış kodu 1).
+//   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
@@ -23,6 +25,8 @@ pub struct Argumanlar {
     pub takip: bool,
     pub bastan: bool,
     pub panel: bool,
+    pub dogrula: bool,
+    pub sifre_sifirla: bool,
 }
 
 impl Argumanlar {
@@ -37,6 +41,8 @@ impl Argumanlar {
             takip: false,
             bastan: false,
             panel: false,
+            dogrula: false,
+            sifre_sifirla: false,
         };
 
         let mut argumanlar = argumanlar;
@@ -45,6 +51,8 @@ impl Argumanlar {
                 "--panel" => a.panel = true,
                 "--takip" => a.takip = true,
                 "--bastan" => a.bastan = true,
+                "--dogrula" => a.dogrula = true,
+                "--panel-sifresi-sifirla" => a.sifre_sifirla = true,
                 "--db" => a.db_yolu = PathBuf::from(deger(&mut argumanlar, "--db")?),
                 "--site-db" => a.site_db = Some(PathBuf::from(deger(&mut argumanlar, "--site-db")?)),
                 "--ayarlar" => a.ayarlar_yolu = PathBuf::from(deger(&mut argumanlar, "--ayarlar")?),
@@ -64,6 +72,11 @@ impl Argumanlar {
             return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
         }
         Ok(a)
+    }
+
+    /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.
+    pub fn sifre_yolu(&self) -> PathBuf {
+        self.ayarlar_yolu.with_file_name("panel-sifre.hash")
     }
 
     /// Canlı mod mu (panelli ya da panelsiz)?

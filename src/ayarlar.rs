@@ -14,13 +14,51 @@ pub struct Ayarlar {
     pub kaynaklar: KaynakAyarlari,
     pub brute_force: BruteForceAyarlari,
     pub injection: InjectionAyarlari,
+    pub tarama: TaramaAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
-pub const ALARM_TURLERI: [&str; 4] = ["brute_force", "sql_injection", "xss", "hesap_riski"];
+pub const ALARM_TURLERI: [&str; 7] = [
+    "brute_force",
+    "sql_injection",
+    "xss",
+    "tarama",
+    "saldiri_araci",
+    "cok_404",
+    "hesap_riski",
+];
+
+/// Keşif / tarama belirtileri.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaramaAyarlari {
+    /// /.env, /.git, /wp-admin, yedek dosyaları gibi hassas yol denemeleri.
+    pub hassas_yol: bool,
+    /// sqlmap, hydra, nikto gibi saldırı aracı user-agent'ları.
+    pub saldiri_araci: bool,
+    /// Kısa sürede çok sayıda 404.
+    pub cok_404: bool,
+    pub esik_404: usize,
+    pub pencere_404_sn: i64,
+    /// Aynı IP için aynı türde alarm bu kadar saniye tekrarlanmaz.
+    pub tekrar_sn: i64,
+}
+
+impl Default for TaramaAyarlari {
+    fn default() -> Self {
+        TaramaAyarlari {
+            hassas_yol: true,
+            saldiri_araci: true,
+            cok_404: true,
+            esik_404: 20,
+            pencere_404_sn: 60,
+            tekrar_sn: 600,
+        }
+    }
+}
 
 /// Telegram bildirimleri. Bot token'ı burada DEĞİL, .env dosyasında durur (sır).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,6 +249,17 @@ impl Ayarlar {
         }
         if !(1..=86_400).contains(&b.pencere_sn) {
             h.push("Brute force penceresi 1-86400 sn olmalı.".to_string());
+        }
+
+        let t = &self.tarama;
+        if !(2..=10_000).contains(&t.esik_404) {
+            h.push("404 eşiği 2-10000 olmalı.".to_string());
+        }
+        if !(1..=86_400).contains(&t.pencere_404_sn) {
+            h.push("404 penceresi 1-86400 sn olmalı.".to_string());
+        }
+        if !(0..=86_400).contains(&t.tekrar_sn) {
+            h.push("Tarama alarmı tekrar süresi 0-86400 sn olmalı.".to_string());
         }
 
         let s = &self.hesap;
