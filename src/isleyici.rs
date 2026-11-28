@@ -7,6 +7,7 @@ use crate::alert::AlarmKanali;
 use crate::ayarlar::Ayarlar;
 use crate::detectors::bruteforce::BruteForceDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
+use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::{Alarm, Dedektor};
 use crate::parser::{LogKaydi, Parser};
@@ -72,6 +73,9 @@ pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
     let t = &a.tarama;
     if t.hassas_yol || t.saldiri_araci || t.cok_404 {
         liste.push(Box::new(TaramaDedektoru::new(t.clone())));
+    }
+    if a.populasyon.aktif {
+        liste.push(Box::new(PopulasyonDedektoru::new(a.populasyon.clone())));
     }
     liste
 }
@@ -143,7 +147,7 @@ impl Isleyici {
             self.durum.bozuk.load(Ordering::Relaxed)
         );
         let sayilar = self.durum.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
-        for ad in ["brute_force", "injection", "tarama", "hesap_riski"] {
+        for ad in ["brute_force", "injection", "tarama", "populasyon", "hesap_riski"] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
     }
@@ -158,5 +162,49 @@ fn kanallara_gonder(kanallar: &mut [Box<dyn AlarmKanali>], alarm: &Alarm) {
         if let Err(hata) = kanal.gonder(alarm) {
             eprintln!("Uyarı: alarm gönderilemedi: {hata}");
         }
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    fn adlar(i: &Isleyici) -> Vec<&'static str> {
+        i.dedektorler.iter().map(|d| d.ad()).collect()
+    }
+
+    #[test]
+    fn populasyon_ayari_yeniden_baslatmadan_uygulanir() {
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.populasyon.aktif = false;
+        let mut i = Isleyici::new(&ayarlar, Vec::new());
+        assert!(!adlar(&i).contains(&"populasyon"));
+
+        // Panelden gelen değişiklik: servis döngüsü `ayarlari_uygula` çağırır.
+        ayarlar.populasyon.aktif = true;
+        i.ayarlari_uygula(&ayarlar);
+        assert!(adlar(&i).contains(&"populasyon"));
+
+        // 6 yeni IP'den birer deneme: varsayılan eşikte (20 deneme, 10 IP) alarm yok,
+        // panelden düşürülen eşikte (4 deneme, 3 IP) alarm var.
+        let populasyon_alarmi = |i: &mut Isleyici, dakika: u32| {
+            for k in 0..6 {
+                let satir = format!(
+                    "203.0.113.{} - - [28/Nov/2026:10:{dakika:02}:{k:02} +0300] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\"",
+                    1 + k + dakika
+                );
+                i.satir_isle(&satir);
+            }
+            i.durum
+                .alarm_sayilari
+                .lock()
+                .map(|m| m.get("populasyon").copied().unwrap_or(0))
+                .unwrap_or(0)
+        };
+        assert_eq!(populasyon_alarmi(&mut i, 0), 0);
+        ayarlar.populasyon.min_basarisiz = 4;
+        ayarlar.populasyon.min_ip = 3;
+        i.ayarlari_uygula(&ayarlar);
+        assert_eq!(populasyon_alarmi(&mut i, 20), 1);
     }
 }

@@ -15,19 +15,21 @@ pub struct Ayarlar {
     pub brute_force: BruteForceAyarlari,
     pub injection: InjectionAyarlari,
     pub tarama: TaramaAyarlari,
+    pub populasyon: PopulasyonAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
-pub const ALARM_TURLERI: [&str; 7] = [
+pub const ALARM_TURLERI: [&str; 8] = [
     "brute_force",
     "sql_injection",
     "xss",
     "tarama",
     "saldiri_araci",
     "cok_404",
+    "dagitik_giris",
     "hesap_riski",
 ];
 
@@ -56,6 +58,55 @@ impl Default for TaramaAyarlari {
             esik_404: 20,
             pencere_404_sn: 60,
             tekrar_sn: 600,
+        }
+    }
+}
+
+/// Popülasyon dedektörü: dağıtık / yavaş giriş saldırıları (tasarım: docs/tasarim-populasyon.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PopulasyonAyarlari {
+    pub aktif: bool,
+    /// Kayan pencere (dakika).
+    pub pencere_dk: i64,
+    /// Pencerede en az bu kadar başarısız giriş...
+    pub min_basarisiz: usize,
+    /// ...en az bu kadar farklı IP'den.
+    pub min_ip: usize,
+    /// Baz çizginin kaç standart sapma üstü anormal sayılır.
+    pub sapma_k: f64,
+    /// Başarısız deneyen IP'lerin en az bu oranı "yeni" olmalı (0-1).
+    pub min_yeni_ip_orani: f64,
+    /// Pencerede başarı oranı en fazla bu kadar olmalı (0-1).
+    pub en_fazla_basari_orani: f64,
+    /// Yavaş tek-IP kuralı: bu kadar dakikada...
+    pub yavas_pencere_dk: i64,
+    /// ...bu kadar başarısız deneme (0 = kural kapalı).
+    pub yavas_esik: usize,
+    /// Aynı alarm bu kadar dakika tekrarlanmaz.
+    pub tekrar_dk: i64,
+    /// Giriş isteği sayılan yollar (POST, sorgu hariç).
+    pub giris_yollari: Vec<String>,
+}
+
+impl Default for PopulasyonAyarlari {
+    fn default() -> Self {
+        PopulasyonAyarlari {
+            aktif: true,
+            pencere_dk: 10,
+            min_basarisiz: 20,
+            min_ip: 10,
+            sapma_k: 4.0,
+            min_yeni_ip_orani: 0.5,
+            en_fazla_basari_orani: 0.2,
+            yavas_pencere_dk: 30,
+            yavas_esik: 10,
+            tekrar_dk: 30,
+            giris_yollari: vec![
+                String::from("/api/login"),
+                String::from("/giris"),
+                String::from("/login"),
+            ],
         }
     }
 }
@@ -266,6 +317,48 @@ impl Ayarlar {
             h.push("Tarama alarmı tekrar süresi 0-86400 sn olmalı.".to_string());
         }
 
+        let p = &self.populasyon;
+        for (ad, deger) in [
+            ("Dağıtık pencere", p.pencere_dk),
+            ("Yavaş deneme penceresi", p.yavas_pencere_dk),
+        ] {
+            if !(1..=1440).contains(&deger) {
+                h.push(format!("{ad} 1-1440 dk olmalı."));
+            }
+        }
+        if !(0..=1440).contains(&p.tekrar_dk) {
+            h.push("Dağıtık alarm tekrar aralığı 0-1440 dk olmalı.".to_string());
+        }
+        if !(2..=100_000).contains(&p.min_basarisiz) || !(2..=100_000).contains(&p.min_ip) {
+            h.push("Dağıtık en az başarısız giriş ve en az IP 2-100000 olmalı.".to_string());
+        }
+        if p.yavas_esik > 10_000 {
+            h.push("Yavaş deneme eşiği 0-10000 olmalı.".to_string());
+        }
+        if !p.sapma_k.is_finite() || !(0.0..=100.0).contains(&p.sapma_k) {
+            h.push("Sapma katsayısı 0-100 olmalı.".to_string());
+        }
+        for (ad, deger) in [
+            ("Yeni IP oranı", p.min_yeni_ip_orani),
+            ("Başarı oranı", p.en_fazla_basari_orani),
+        ] {
+            if !deger.is_finite() || !(0.0..=1.0).contains(&deger) {
+                h.push(format!("{ad} 0-1 arasında olmalı."));
+            }
+        }
+        if p.giris_yollari.is_empty() || p.giris_yollari.len() > 20 {
+            h.push("Giriş yolları 1-20 adet olmalı.".to_string());
+        }
+        if let Some(kotu) = p
+            .giris_yollari
+            .iter()
+            .find(|y| !y.starts_with('/') || y.len() > 200 || y.contains(char::is_whitespace) || y.contains('?'))
+        {
+            h.push(format!(
+                "Giriş yolu '/' ile başlamalı, boşluk ve '?' içermemeli: {kotu}"
+            ));
+        }
+
         let s = &self.hesap;
         if !(1..=10_000).contains(&s.esik) {
             h.push("Hesap risk eşiği 1-10000 olmalı.".to_string());
@@ -357,6 +450,27 @@ mod testler {
         assert_eq!(a.brute_force.esik, 10);
         assert_eq!(a.brute_force.pencere_sn, 60);
         assert_eq!(a.hesap, HesapAyarlari::default());
+    }
+
+    #[test]
+    fn populasyon_dogrulama() {
+        let gecersizler: [fn(&mut PopulasyonAyarlari); 7] = [
+            |p| p.pencere_dk = 0,
+            |p| p.min_ip = 1,
+            |p| p.sapma_k = f64::INFINITY,
+            |p| p.min_yeni_ip_orani = 1.5,
+            |p| p.giris_yollari.clear(),
+            |p| p.giris_yollari = vec![String::from("api/login")],
+            |p| p.giris_yollari = vec![String::from("/giris yolu")],
+        ];
+        for (i, boz) in gecersizler.iter().enumerate() {
+            let mut a = Ayarlar::default();
+            boz(&mut a.populasyon);
+            assert!(a.dogrula().is_err(), "{i}. geçersiz değer kabul edildi");
+        }
+        let mut a = Ayarlar::default();
+        a.populasyon.yavas_esik = 0; // kural kapalı: geçerli
+        assert!(a.dogrula().is_ok());
     }
 
     #[test]
