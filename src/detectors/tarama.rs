@@ -10,64 +10,14 @@
 use super::injection::{guvenli_ozet, url_coz};
 use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
 use crate::ayarlar::TaramaAyarlari;
+use crate::kurallar::{Alan, KuralSeti};
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
-/// Normal bir kullanıcının istemeyeceği, tarayıcıların ilk denediği yollar (küçük harf).
-const HASSAS_YOLLAR: [&str; 26] = [
-    "/.env",
-    "/.git",
-    "/.svn",
-    "/.hg",
-    "/.aws",
-    "/.ssh",
-    "/.htaccess",
-    "/.htpasswd",
-    "/.ds_store",
-    "/.vscode",
-    "/.idea",
-    "/wp-admin",
-    "/wp-login.php",
-    "/wp-config",
-    "/xmlrpc.php",
-    "/phpmyadmin",
-    "/pma",
-    "/admin",
-    "/administrator",
-    "/server-status",
-    "/actuator",
-    "/config.php",
-    "/config.json",
-    "/backup",
-    "/cgi-bin",
-    "/vendor/phpunit",
-];
-
-/// Yedek / döküm dosyası uzantıları: site.sql, db.bak, www.zip gibi.
-const HASSAS_UZANTILAR: [&str; 8] = [".sql", ".bak", ".old", ".swp", ".zip", ".tar", ".gz", ".7z"];
-
-/// Bilinen saldırı / tarama araçları (user-agent içinde, küçük harf).
-const SALDIRI_ARACLARI: [&str; 18] = [
-    "sqlmap",
-    "hydra",
-    "nikto",
-    "nmap",
-    "masscan",
-    "nuclei",
-    "dirbuster",
-    "gobuster",
-    "feroxbuster",
-    "ffuf",
-    "wfuzz",
-    "zgrab",
-    "acunetix",
-    "netsparker",
-    "wpscan",
-    "whatweb",
-    "medusa",
-    "commix",
-];
+// Hassas yol, yedek uzantısı, dizin atlama ve saldırı aracı kalıpları artık veri: kurallar/varsayilan.json
+// (ya da ayarlardaki tarama.kural_dosyasi). Bkz. src/kurallar.rs.
 
 /// Bu kadar istekte bir, artık ilgisiz IP'ler bellekten silinir.
 const TEMIZLIK_ARALIGI: u64 = 1000;
@@ -76,6 +26,7 @@ type Zaman = DateTime<FixedOffset>;
 
 pub struct TaramaDedektoru {
     ayarlar: TaramaAyarlari,
+    kurallar: Arc<KuralSeti>,
     /// IP -> pencere içindeki 404 zamanları
     hatalar_404: HashMap<String, VecDeque<Zaman>>,
     /// (alarm türü, IP) -> son alarm zamanı
@@ -84,9 +35,16 @@ pub struct TaramaDedektoru {
 }
 
 impl TaramaDedektoru {
+    /// Yerleşik kurallarla (testler için; uygulama `kurallarla` ile ayardaki kural setini verir).
+    #[cfg(test)]
     pub fn new(ayarlar: TaramaAyarlari) -> Self {
+        TaramaDedektoru::kurallarla(ayarlar, Arc::new(KuralSeti::yerlesik()))
+    }
+
+    pub fn kurallarla(ayarlar: TaramaAyarlari, kurallar: Arc<KuralSeti>) -> Self {
         TaramaDedektoru {
             ayarlar,
+            kurallar,
             hatalar_404: HashMap::new(),
             son_alarm: HashMap::new(),
             islenen: 0,
@@ -113,6 +71,20 @@ impl TaramaDedektoru {
         self.son_alarm.retain(|_, z| simdi - *z < tekrar);
     }
 
+    /// Yol hassas mı; öyleyse hangi kurala ve değere uyduğu (kanıt için).
+    fn hassas_kalip(&self, yol: &str) -> Option<String> {
+        self.kurallar
+            .eslesen("tarama", Alan::Yol, yol)
+            .map(|(ad, d)| format!("{ad} `{d}`"))
+    }
+
+    /// User-agent bilinen bir saldırı aracı içeriyor mu.
+    fn saldiri_araci(&self, user_agent: &str) -> Option<String> {
+        self.kurallar
+            .eslesen("saldiri_araci", Alan::UserAgent, &user_agent.to_lowercase())
+            .map(|(_, d)| d)
+    }
+
     fn alarm(&self, tur: &'static str, kayit: &LogKaydi, aciklama: String, mut kanit: Vec<String>) -> Alarm {
         kanit.push(format!(
             "tekrar bastırma: aynı IP için aynı türde alarm {} sn içinde bir kez",
@@ -134,26 +106,6 @@ fn sade_yol(yol: &str) -> String {
     url_coz(&url_coz(sorgusuz)).to_lowercase()
 }
 
-/// Yol hassas mı; öyleyse hangi kalıba uyduğu (kanıt için).
-fn hassas_kalip(yol: &str) -> Option<String> {
-    if let Some(h) = HASSAS_YOLLAR.iter().find(|h| yol.starts_with(**h)) {
-        return Some(format!("hassas yol öneki `{h}`"));
-    }
-    if let Some(u) = HASSAS_UZANTILAR.iter().find(|u| yol.ends_with(**u)) {
-        return Some(format!("yedek/döküm uzantısı `{u}`"));
-    }
-    // Dizin atlama (path traversal): /../../etc/passwd
-    if yol.contains("../") {
-        return Some(String::from("dizin atlama `../`"));
-    }
-    yol.contains("/etc/passwd").then(|| String::from("`/etc/passwd`"))
-}
-
-fn saldiri_araci(user_agent: &str) -> Option<&'static str> {
-    let ua = user_agent.to_lowercase();
-    SALDIRI_ARACLARI.iter().copied().find(|arac| ua.contains(arac))
-}
-
 impl Dedektor for TaramaDedektoru {
     fn ad(&self) -> &'static str {
         "tarama"
@@ -170,7 +122,7 @@ impl Dedektor for TaramaDedektoru {
 
         // 1) Saldırı aracı: en net belirti, önce bakılır.
         if self.ayarlar.saldiri_araci {
-            if let Some(arac) = saldiri_araci(&kayit.user_agent) {
+            if let Some(arac) = self.saldiri_araci(&kayit.user_agent) {
                 if self.alarm_verilebilir("saldiri_araci", &kaynak, simdi) {
                     return Some(self.alarm(
                         "saldiri_araci",
@@ -191,7 +143,7 @@ impl Dedektor for TaramaDedektoru {
         // 2) Hassas yol denemesi.
         if self.ayarlar.hassas_yol {
             let yol = sade_yol(&kayit.yol);
-            if let Some(kalip) = hassas_kalip(&yol) {
+            if let Some(kalip) = self.hassas_kalip(&yol) {
                 if self.alarm_verilebilir("tarama", &kaynak, simdi) {
                     return Some(self.alarm(
                         "tarama",
@@ -246,14 +198,14 @@ impl Dedektor for TaramaDedektoru {
 
     fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
         let mut v = Vec::new();
-        let arac = saldiri_araci(&kayit.user_agent);
+        let arac = self.saldiri_araci(&kayit.user_agent);
         v.push(match (self.ayarlar.saldiri_araci, arac) {
             (false, _) => String::from("saldırı aracı kuralı kapalı"),
             (true, Some(a)) => format!("user-agent saldırı aracı içeriyor: `{a}`"),
             (true, None) => String::from("user-agent bilinen saldırı araçlarından birini içermiyor"),
         });
         let yol = sade_yol(&kayit.yol);
-        v.push(match (self.ayarlar.hassas_yol, hassas_kalip(&yol)) {
+        v.push(match (self.ayarlar.hassas_yol, self.hassas_kalip(&yol)) {
             (false, _) => String::from("hassas yol kuralı kapalı"),
             (true, Some(k)) => format!("hassas yol: {k}"),
             (true, None) => format!("yol hassas değil: {}", guvenli_ozet(&yol)),

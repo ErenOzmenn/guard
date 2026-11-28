@@ -342,3 +342,19 @@ Doğrulama: 166 test (Telegram kararı ve mesaj biçimi testli). Duman testi (ge
 boş veritabanıyla başlangıçta çapa yazılmadı (zincir boş: beklenen), 7 kayıtlı veritabanıyla yeniden başlatınca
 çapa yazıldı, `--dogrula` "Çapalar SAĞLAM: 1 çapa".
 Sınır: kapanışta (Ctrl+C) çapa yazılmıyor; son turdan sonraki kayıtlar bir sonraki başlangıca kadar çapasız.
+
+### 4.4 Kurallar veri olarak
+Plan: tarama dedektörünün sabit listelerini (26 hassas yol, 8 uzantı, 2 dizin atlama kalıbı, 18 araç UA'sı)
+JSON'a taşı, genel kural şemasına geçir, hatalı dosyayı açıklayıcı hatayla reddet.
+Kararlar:
+- Biçim **JSON** (serde_json zaten var; YAML yeni bağımlılık ve belirsiz tip dönüşümleri getirirdi).
+- Şema v1: `{ad, tur (tarama|saldiri_araci), alan (yol|user_agent), eslesme (onek|sonek|icerir), degerler}`.
+  Regex bilerek yok (ReDoS ve doğrulama karmaşası; injection kuralları kodda kaldı, ileride ayrı iş).
+- Yerleşik kurallar `kurallar/varsayilan.json` (`include_str!`, eski sabitlerle birebir; test sayıları doğruluyor).
+  `tarama.kural_dosyasi` verilirse kurallar TAMAMEN oradan (yerleşiklerle birleştirme yok: açık ve öngörülebilir).
+- Doğrulama: bilinmeyen alan (`deny_unknown_fields`), sürüm, tur/alan/eşleşme adları, boş değer (her isteğe
+  uyardı), boyut sınırları (1 MB, 200 kural, 2 000 değer); hatalar satır/sütun ya da kural numarası verir.
+  Ayar doğrulaması kural dosyasını da denetler (panelden geçersiz dosya yolu reddedilir).
+- Dedektör anahtarında kural içeriği var: dosya değişince ayar uygulanırken tarama dedektörü yeniden kurulur.
+Kabul: derlemeden kural ekleme testi (`/gizli-panel`, büyük/küçük harf duyarsız, yeni UA) ve geçersiz dosya
+testleri (9 durum). Davranış korundu: Faz 1 tohum 42 değerlendirme çıktısı 4.4 öncesiyle bayt bayt aynı.

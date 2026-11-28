@@ -38,7 +38,7 @@
 - [x] **Faz 1 Başlık özellik:** 1.1 saldırı simülatörü, 1.2 baseline ölçüm, 1.3 tasarım, 1.4 popülasyon dedektörü, 1.5 ayarlar ve entegrasyon, 1.6 kıyas raporu
 - [x] **Faz 2 Güven:** 2.1 replay, 2.2 explain, 2.3 whitelist
 - [x] **Faz 3 Derinlik:** 3.1 IPv6 /64, 3.2 oturum ele geçirme, 3.3 IDOR/ID tarama
-- [ ] **Faz 4 Mimari:** 4.1 ortak olay tipi, 4.2 TLS denetçisi, 4.3 hash çapası, 4.4 kurallar veri olarak
+- [x] **Faz 4 Mimari:** 4.1 ortak olay tipi, 4.2 TLS denetçisi, 4.3 hash çapası, 4.4 kurallar veri olarak
 - [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), 5.3 korelasyon, 5.4 Sigma alt kümesi
 - [ ] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 

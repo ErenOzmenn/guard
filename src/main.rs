@@ -13,6 +13,7 @@ mod config;
 mod detectors;
 mod giris;
 mod isleyici;
+mod kurallar;
 mod olay;
 mod olcum;
 mod panel;

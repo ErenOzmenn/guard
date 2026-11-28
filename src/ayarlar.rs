@@ -54,6 +54,8 @@ pub struct TaramaAyarlari {
     pub pencere_404_sn: i64,
     /// Aynı IP için aynı türde alarm bu kadar saniye tekrarlanmaz.
     pub tekrar_sn: i64,
+    /// Kural dosyası (JSON, bkz. kurallar/varsayilan.json). Boşsa yerleşik kurallar.
+    pub kural_dosyasi: String,
 }
 
 impl Default for TaramaAyarlari {
@@ -65,6 +67,7 @@ impl Default for TaramaAyarlari {
             esik_404: 20,
             pencere_404_sn: 60,
             tekrar_sn: 600,
+            kural_dosyasi: String::new(),
         }
     }
 }
@@ -441,6 +444,9 @@ impl Ayarlar {
         }
         if !(0..=86_400).contains(&t.tekrar_sn) {
             h.push("Tarama alarmı tekrar süresi 0-86400 sn olmalı.".to_string());
+        }
+        if let Err(hata) = crate::kurallar::KuralSeti::yukle(&t.kural_dosyasi) {
+            h.push(hata);
         }
 
         if let Err(hatalar) = crate::beyaz_liste::BeyazListe::kur(&self.beyaz_liste) {

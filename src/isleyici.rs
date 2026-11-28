@@ -14,6 +14,7 @@ use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::Alarm;
+use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
 use crate::parser::{LogKaydi, Parser};
 use crate::tls::TlsDedektoru;
@@ -113,7 +114,16 @@ pub(crate) fn dedektor_listesi(a: &Ayarlar) -> Vec<KuruluDedektor> {
     }
     let t = &a.tarama;
     if t.hassas_yol || t.saldiri_araci || t.cok_404 {
-        ekle(anahtar(t), Box::new(TaramaDedektoru::new(t.clone())));
+        // Ayarlar doğrulandığı için kural dosyası genelde geçerli; değilse uyarıp yerleşik kurallar.
+        let kurallar = KuralSeti::yukle(&t.kural_dosyasi).unwrap_or_else(|h| {
+            eprintln!("Uyarı: {h}; yerleşik kurallar kullanılıyor");
+            KuralSeti::yerlesik()
+        });
+        // Anahtarda kural içeriği de var: dosya değişince ayar uygulanırken dedektör yeniden kurulur.
+        ekle(
+            format!("{}|{}", anahtar(t), kurallar.ozet()),
+            Box::new(TaramaDedektoru::kurallarla(t.clone(), Arc::new(kurallar))),
+        );
     }
     if a.populasyon.aktif {
         ekle(
@@ -355,6 +365,52 @@ mod testler {
     }
 
     // Hesap alarmının beyaz liste testi olay yoluna taşındı: olay::testler::beyaz_listedeki_ip_icin_...
+
+    #[test]
+    fn kural_dosyasindan_derlemeden_kural_eklenir_ve_hatali_dosya_reddedilir() {
+        let yol = std::env::temp_dir().join(format!("pg-kurallar-{}.json", std::process::id()));
+        std::fs::write(
+            &yol,
+            r#"{"surum":1,"kurallar":[
+                {"ad":"şirkete özel gizli yol","tur":"tarama","alan":"yol","eslesme":"onek","degerler":["/gizli-panel"]},
+                {"ad":"yeni tarayıcı","tur":"saldiri_araci","alan":"user_agent","eslesme":"icerir","degerler":["kotu-tarayici"]}
+            ]}"#,
+        )
+        .unwrap();
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.tarama.kural_dosyasi = yol.to_string_lossy().into_owned();
+        assert!(ayarlar.dogrula().is_ok());
+        let mut i = Isleyici::new(&ayarlar, Vec::new());
+        let satir = |ip: &str, yol: &str, ua: &str| {
+            format!("{ip} - - [29/Nov/2026:10:00:00 +0300] \"GET {yol} HTTP/1.1\" 404 10 \"-\" \"{ua}\"")
+        };
+        i.satir_isle(&satir("203.0.113.40", "/Gizli-Panel/giris", "Mozilla/5.0"));
+        i.satir_isle(&satir("203.0.113.41", "/", "KOTU-TARAYICI/1.0"));
+        // Yerleşik /.env kuralı bu dosyada yok: alarm vermez (kurallar tamamen dosyadan).
+        i.satir_isle(&satir("203.0.113.42", "/.env", "Mozilla/5.0"));
+        let sayac = i
+            .durum
+            .alarm_sayilari
+            .lock()
+            .unwrap()
+            .get("tarama")
+            .copied()
+            .unwrap_or(0);
+        assert_eq!(sayac, 2);
+
+        // Bozuk dosya: ayar doğrulaması açıklayıcı hatayla reddeder (panik yok).
+        std::fs::write(
+            &yol,
+            r#"{"surum":1,"kurallar":[{"ad":"x","tur":"tarama","alan":"yol","eslesme":"onek","degerler":[""]}]}"#,
+        )
+        .unwrap();
+        let hatalar = ayarlar.dogrula().unwrap_err();
+        assert!(
+            hatalar.iter().any(|h| h.contains("boş değer her isteğe uyar")),
+            "{hatalar:?}"
+        );
+        let _ = std::fs::remove_file(&yol);
+    }
 
     #[test]
     fn ayar_degisikligi_yalnizca_degisen_dedektoru_sifirlar() {

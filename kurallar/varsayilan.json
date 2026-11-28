@@ -1,0 +1,42 @@
+{
+  "surum": 1,
+  "aciklama": "portfoy-guard yerleşik tarama kuralları. Kendi kurallarını eklemek için bu dosyayı kopyalayıp ayarlarda tarama.kural_dosyasi ile göster. Değerler küçük harfe çevrilerek karşılaştırılır; yol URL-çözülmüş ve sorgusuzdur.",
+  "kurallar": [
+    {
+      "ad": "hassas yol öneki",
+      "tur": "tarama",
+      "alan": "yol",
+      "eslesme": "onek",
+      "degerler": [
+        "/.env", "/.git", "/.svn", "/.hg", "/.aws", "/.ssh", "/.htaccess", "/.htpasswd", "/.ds_store",
+        "/.vscode", "/.idea", "/wp-admin", "/wp-login.php", "/wp-config", "/xmlrpc.php", "/phpmyadmin",
+        "/pma", "/admin", "/administrator", "/server-status", "/actuator", "/config.php", "/config.json",
+        "/backup", "/cgi-bin", "/vendor/phpunit"
+      ]
+    },
+    {
+      "ad": "yedek/döküm uzantısı",
+      "tur": "tarama",
+      "alan": "yol",
+      "eslesme": "sonek",
+      "degerler": [".sql", ".bak", ".old", ".swp", ".zip", ".tar", ".gz", ".7z"]
+    },
+    {
+      "ad": "dizin atlama",
+      "tur": "tarama",
+      "alan": "yol",
+      "eslesme": "icerir",
+      "degerler": ["../", "/etc/passwd"]
+    },
+    {
+      "ad": "saldırı aracı user-agent'ı",
+      "tur": "saldiri_araci",
+      "alan": "user_agent",
+      "eslesme": "icerir",
+      "degerler": [
+        "sqlmap", "hydra", "nikto", "nmap", "masscan", "nuclei", "dirbuster", "gobuster", "feroxbuster",
+        "ffuf", "wfuzz", "zgrab", "acunetix", "netsparker", "wpscan", "whatweb", "medusa", "commix"
+      ]
+    }
+  ]
+}
