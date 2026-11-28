@@ -37,8 +37,15 @@ pub struct GirisYoneticisi {
     sifre_hash: Mutex<String>,
     /// Oturum anahtarı -> bitiş zamanı
     oturumlar: Mutex<HashMap<String, Instant>>,
+    /// Son KILIT_PENCERESI içindeki şifre denemeleri. Deneme, şifre doğrulanmadan ÖNCE buraya
+    /// yazılır (başarılı olursa silinir); böylece paralel istekler kilidi aşamaz.
     basarisizlar: Mutex<VecDeque<Instant>>,
+    /// Aynı anda çalışan Argon2 doğrulaması sınırı (her biri ~19 MiB bellek ve CPU harcar).
+    dogrulama: tokio::sync::Semaphore,
 }
+
+/// Aynı anda en fazla bu kadar şifre doğrulaması.
+const ESZAMANLI_DOGRULAMA: usize = 2;
 
 impl GirisYoneticisi {
     /// Hash dosyasını okur; yoksa yeni şifre üretir. İkinci değer: yeni üretilen şifre (varsa).
@@ -58,6 +65,7 @@ impl GirisYoneticisi {
                 sifre_hash: Mutex::new(hash),
                 oturumlar: Mutex::new(HashMap::new()),
                 basarisizlar: Mutex::new(VecDeque::new()),
+                dogrulama: tokio::sync::Semaphore::new(ESZAMANLI_DOGRULAMA),
             },
             yeni,
         ))
@@ -65,22 +73,8 @@ impl GirisYoneticisi {
 
     /// Şifreyi doğrular; doğruysa yeni oturum anahtarı döner.
     pub async fn giris_yap(&self, sifre: String) -> Result<String, GirisHatasi> {
-        if let Some(kalan) = self.kilit_kalan() {
-            return Err(GirisHatasi::Kilitli { kalan_sn: kalan.as_secs() + 1 });
-        }
-        let hash = self.sifre_hash.lock().map_err(|_| GirisHatasi::Sunucu("kilit".into()))?.clone();
-        // Argon2 bilerek yavaştır; async iş parçacığını bloklamamak için ayrı thread'de.
-        let dogru = tokio::task::spawn_blocking(move || sifre_dogru_mu(&sifre, &hash))
-            .await
-            .unwrap_or(false);
-        if !dogru {
-            if let Ok(mut b) = self.basarisizlar.lock() {
-                b.push_back(Instant::now());
-            }
+        if !self.sifreyi_dene(sifre).await? {
             return Err(GirisHatasi::YanlisSifre);
-        }
-        if let Ok(mut b) = self.basarisizlar.lock() {
-            b.clear();
         }
         let anahtar = rastgele_anahtar();
         if let Ok(mut o) = self.oturumlar.lock() {
@@ -91,19 +85,43 @@ impl GirisYoneticisi {
         Ok(anahtar)
     }
 
-    /// Son KILIT_PENCERESI içinde KILIT_DENEME yanlış deneme varsa, kilidin açılmasına kalan süre.
-    fn kilit_kalan(&self) -> Option<Duration> {
-        let mut b = self.basarisizlar.lock().ok()?;
+    /// Kilit kontrolü + deneme kaydı + Argon2 doğrulaması. Doğruysa denemeler sıfırlanır.
+    /// Giriş ve şifre değiştirme aynı sayacı paylaşır.
+    async fn sifreyi_dene(&self, sifre: String) -> Result<bool, GirisHatasi> {
+        self.deneme_ayir()?;
+        let _izin = self
+            .dogrulama
+            .acquire()
+            .await
+            .map_err(|_| GirisHatasi::Sunucu("doğrulama kapalı".into()))?;
+        let hash = self.sifre_hash.lock().map_err(|_| GirisHatasi::Sunucu("kilit".into()))?.clone();
+        // Argon2 bilerek yavaştır; async iş parçacığını bloklamamak için ayrı thread'de.
+        let dogru = tokio::task::spawn_blocking(move || sifre_dogru_mu(&sifre, &hash))
+            .await
+            .unwrap_or(false);
+        if dogru {
+            if let Ok(mut b) = self.basarisizlar.lock() {
+                b.clear();
+            }
+        }
+        Ok(dogru)
+    }
+
+    /// Kilitli değilse bu denemeyi (henüz sonucu belli olmadan) kaydeder.
+    /// Kontrol ve kayıt aynı kilit altında: arada başka bir istek araya giremez.
+    fn deneme_ayir(&self) -> Result<(), GirisHatasi> {
+        let mut b = self.basarisizlar.lock().map_err(|_| GirisHatasi::Sunucu("kilit".into()))?;
         let simdi = Instant::now();
         while b.front().is_some_and(|t| simdi.duration_since(*t) > KILIT_PENCERESI) {
             b.pop_front();
         }
         if b.len() >= KILIT_DENEME {
-            let ilk = *b.front()?;
-            Some(KILIT_PENCERESI.saturating_sub(simdi.duration_since(ilk)))
-        } else {
-            None
+            let gecen = b.front().map(|ilk| simdi.duration_since(*ilk)).unwrap_or_default();
+            let kalan = KILIT_PENCERESI.saturating_sub(gecen);
+            return Err(GirisHatasi::Kilitli { kalan_sn: kalan.as_secs() + 1 });
         }
+        b.push_back(simdi);
+        Ok(())
     }
 
     pub fn oturum_gecerli(&self, anahtar: &str) -> bool {
@@ -127,19 +145,17 @@ impl GirisYoneticisi {
         if yeni.len() > 256 {
             return Err("Yeni şifre çok uzun.".to_string());
         }
-        let hash = self.sifre_hash.lock().map_err(|_| "kilit".to_string())?.clone();
-        let sonuc = tokio::task::spawn_blocking(move || {
-            if sifre_dogru_mu(&eski, &hash) {
-                sifre_hashle(&yeni).map(Some)
-            } else {
-                Ok(None)
+        match self.sifreyi_dene(eski).await {
+            Ok(true) => {}
+            Ok(false) => return Err("Mevcut şifre hatalı.".to_string()),
+            Err(GirisHatasi::Kilitli { kalan_sn }) => {
+                return Err(format!("Çok fazla hatalı deneme. {kalan_sn} sn sonra tekrar deneyin."))
             }
-        })
-        .await
-        .map_err(|e| e.to_string())??;
-        let Some(yeni_hash) = sonuc else {
-            return Err("Mevcut şifre hatalı.".to_string());
-        };
+            Err(h) => return Err(format!("{h:?}")),
+        }
+        let yeni_hash = tokio::task::spawn_blocking(move || sifre_hashle(&yeni))
+            .await
+            .map_err(|e| e.to_string())??;
         hash_dosyasina_yaz(&self.sifre_yolu, &yeni_hash).map_err(|e| e.to_string())?;
         if let Ok(mut h) = self.sifre_hash.lock() {
             *h = yeni_hash;
@@ -266,6 +282,42 @@ mod testler {
         }
         // Doğru şifre bile kilit süresince reddedilir.
         assert!(matches!(g.giris_yap(sifre.unwrap()).await, Err(GirisHatasi::Kilitli { .. })));
+        let _ = fs::remove_file(&yol);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn paralel_denemeler_kilidi_asamaz() {
+        let yol = gecici_yol("paralel");
+        let (g, _) = GirisYoneticisi::yukle_ya_da_olustur(&yol).unwrap();
+        let g = std::sync::Arc::new(g);
+        let mut gorevler = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            let g = g.clone();
+            gorevler.spawn(async move { g.giris_yap("yanlis".into()).await });
+        }
+        let mut denenen = 0;
+        while let Some(sonuc) = gorevler.join_next().await {
+            if sonuc.unwrap() == Err(GirisHatasi::YanlisSifre) {
+                denenen += 1;
+            }
+        }
+        // Şifre gerçekten en fazla KILIT_DENEME kez denenmiş olmalı, gerisi kilide takılmalı.
+        assert!(denenen <= KILIT_DENEME, "{denenen} deneme kilide takılmadı");
+        let _ = fs::remove_file(&yol);
+    }
+
+    #[tokio::test]
+    async fn sifre_degistirme_de_kilide_tabi() {
+        let yol = gecici_yol("degistir-kilit");
+        let (g, sifre) = GirisYoneticisi::yukle_ya_da_olustur(&yol).unwrap();
+        let sifre = sifre.unwrap();
+        let a = g.giris_yap(sifre.clone()).await.unwrap();
+        for _ in 0..KILIT_DENEME {
+            assert!(g.sifre_degistir("yanlis".into(), "yeni-uzun-sifre".into(), &a).await.is_err());
+        }
+        // Doğru mevcut şifre bile kilit süresince kabul edilmez; şifre değişmemiş olmalı.
+        assert!(g.sifre_degistir(sifre.clone(), "yeni-uzun-sifre".into(), &a).await.is_err());
+        assert!(matches!(g.giris_yap(sifre).await, Err(GirisHatasi::Kilitli { .. })));
         let _ = fs::remove_file(&yol);
     }
 
