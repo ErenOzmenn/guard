@@ -15,6 +15,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const GECMIS_UZUNLUGU: usize = 50;
 /// Kullanıcı başına saklanan son başarılı giriş sayısı.
 const GIRIS_GECMISI: usize = 20;
+/// Kullanıcı başına tutulan en fazla başarısız giriş zamanı.
+const MAKS_BASARISIZ: usize = 100;
+/// Kullanıcı başına hatırlanan en fazla farklı IP.
+const MAKS_BILINEN_IP: usize = 100;
+/// Bellekte tutulan en fazla kullanıcı. Kullanıcı adı saldırganın seçtiği bir metin olabilir
+/// (giriş formuna yazılan her şey), bu yüzden sert bir üst sınır gerekir.
+const MAKS_KULLANICI: usize = 50_000;
+/// Bu kadar olayda bir, profili olmayan ve penceresi dolmuş kullanıcılar silinir.
+const TEMIZLIK_ARALIGI: u64 = 1_000;
 
 type Zaman = DateTime<FixedOffset>;
 
@@ -38,6 +47,12 @@ struct KullaniciDurumu {
 }
 
 impl KullaniciDurumu {
+    /// Gerçek bir hesaba ait öğrenilmiş bilgi var mı (başarılı giriş, işlem, şifre değişikliği)?
+    /// Sadece başarısız denemesi olan "kullanıcılar" uydurma ad olabilir; temizlikte silinebilirler.
+    fn profil_var(&self) -> bool {
+        !self.bilinen_ipler.is_empty() || !self.islem_tutarlari.is_empty() || self.son_sifre_degisikligi.is_some()
+    }
+
     fn etken_ekle(&mut self, zaman: Zaman, puan: u32, neden: String) {
         // Puanı 0 yapılan etken kapatılmış sayılır.
         if puan > 0 {
@@ -49,6 +64,9 @@ impl KullaniciDurumu {
 pub struct HesapRiskAnalizcisi {
     ayarlar: HesapAyarlari,
     kullanicilar: HashMap<String, KullaniciDurumu>,
+    islenen: u64,
+    /// Kullanıcı sınırı dolu olduğu için işlenmeden atlanan olay sayısı.
+    pub atlanan: u64,
 }
 
 impl HesapRiskAnalizcisi {
@@ -56,19 +74,75 @@ impl HesapRiskAnalizcisi {
         HesapRiskAnalizcisi {
             ayarlar,
             kullanicilar: HashMap::new(),
+            islenen: 0,
+            atlanan: 0,
+        }
+    }
+
+    /// Pencereleri dolmuş kayıtları kırpar; profili olmayan ve artık hiçbir şey tutmayan
+    /// kullanıcıları siler.
+    fn temizle(&mut self, simdi: Zaman) {
+        let giris_penceresi = TimeDelta::minutes(self.ayarlar.giris_penceresi_dk);
+        let pencere = TimeDelta::minutes(self.ayarlar.pencere_dk);
+        self.kullanicilar.retain(|_, d| {
+            d.basarisiz_girisler.retain(|t| simdi - *t <= giris_penceresi);
+            d.etkenler.retain(|e| simdi - e.zaman <= pencere);
+            let yakin_alarm = d.son_alarm.is_some_and(|(t, _)| simdi - t <= pencere);
+            d.profil_var() || !d.basarisiz_girisler.is_empty() || !d.etkenler.is_empty() || yakin_alarm
+        });
+    }
+
+    /// Yeni kullanıcıya yer açar. Yer yoksa false (olay atlanır).
+    /// Başarısız giriş için yer açılmaz: uydurma adlarla dolu bir tabloda gerçek kullanıcıyı
+    /// öğrenmek (başarılı giriş, işlem) daha değerli.
+    fn yer_ac(&mut self, olay: &HesapOlayi) -> bool {
+        if matches!(olay, HesapOlayi::Giris { basarili: false, .. }) {
+            return false;
+        }
+        self.temizle(olay.zaman());
+        if self.kullanicilar.len() < MAKS_KULLANICI {
+            return true;
+        }
+        let profilsiz = self
+            .kullanicilar
+            .iter()
+            .find(|(_, d)| !d.profil_var())
+            .map(|(ad, _)| ad.clone());
+        match profilsiz {
+            Some(ad) => {
+                self.kullanicilar.remove(&ad);
+                true
+            }
+            None => false,
         }
     }
 
     /// Olayları zaman sırasıyla vermek gerekir (site_db öyle döner).
     pub fn isle(&mut self, olay: &HesapOlayi) -> Option<Alarm> {
-        let a = &self.ayarlar;
         let zaman = olay.zaman();
+        self.islenen += 1;
+        if self.islenen % TEMIZLIK_ARALIGI == 0 {
+            self.temizle(zaman);
+        }
+        let yeni_kullanici = !self.kullanicilar.contains_key(olay.kullanici());
+        if yeni_kullanici && self.kullanicilar.len() >= MAKS_KULLANICI && !self.yer_ac(olay) {
+            self.atlanan += 1;
+            return None;
+        }
+
+        let a = &self.ayarlar;
         let kullanici = olay.kullanici().to_string();
         let d = self.kullanicilar.entry(kullanici.clone()).or_default();
 
         match olay {
             HesapOlayi::Giris { basarili: false, .. } => {
+                let giris_penceresi = TimeDelta::minutes(a.giris_penceresi_dk);
                 d.basarisiz_girisler.push_back(zaman);
+                while d.basarisiz_girisler.len() > MAKS_BASARISIZ
+                    || d.basarisiz_girisler.front().is_some_and(|t| zaman - *t > giris_penceresi)
+                {
+                    d.basarisiz_girisler.pop_front();
+                }
             }
             HesapOlayi::Giris { ip, basarili: true, .. } => giris_degerlendir(a, d, zaman, ip),
             HesapOlayi::SifreDegisikligi { ip, .. } => {
@@ -119,7 +193,10 @@ fn giris_degerlendir(a: &HesapAyarlari, d: &mut KullaniciDurumu, zaman: Zaman, i
         d.etken_ekle(zaman, a.puanlar.eszamanli_ip, neden);
     }
 
-    d.bilinen_ipler.insert(ip.to_string());
+    // Sınır dolunca yeni IP hatırlanmaz (bundan sonraki her farklı IP "yeni" sayılmaya devam eder).
+    if d.bilinen_ipler.len() < MAKS_BILINEN_IP {
+        d.bilinen_ipler.insert(ip.to_string());
+    }
     d.basarili_girisler.push_back((zaman, ip.to_string()));
     while d.basarili_girisler.len() > GIRIS_GECMISI {
         d.basarili_girisler.pop_front();
@@ -348,6 +425,74 @@ mod testler {
         // 2 saat sonra büyük işlem: önceki etkenler pencere dışında, şifre de 30 dk'dan eski.
         olaylar.push(islem(50_000.0, 130));
         assert!(calistir(&olaylar).is_empty());
+    }
+
+    fn basarisiz(kullanici: &str, ip: &str, saniye: i64) -> HesapOlayi {
+        HesapOlayi::Giris {
+            kullanici: kullanici.into(),
+            ip: ip.into(),
+            basarili: false,
+            zaman: z(0) + TimeDelta::seconds(saniye),
+        }
+    }
+
+    #[test]
+    fn uydurma_kullanici_adlari_bellegi_sisirmez() {
+        // Credential stuffing: her denemede farklı, var olmayan kullanıcı adı.
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        for i in 0..20_000 {
+            a.isle(&basarisiz(&format!("sahte{i}"), "203.0.113.9", i));
+        }
+        // 20 000 saniye (5.5 saat) yayıldı: pencere (en fazla 60 dk) dışındakiler silinmiş olmalı.
+        assert!(a.kullanicilar.len() <= 4_000, "kullanıcı sayısı: {}", a.kullanicilar.len());
+    }
+
+    #[test]
+    fn kullanici_sayisinin_sert_ust_siniri_var() {
+        // Hepsi aynı saniyede: pencere temizliği işe yaramaz, sert sınır devreye girmeli.
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        for i in 0..(MAKS_KULLANICI + 5_000) {
+            a.isle(&basarisiz(&format!("sahte{i}"), "203.0.113.9", 0));
+        }
+        assert!(a.kullanicilar.len() <= MAKS_KULLANICI);
+    }
+
+    #[test]
+    fn tek_kullaniciya_cok_deneme_sinirli_kalir() {
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        for i in 0..10_000 {
+            a.isle(&basarisiz("ayse", "203.0.113.9", i / 100));
+        }
+        let d = &a.kullanicilar["ayse"];
+        assert!(d.basarisiz_girisler.len() <= MAKS_BASARISIZ);
+    }
+
+    #[test]
+    fn bilinen_ip_kumesi_sinirli() {
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        for i in 0..1_000 {
+            let ip = format!("198.51.100.{}", i % 250);
+            a.isle(&HesapOlayi::Giris {
+                kullanici: "ayse".into(),
+                ip: format!("{ip}-{i}"),
+                basarili: true,
+                zaman: z(i),
+            });
+        }
+        assert!(a.kullanicilar["ayse"].bilinen_ipler.len() <= MAKS_BILINEN_IP);
+    }
+
+    #[test]
+    fn temizlik_gercek_kullanici_profilini_silmez() {
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        for o in normal_gecmis() {
+            a.isle(&o);
+        }
+        // Çok sonra binlerce sahte deneme: temizlik çalışır ama ayse'nin profili kalmalı.
+        for i in 0..5_000 {
+            a.isle(&basarisiz(&format!("sahte{i}"), "203.0.113.9", 100_000 + i));
+        }
+        assert!(a.kullanicilar.contains_key("ayse"));
     }
 
     #[test]
