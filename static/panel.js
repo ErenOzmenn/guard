@@ -44,6 +44,7 @@ const TUR_RENK = {
   tarama: "var(--c-tarama)",
   saldiri_araci: "var(--c-arac)",
   cok_404: "var(--c-404)",
+  dagitik_giris: "var(--c-dagitik)",
   hesap_riski: "var(--c-hesap)",
 };
 
@@ -251,6 +252,23 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "Dağıtık giriş saldırıları",
+    aciklama: "Tek tek IP'lere değil, giriş ucunun toplamına bakar: çok IP'den az sayıda deneme (credential stuffing) ve tek IP'den yavaş ama ısrarlı denemeler.",
+    alanlar: [
+      { yol: "populasyon.aktif", ad: "Açık", tip: "onay" },
+      { yol: "populasyon.pencere_dk", ad: "Pencere (dk)", tip: "sayi", min: 1, max: 1440 },
+      { yol: "populasyon.min_basarisiz", ad: "En az başarısız giriş", tip: "sayi", min: 2, max: 100000, yardim: "Pencerede bundan az başarısız giriş varsa alarm yok." },
+      { yol: "populasyon.min_ip", ad: "En az farklı IP", tip: "sayi", min: 2, max: 100000, yardim: "Tek IP'den gelen denemeler brute force kuralının işi." },
+      { yol: "populasyon.sapma_k", ad: "Baz çizgi sapma katsayısı", tip: "sayi", min: 0, max: 100, adim: 0.1, yardim: "Başarısız giriş sayısı, öğrenilen ortalamanın bu kadar standart sapma üstünde olmalı." },
+      { yol: "populasyon.min_yeni_ip_orani", ad: "En az yeni IP oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05, yardim: "Siteyi önceden gezmemiş IP'lerin oranı. Toplu şifre unutmayı saldırıdan ayırır." },
+      { yol: "populasyon.en_fazla_basari_orani", ad: "En fazla başarı oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05 },
+      { yol: "populasyon.yavas_pencere_dk", ad: "Yavaş deneme penceresi (dk)", tip: "sayi", min: 1, max: 1440 },
+      { yol: "populasyon.yavas_esik", ad: "Yavaş deneme eşiği (0 = kapalı)", tip: "sayi", min: 0, max: 10000, yardim: "Bir IP bu pencerede bu kadar başarısız deneme yaparsa (en az 10 dk'ya yayılmış) alarm." },
+      { yol: "populasyon.tekrar_dk", ad: "Tekrar alarm aralığı (dk)", tip: "sayi", min: 0, max: 1440 },
+      { yol: "populasyon.giris_yollari", ad: "Giriş yolları", tip: "liste", genis: true, yardim: "Virgülle ayrılmış; POST istekleri giriş denemesi sayılır. Örn. /api/login, /giris" },
+    ],
+  },
+  {
     baslik: "Hesap riski",
     aciklama: "Site veritabanındaki olaylardan kullanıcı başına risk skoru. Etkenlerin puanları toplanır; eşiği geçince alarm.",
     alanlar: [
@@ -335,7 +353,7 @@ function ayarFormunuKur() {
   }
 }
 
-const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "hesap_riski"];
+const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "hesap_riski"];
 
 /** Alarm türü onay kutuları. Ayarda boş liste "hepsi" demek. */
 function turSecimiYap(alan) {
@@ -425,6 +443,7 @@ function formuDoldur(ayarlar) {
     }
     const deger = yoldanOku(ayarlar, girdi.name);
     if (girdi.type === "checkbox") girdi.checked = !!deger;
+    else if (girdi.dataset.tip === "liste") girdi.value = (deger || []).join(", ");
     else girdi.value = deger ?? "";
   }
 }
@@ -442,6 +461,7 @@ function formdanOku() {
     let deger;
     if (girdi.type === "checkbox") deger = girdi.checked;
     else if (girdi.dataset.tip === "sayi") deger = Number(girdi.value);
+    else if (girdi.dataset.tip === "liste") deger = girdi.value.split(",").map((s) => s.trim()).filter(Boolean);
     else deger = girdi.value.trim();
     yolaYaz(ayarlar, girdi.name, deger);
   }
