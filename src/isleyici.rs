@@ -8,6 +8,7 @@ use crate::ayarlar::Ayarlar;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::bruteforce::BruteForceDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
+use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::{Alarm, Dedektor};
@@ -94,6 +95,9 @@ pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
     }
     if a.populasyon.aktif {
         liste.push(Box::new(PopulasyonDedektoru::new(a.populasyon.clone())));
+    }
+    if a.oturum.aktif {
+        liste.push(Box::new(OturumDedektoru::new(a.oturum.clone())));
     }
     liste
 }
@@ -184,7 +188,14 @@ impl Isleyici {
             self.durum.bozuk.load(Ordering::Relaxed)
         );
         let sayilar = self.durum.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
-        for ad in ["brute_force", "injection", "tarama", "populasyon", "hesap_riski"] {
+        for ad in [
+            "brute_force",
+            "injection",
+            "tarama",
+            "populasyon",
+            "oturum",
+            "hesap_riski",
+        ] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
         let beyaz = self.durum.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default();

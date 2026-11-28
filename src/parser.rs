@@ -19,6 +19,9 @@ pub struct LogKaydi {
     pub yol: String,
     pub durum: u16,
     pub user_agent: String,
+    /// Oturum kimliğinin özeti (16 hex), log satırında `"oturum=<özet>"` ek alanı varsa.
+    /// Ham oturum kimliği hiçbir zaman logda olmamalı; guard yalnızca özeti görür.
+    pub oturum: Option<String>,
 }
 
 /// Bir satır parse edilemediğinde dönen hata türleri.
@@ -50,7 +53,8 @@ pub struct Parser {
 impl Parser {
     pub fn new() -> Parser {
         let desen = Regex::new(
-            r#"^(?P<ip>\S+) \S+ \S+ \[(?P<zaman>[^\]]+)\] "(?P<metot>\S+) (?P<yol>\S+) [^"]*" (?P<durum>\d{3}) \S+ "[^"]*" "(?P<ua>[^"]*)"$"#,
+            // Sondaki isteğe bağlı alan: `"oturum=<16 hex>"` ya da `"-"` (nginx özel log_format).
+            r#"^(?P<ip>\S+) \S+ \S+ \[(?P<zaman>[^\]]+)\] "(?P<metot>\S+) (?P<yol>\S+) [^"]*" (?P<durum>\d{3}) \S+ "[^"]*" "(?P<ua>[^"]*)"(?: "(?P<ek>[^"]*)")?$"#,
         )
         // Desen bizim yazdığımız sabit bir metin, kullanıcı girdisi değil.
         // Hatalıysa bu bir programcı hatasıdır; program başlarken hemen fark edilmeli.
@@ -82,8 +86,15 @@ impl Parser {
             yol: yakalanan["yol"].to_string(),
             durum,
             user_agent: yakalanan["ua"].to_string(),
+            oturum: yakalanan.name("ek").and_then(|ek| oturum_ozeti(ek.as_str())),
         })
     }
+}
+
+/// `oturum=<tam 16 küçük/büyük hex>` → özet (küçük harf). Başka her şey yok sayılır.
+fn oturum_ozeti(ek: &str) -> Option<String> {
+    let ozet = ek.strip_prefix("oturum=")?;
+    (ozet.len() == 16 && ozet.chars().all(|c| c.is_ascii_hexdigit())).then(|| ozet.to_ascii_lowercase())
 }
 
 #[cfg(test)]
@@ -120,6 +131,25 @@ mod testler {
             parser.parse(satir),
             Err(ParseHatasi::GecersizZaman(String::from("99/Xyz/2026:03:14:01 +0300")))
         );
+    }
+
+    #[test]
+    fn oturum_ozeti_alani_istege_bagli() {
+        let parser = Parser::new();
+        let temel = r#"198.51.100.7 - - [28/Nov/2026:10:00:00 +0300] "GET /portfoy HTTP/1.1" 200 10 "-" "Mozilla/5.0""#;
+        assert_eq!(parser.parse(temel).unwrap().oturum, None);
+        let ozetli = format!("{temel} \"oturum=0123456789abcdef\"");
+        assert_eq!(
+            parser.parse(&ozetli).unwrap().oturum.as_deref(),
+            Some("0123456789abcdef")
+        );
+        let yok = format!("{temel} \"-\"");
+        assert_eq!(parser.parse(&yok).unwrap().oturum, None);
+        // Beklenmeyen biçim satırı bozmaz, yalnızca oturum bilgisi yok sayılır.
+        for garip in ["oturum=XYZ", "oturum=0123", "baska=deger", "oturum=0123456789abcdef0"] {
+            let s = format!("{temel} \"{garip}\"");
+            assert_eq!(parser.parse(&s).unwrap().oturum, None, "{garip}");
+        }
     }
 
     #[test]

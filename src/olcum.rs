@@ -31,7 +31,7 @@ const ZAMAN_TOLERANSI: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const TEKRAR: usize = 3;
 
 /// Log alarmı üretebilen türler (hesap_riski site veritabanından gelir, logdan değil).
-const LOG_ALARM_TURLERI: [&str; 7] = [
+const LOG_ALARM_TURLERI: [&str; 9] = [
     "brute_force",
     "sql_injection",
     "xss",
@@ -39,6 +39,8 @@ const LOG_ALARM_TURLERI: [&str; 7] = [
     "cok_404",
     "saldiri_araci",
     "dagitik_giris",
+    "oturum_ele_gecirme",
+    "id_tarama",
 ];
 
 // ---------------------------------------------------------------------------------------------

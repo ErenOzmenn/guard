@@ -17,13 +17,14 @@ pub struct Ayarlar {
     pub tarama: TaramaAyarlari,
     pub populasyon: PopulasyonAyarlari,
     pub beyaz_liste: BeyazListeAyarlari,
+    pub oturum: OturumAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
-pub const ALARM_TURLERI: [&str; 8] = [
+pub const ALARM_TURLERI: [&str; 10] = [
     "brute_force",
     "sql_injection",
     "xss",
@@ -31,6 +32,8 @@ pub const ALARM_TURLERI: [&str; 8] = [
     "saldiri_araci",
     "cok_404",
     "dagitik_giris",
+    "oturum_ele_gecirme",
+    "id_tarama",
     "hesap_riski",
 ];
 
@@ -108,6 +111,38 @@ impl Default for PopulasyonAyarlari {
                 String::from("/giris"),
                 String::from("/login"),
             ],
+        }
+    }
+}
+
+/// Oturum ele geçirme dedektörü (log satırında oturum özeti alanı gerekir; bkz. parser).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OturumAyarlari {
+    pub aktif: bool,
+    /// Aynı oturumun farklı kaynaktan kullanımı bu kadar dakika içinde olursa şüpheli.
+    pub pencere_dk: i64,
+    /// true: kaynak (IP ya da /64) VE user-agent birlikte değişmeli (mobil ağ geçişi alarm vermez).
+    /// false: yalnızca kaynak değişimi yeter (daha hassas, mobil kullanıcılarda yanlış alarm riski).
+    pub ua_degisimi_gerekli: bool,
+    /// Çıkış yolları: bu yollara istekten sonra aynı oturum kullanılırsa alarm.
+    pub cikis_yollari: Vec<String>,
+    /// Aynı oturum için aynı türde alarm bu kadar dakika tekrarlanmaz.
+    pub tekrar_dk: i64,
+}
+
+impl Default for OturumAyarlari {
+    fn default() -> Self {
+        OturumAyarlari {
+            aktif: true,
+            pencere_dk: 30,
+            ua_degisimi_gerekli: true,
+            cikis_yollari: vec![
+                String::from("/cikis"),
+                String::from("/logout"),
+                String::from("/api/logout"),
+            ],
+            tekrar_dk: 30,
         }
     }
 }
@@ -334,6 +369,18 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        let o = &self.oturum;
+        if !(1..=1440).contains(&o.pencere_dk) || !(0..=1440).contains(&o.tekrar_dk) {
+            h.push("Oturum penceresi 1-1440 dk, tekrar aralığı 0-1440 dk olmalı.".to_string());
+        }
+        if o.cikis_yollari.len() > 20
+            || o.cikis_yollari
+                .iter()
+                .any(|y| !y.starts_with('/') || y.len() > 200 || y.contains(char::is_whitespace))
+        {
+            h.push("Çıkış yolları en fazla 20 adet, '/' ile başlamalı, boşluk içermemeli.".to_string());
+        }
+
         let p = &self.populasyon;
         for (ad, deger) in [
             ("Dağıtık pencere", p.pencere_dk),
@@ -488,6 +535,16 @@ mod testler {
         let mut a = Ayarlar::default();
         a.populasyon.yavas_esik = 0; // kural kapalı: geçerli
         assert!(a.dogrula().is_ok());
+    }
+
+    #[test]
+    fn oturum_dogrulamasi() {
+        let mut a = Ayarlar::default();
+        a.oturum.pencere_dk = 0;
+        assert!(a.dogrula().is_err());
+        let mut a = Ayarlar::default();
+        a.oturum.cikis_yollari = vec![String::from("cikis")];
+        assert!(a.dogrula().is_err());
     }
 
     #[test]

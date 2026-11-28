@@ -235,3 +235,19 @@ Kararlar:
 - Hesap analizcisi (site_db) değişmedi: kullanıcı başına bilinen IP'ler adres düzeyinde (ayrı iş).
 Doğrulama: 3 kırmızı test (brute force, cok_404, popülasyon) → yeşil; Faz 1 tohum 42 değerlendirme çıktısı
 değişiklikten önce ve sonra bayt bayt aynı (sentetik dağıtık IP'ler zaten ayrı /64'ler).
+
+### 3.2 Oturum ele geçirme dedektörü
+Plan: demo site logunda oturumun yalnızca özeti; guard parser'ında isteğe bağlı alan; `OturumDedektoru`;
+simülatöre `oturum` senaryosu; yanlış pozitif tartışması `docs/tasarim-oturum.md`.
+Kararlar:
+- **Veri:** log satırı sonuna `"oturum=<SHA-256 ilk 16 hex>"` (portfoy-demo). Ham kimlik loglanmaz (testli:
+  logda 64 hex yok). Parser alanı isteğe bağlı okur; **eski guard yeni logu bozuk sayardı**, yeni guard eski
+  logu okur → önce guard, sonra demo güncellenmeli (rapor notu).
+- **Kural 1** varsayılanda kaynak VE user-agent değişimi ister (mobil ağ geçişi alarm vermesin); hassas mod
+  ayarla. **Kural 2** çıkıştan sonra kullanım. Kaynak = `ip_anahtari` (/64).
+- Simülatör: `oturum` ve `idor` senaryoları ayrı yol (`oturumlu` modülü). Şifre yalnızca `SIM_SIFRE` ortam
+  değişkeninden, çerez değeri hiçbir yere yazılmaz; demo'nun README'deki test hesabı kullanıldı.
+- Panel: ayar grubu, filtre, renk; `ALARM_TURLERI`'ne `oturum_ele_gecirme` ve (3.3 için) `id_tarama`.
+Doğrulama: 7 birim testi; demo sitede (geçici örnek, 127.0.0.1:3101) senaryo: meşru ağ geçişi → alarm yok,
+çalınan çerez (curl, 203.0.113.66) → alarm, çıkıştan sonra deneme (demo 401 döndü) → alarm. 8 satır, 2 alarm,
+yanlış alarm yok. Gözlem: demo site çalınan çerezle isteğe 200 döndü (oturum IP'ye bağlı değil; yaygın).

@@ -287,6 +287,7 @@ mod testler {
             yol: yol.to_string(),
             durum,
             user_agent: ua.to_string(),
+            oturum: None,
         }
     }
 

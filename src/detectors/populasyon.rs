@@ -642,6 +642,7 @@ mod testler {
             yol: yol.into(),
             durum,
             user_agent: ua.into(),
+            oturum: None,
         }
     }
 

@@ -38,6 +38,7 @@ mod testler {
             yol: String::from("/api/login"),
             durum,
             user_agent: String::from("test"),
+            oturum: None,
         }
     }
 

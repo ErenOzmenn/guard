@@ -182,6 +182,7 @@ mod testler {
             yol: yol.to_string(),
             durum: 200,
             user_agent: String::from("test"),
+            oturum: None,
         }
     }
 

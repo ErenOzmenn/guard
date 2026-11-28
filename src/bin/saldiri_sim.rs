@@ -245,6 +245,18 @@ fn form_kodla(metin: &str) -> String {
 }
 
 fn main() {
+    // Oturumlu senaryolar (gerçek giriş gerektirir) ayrı yoldan.
+    if let Some(ad) = std::env::args().nth(1).filter(|a| a == "oturum" || a == "idor") {
+        let sonuc = oturumlu::argumanlari_oku(&ad).and_then(|a| {
+            let rt = tokio::runtime::Runtime::new().map_err(|h| h.to_string())?;
+            rt.block_on(oturumlu::calistir(a))
+        });
+        if let Err(h) = sonuc {
+            eprintln!("Hata: {h}");
+            process::exit(1);
+        }
+        return;
+    }
     let sonuc = argumanlari_oku().and_then(|a| {
         let rt = tokio::runtime::Runtime::new().map_err(|h| h.to_string())?;
         rt.block_on(calistir(a))
@@ -417,6 +429,272 @@ async fn calistir(a: Ayar) -> Result<(), String> {
         yol.display()
     );
     Ok(())
+}
+
+/// Gerçek giriş gerektiren senaryolar: `oturum` (çalınan çerez) ve `idor` (sıralı ID taraması).
+///
+/// - Kullanıcı `--kullanici` (varsayılan `demo`), şifre YALNIZCA `SIM_SIFRE` ortam değişkeninden okunur
+///   (komut satırına, ekrana ve özete yazılmaz). Demo sitenin kendi demo hesabı kullanılır (README).
+/// - Oturum çerezinin değeri hiçbir yere yazılmaz; özette yalnızca adımlar ve durum kodları var.
+/// - Hedef kuralları aynı: yalnızca http://127.0.0.1, yönlendirme izlenmez, proxy yok.
+mod oturumlu {
+    use super::{form_kodla, hedef_dogrula};
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    const MASAUSTU: &str =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+    pub struct Ayar {
+        senaryo: String,
+        hedef: String,
+        kullanici: String,
+        id_sayisi: u32,
+        ozet: Option<PathBuf>,
+    }
+
+    pub fn argumanlari_oku(senaryo: &str) -> Result<Ayar, String> {
+        let mut a = Ayar {
+            senaryo: senaryo.to_string(),
+            hedef: String::from("http://127.0.0.1:3000"),
+            kullanici: String::from("demo"),
+            id_sayisi: 40,
+            ozet: None,
+        };
+        let mut args = std::env::args().skip(2);
+        while let Some(s) = args.next() {
+            let mut deger = || args.next().ok_or_else(|| format!("{s} için değer gerekli"));
+            match s.as_str() {
+                "--hedef" => a.hedef = deger()?,
+                "--kullanici" => a.kullanici = deger()?,
+                "--id-sayisi" => {
+                    let m = deger()?;
+                    a.id_sayisi = m
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=500).contains(n))
+                        .ok_or_else(|| format!("--id-sayisi 1-500: {m}"))?
+                }
+                "--ozet" => a.ozet = Some(PathBuf::from(deger()?)),
+                diger => return Err(format!("bilinmeyen seçenek: {diger}")),
+            }
+        }
+        Ok(a)
+    }
+
+    struct Istemci {
+        http: reqwest::Client,
+        kok: reqwest::Url,
+        adimlar: Vec<Value>,
+    }
+
+    impl Istemci {
+        /// Tek istek. `cerez`: oturum çerezinin değeri (yalnızca başlığa konur, kaydedilmez).
+        /// Çağrı yerlerinde her adımın bütün alanları yan yana görünsün diye ayrı parametreler.
+        #[allow(clippy::too_many_arguments)]
+        async fn istek(
+            &mut self,
+            adim: &str,
+            metot: reqwest::Method,
+            yol: &str,
+            ip: &str,
+            ua: &str,
+            cerez: Option<&str>,
+            govde: Option<String>,
+            beklenen: &str,
+        ) -> Result<reqwest::Response, String> {
+            let url = self.kok.join(yol).map_err(|h| h.to_string())?;
+            let mut r = self
+                .http
+                .request(metot.clone(), url)
+                .header("X-Forwarded-For", ip)
+                .header("User-Agent", ua);
+            if let Some(c) = cerez {
+                r = r.header("Cookie", format!("oturum={c}"));
+            }
+            if let Some(g) = govde {
+                r = r.header("Content-Type", "application/x-www-form-urlencoded").body(g);
+            }
+            let cevap = r.send().await.map_err(|h| format!("{adim}: {}", h.without_url()))?;
+            self.adimlar.push(json!({
+                "adim": adim, "metot": metot.as_str(), "yol": yol, "ip": ip, "ua": ua,
+                "durum": cevap.status().as_u16(), "beklenen": beklenen,
+            }));
+            println!(
+                "  {adim:<38} {} {yol:<22} {ip:<15} -> {}",
+                metot.as_str(),
+                cevap.status().as_u16()
+            );
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(cevap)
+        }
+
+        /// Giriş yapar, oturum çerezinin değerini döner (64 hex).
+        async fn giris(
+            &mut self,
+            adim: &str,
+            kullanici: &str,
+            sifre: &str,
+            ip: &str,
+            ua: &str,
+        ) -> Result<String, String> {
+            let govde = format!("kullanici={}&sifre={}", form_kodla(kullanici), form_kodla(sifre));
+            let cevap = self
+                .istek(
+                    adim,
+                    reqwest::Method::POST,
+                    "/api/login",
+                    ip,
+                    ua,
+                    None,
+                    Some(govde),
+                    "başarılı giriş (302)",
+                )
+                .await?;
+            if cevap.status().as_u16() != 302 {
+                return Err(format!(
+                    "giriş başarısız ({}): SIM_SIFRE doğru mu?",
+                    cevap.status().as_u16()
+                ));
+            }
+            cevap
+                .headers()
+                .get_all("set-cookie")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .find_map(|v| {
+                    let deger = v.strip_prefix("oturum=")?.split(';').next()?;
+                    (deger.len() == 64 && deger.chars().all(|c| c.is_ascii_hexdigit())).then(|| deger.to_string())
+                })
+                .ok_or_else(|| String::from("girişten oturum çerezi gelmedi"))
+        }
+    }
+
+    pub async fn calistir(a: Ayar) -> Result<(), String> {
+        let kok = hedef_dogrula(&a.hedef)?;
+        let sifre = std::env::var("SIM_SIFRE")
+            .map_err(|_| String::from("SIM_SIFRE ortam değişkeni gerekli (demo hesabının şifresi, README)"))?;
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|h| h.to_string())?;
+        let mut i = Istemci {
+            http,
+            kok,
+            adimlar: Vec::new(),
+        };
+        let get = reqwest::Method::GET;
+        println!("Senaryo {} (hedef {}, kullanıcı {}):", a.senaryo, a.hedef, a.kullanici);
+
+        if a.senaryo == "oturum" {
+            let kurban_ip = "192.0.2.10";
+            let cerez = i
+                .giris("kurban giriş yapar", &a.kullanici, &sifre, kurban_ip, MASAUSTU)
+                .await?;
+            for _ in 0..3 {
+                i.istek(
+                    "kurban geziniyor",
+                    get.clone(),
+                    "/portfoy",
+                    kurban_ip,
+                    MASAUSTU,
+                    Some(&cerez),
+                    None,
+                    "alarm yok",
+                )
+                .await?;
+            }
+            i.istek(
+                "kurban ağ değiştirir (aynı tarayıcı)",
+                get.clone(),
+                "/portfoy",
+                "198.51.100.77",
+                MASAUSTU,
+                Some(&cerez),
+                None,
+                "alarm yok (meşru ağ geçişi)",
+            )
+            .await?;
+            i.istek(
+                "saldırgan çalınan çerezi kullanır",
+                get.clone(),
+                "/portfoy",
+                "203.0.113.66",
+                "curl/8.10.1",
+                Some(&cerez),
+                None,
+                "oturum_ele_gecirme (farklı kaynak)",
+            )
+            .await?;
+            i.istek(
+                "kurban çıkış yapar",
+                get.clone(),
+                "/cikis",
+                kurban_ip,
+                MASAUSTU,
+                Some(&cerez),
+                None,
+                "alarm yok",
+            )
+            .await?;
+            i.istek(
+                "saldırgan çıkıştan sonra dener",
+                get.clone(),
+                "/portfoy",
+                "203.0.113.66",
+                "curl/8.10.1",
+                Some(&cerez),
+                None,
+                "oturum_ele_gecirme (çıkış sonrası)",
+            )
+            .await?;
+        } else {
+            // idor: saldırganın kendi hesabı var; sıralı ID'lerle başkalarının işlemlerini dener.
+            let ip = "203.0.113.70";
+            let ua = "python-requests/2.32.3";
+            let cerez = i
+                .giris("saldırgan kendi hesabıyla giriş yapar", &a.kullanici, &sifre, ip, ua)
+                .await?;
+            i.istek(
+                "normal gezinme",
+                get.clone(),
+                "/portfoy",
+                ip,
+                ua,
+                Some(&cerez),
+                None,
+                "alarm yok",
+            )
+            .await?;
+            for id in 1..=a.id_sayisi {
+                let yol = format!("/islemler?id={id}");
+                i.istek(
+                    &format!("ID taraması {id}/{}", a.id_sayisi),
+                    get.clone(),
+                    &yol,
+                    ip,
+                    ua,
+                    Some(&cerez),
+                    None,
+                    "id_tarama (eşik aşılınca)",
+                )
+                .await?;
+            }
+        }
+
+        let ozet = json!({ "senaryo": a.senaryo, "hedef": a.hedef, "kullanici": a.kullanici, "adimlar": i.adimlar,
+                           "not": "şifre ve oturum çerezi bu dosyaya yazılmadı" });
+        let yol = a
+            .ozet
+            .unwrap_or_else(|| PathBuf::from(format!("senaryo-{}.json", a.senaryo)));
+        std::fs::write(&yol, serde_json::to_string_pretty(&ozet).map_err(|h| h.to_string())?)
+            .map_err(|h| format!("{}: {h}", yol.display()))?;
+        println!("Özet: {}", yol.display());
+        Ok(())
+    }
 }
 
 #[cfg(test)]

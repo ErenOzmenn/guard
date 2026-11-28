@@ -45,6 +45,8 @@ const TUR_RENK = {
   saldiri_araci: "var(--c-arac)",
   cok_404: "var(--c-404)",
   dagitik_giris: "var(--c-dagitik)",
+  oturum_ele_gecirme: "var(--c-oturum)",
+  id_tarama: "var(--c-idor)",
   hesap_riski: "var(--c-hesap)",
 };
 
@@ -280,8 +282,18 @@ const AYAR_SEMASI = [
     ],
   },
   {
-    baslik: "Beyaz liste",
-    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Genel sekmesinde görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
+    baslik: "Oturum ele geçirme",
+    aciklama: "Log satırında oturum özeti alanı (\"oturum=...\") gerekir. Aynı oturum kısa sürede farklı kaynaktan kullanılırsa ya da çıkıştan sonra yeniden görülürse alarm.",
+    alanlar: [
+      { yol: "oturum.aktif", ad: "Açık", tip: "onay" },
+      { yol: "oturum.pencere_dk", ad: "Pencere (dk)", tip: "sayi", min: 1, max: 1440 },
+      { yol: "oturum.ua_degisimi_gerekli", ad: "Kaynakla birlikte tarayıcı da değişmeli", tip: "onay", yardim: "Açıkken mobil ağ geçişi alarm vermez. Kapatırsan yalnızca IP değişimi yeter (daha hassas, daha çok yanlış alarm)." },
+      { yol: "oturum.cikis_yollari", ad: "Çıkış yolları", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. /cikis, /logout" },
+      { yol: "oturum.tekrar_dk", ad: "Tekrar alarm aralığı (dk)", tip: "sayi", min: 0, max: 1440 },
+    ],
+  },
+  {
+    baslik: "Beyaz liste",    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Genel sekmesinde görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
     alanlar: [
       { yol: "beyaz_liste.ipler", ad: "IP / CIDR", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. 192.0.2.10, 198.51.100.0/24, 2001:db8::/32" },
       { yol: "beyaz_liste.yol_onekleri", ad: "Yol önekleri", tip: "liste", genis: true, yardim: "Örn. /saglik, /metrics (sorgu hariç, büyük/küçük harf duyarsız)" },
@@ -373,7 +385,7 @@ function ayarFormunuKur() {
   }
 }
 
-const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "hesap_riski"];
+const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "oturum_ele_gecirme", "id_tarama", "hesap_riski"];
 
 /** Alarm türü onay kutuları. Ayarda boş liste "hepsi" demek. */
 function turSecimiYap(alan) {

@@ -18,6 +18,8 @@
   --c-arac: #a3195b;
   --c-404: #6b7280;
   --c-dagitik: #9a3412;
+  --c-oturum: #0f766e;
+  --c-idor: #7c3aed;
   color-scheme: light;
 }
 
@@ -42,6 +44,8 @@
     --c-arac: #f472b6;
     --c-404: #a1a9b8;
     --c-dagitik: #fb923c;
+    --c-oturum: #2dd4bf;
+    --c-idor: #a78bfa;
     color-scheme: dark;
   }
 }
@@ -132,6 +136,8 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 .tur-saldiri_araci { color: var(--c-arac); }
 .tur-cok_404 { color: var(--c-404); }
 .tur-dagitik_giris { color: var(--c-dagitik); }
+.tur-oturum_ele_gecirme { color: var(--c-oturum); }
+.tur-id_tarama { color: var(--c-idor); }
 
 /* Canlı akış */
 .akis { list-style: none; margin: 0; padding: 0; }
