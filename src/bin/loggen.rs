@@ -9,6 +9,8 @@
 //!   --yogunluk   her saldırı türü için 100 000 satırda bölüm sayısı (varsayılan 5)
 //!   --cikti      log dosyası (varsayılan uretilen/access.log)
 //!   --etiketler  etiket dosyası (varsayılan: log dosyasının yanında etiketler.csv)
+//!   --turler     saldırı türleri: virgüllü liste, "varsayilan" (6 tür) ya da "hepsi" (+ spray, stuffing)
+//!   --dagitik-yogunluk  spray/stuffing için 100 000 satırda bölüm sayısı (varsayılan 1)
 //!
 //! etiketler.csv sütunları: satir,etiket,tur,bolum,ip,not
 //!   satir: 1'den başlayan satır numarası; etiket: normal|saldiri; tur: normal ya da saldırı türü;
@@ -27,7 +29,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
-use uretec::{uret, UretecAyari};
+use uretec::{uret, UretecAyari, DAGITIK_TURLER, SALDIRI_TURLERI};
 
 fn main() {
     if let Err(hata) = calistir() {
@@ -51,6 +53,8 @@ fn calistir() -> Result<(), String> {
             "--yogunluk" => ayar.yogunluk = ondalik(&deger()?, &a)?,
             "--cikti" => cikti = PathBuf::from(deger()?),
             "--etiketler" => etiket_yolu = Some(PathBuf::from(deger()?)),
+            "--dagitik-yogunluk" => ayar.dagitik_yogunluk = ondalik(&deger()?, &a)?,
+            "--turler" => ayar.turler = turleri_oku(&deger()?)?,
             diger => return Err(format!("bilinmeyen seçenek: {diger}")),
         }
     }
@@ -115,6 +119,31 @@ fn calistir() -> Result<(), String> {
         println!("{tur:<15} {bolum:>8} {satir:>10}");
     }
     Ok(())
+}
+
+/// "hepsi", "varsayilan" ya da virgülle ayrılmış tür listesi.
+fn turleri_oku(metin: &str) -> Result<Vec<&'static str>, String> {
+    let bilinen: Vec<&'static str> = SALDIRI_TURLERI.iter().chain(DAGITIK_TURLER.iter()).copied().collect();
+    match metin {
+        "hepsi" => return Ok(bilinen),
+        "varsayilan" => return Ok(SALDIRI_TURLERI.to_vec()),
+        _ => {}
+    }
+    let mut secilen = Vec::new();
+    for ad in metin.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let tur = bilinen
+            .iter()
+            .copied()
+            .find(|t| *t == ad)
+            .ok_or_else(|| format!("bilinmeyen tür: {ad} (bilinenler: {})", bilinen.join(", ")))?;
+        if !secilen.contains(&tur) {
+            secilen.push(tur);
+        }
+    }
+    if secilen.is_empty() {
+        return Err(String::from("--turler boş olamaz"));
+    }
+    Ok(secilen)
 }
 
 fn sayi(metin: &str, secenek: &str) -> Result<u64, String> {

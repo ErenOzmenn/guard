@@ -48,8 +48,18 @@ pub const SALDIRI_TURLERI: [&str; 6] = [
     "saldiri_araci",
 ];
 
+/// Çok IP'ye yayılmış, uzun süren giriş saldırıları (Faz 1). Varsayılan üretime dahil DEĞİL
+/// (Faz 0 ölçüm komutları aynı çıktıyı üretmeye devam etsin); `--turler` ile açılır.
+/// - spray: 3-6 IP, 20-60 hesap x 2-3 şifre, 30-90 dk (log'da hesap adı görünmez; yalnızca 401'ler)
+/// - stuffing: 150-400 IP, IP başına 1-2 deneme, 30-120 dk, hepsi aynı tarayıcı user-agent'ı
+pub const DAGITIK_TURLER: [&str; 2] = ["spray", "stuffing"];
+
 #[derive(Debug, Clone)]
 pub struct UretecAyari {
+    /// Üretilecek saldırı türleri (SALDIRI_TURLERI ve DAGITIK_TURLER'den).
+    pub turler: Vec<&'static str>,
+    /// Dağıtık türler için 100 000 satırda bölüm sayısı (uzun sürdükleri için ayrı ve düşük).
+    pub dagitik_yogunluk: f64,
     /// Toplam satır sayısı (normal + saldırı).
     pub satir: u64,
     pub tohum: u64,
@@ -63,6 +73,8 @@ pub struct UretecAyari {
 impl Default for UretecAyari {
     fn default() -> Self {
         UretecAyari {
+            turler: SALDIRI_TURLERI.to_vec(),
+            dagitik_yogunluk: 1.0,
             satir: 100_000,
             tohum: 42,
             baslangic: DateTime::parse_from_rfc3339("2026-11-01T00:00:00+03:00").unwrap_or_default(),
@@ -96,8 +108,13 @@ pub fn uret(ayar: &UretecAyari, mut yaz: impl FnMut(&Satir)) -> Ozet {
     let mut saldirilar = Vec::new();
     let mut ozet = Ozet::default();
     let mut bolum = 0u32;
-    for tur in SALDIRI_TURLERI {
-        let adet = ((ayar.satir as f64 / 100_000.0) * ayar.yogunluk).round().max(1.0) as u32;
+    for &tur in &ayar.turler {
+        let yogunluk = if DAGITIK_TURLER.contains(&tur) {
+            ayar.dagitik_yogunluk
+        } else {
+            ayar.yogunluk
+        };
+        let adet = ((ayar.satir as f64 / 100_000.0) * yogunluk).round().max(1.0) as u32;
         let mut satir_sayisi = 0;
         for _ in 0..adet {
             bolum += 1;
@@ -398,6 +415,11 @@ fn saldirgan_ip(bolum: u32) -> String {
     format!("203.0.113.{}", 1 + (bolum - 1) % 254)
 }
 
+/// Dağıtık bölümlerde k'ıncı IP: her biri ayrı /64 olan IPv6 belgeleme adresi (RFC 3849, 2001:db8::/32).
+fn dagitik_ip(bolum: u32, k: u64) -> String {
+    format!("2001:db8:{bolum:x}:{k:x}::1")
+}
+
 fn saldiri_bolumu(r: &mut Rastgele, tur: &'static str, bolum: u32, baslangic: u64, cikti: &mut Vec<Olay>) {
     let ip = saldirgan_ip(bolum);
     let ua = *r.sec(&SALDIRGAN_UA);
@@ -450,6 +472,49 @@ fn saldiri_bolumu(r: &mut Rastgele, tur: &'static str, bolum: u32, baslangic: u6
                 let yol = format!("/{}{}", r.sec(&SOZLUK), r.aralik(0, 999));
                 ekle(r, t, "GET", yol, 404, ua);
                 t += r.aralik(100, 1_000);
+            }
+        }
+        "spray" => {
+            // Az şifre x çok hesap; birkaç IP'ye sırayla bölünmüş, uzun süreye eşit yayılmış.
+            let ip_sayisi = r.aralik(3, 6);
+            let deneme = r.aralik(20, 60) * r.aralik(2, 3);
+            let sure = r.aralik(30, 90) * 60_000;
+            let ipler: Vec<String> = (0..ip_sayisi).map(|k| dagitik_ip(bolum, k)).collect();
+            for i in 0..deneme {
+                let ip = ipler.get((i % ip_sayisi) as usize).cloned().unwrap_or_default();
+                cikti.push(Olay {
+                    ms: baslangic + i * sure / deneme + r.aralik(0, 2_000),
+                    ip,
+                    metot: "POST",
+                    yol: String::from("/giris"),
+                    durum: 401,
+                    boyut: r.aralik(400, 600) as u32,
+                    ua: SALDIRGAN_UA[0],
+                    tur,
+                    bolum,
+                    not: "",
+                });
+            }
+        }
+        "stuffing" => {
+            // Çok IP, IP başına 1-2 deneme, uzun süreye rastgele dağılmış, aynı user-agent.
+            let sure = r.aralik(30, 120) * 60_000;
+            for k in 0..r.aralik(150, 400) {
+                let ip = dagitik_ip(bolum, k);
+                for _ in 0..r.aralik(1, 2) {
+                    cikti.push(Olay {
+                        ms: baslangic + r.aralik(0, sure),
+                        ip: ip.clone(),
+                        metot: "POST",
+                        yol: String::from("/giris"),
+                        durum: 401,
+                        boyut: r.aralik(400, 600) as u32,
+                        ua: SALDIRGAN_UA[0],
+                        tur,
+                        bolum,
+                        not: "",
+                    });
+                }
             }
         }
         _ => {

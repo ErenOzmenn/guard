@@ -22,17 +22,23 @@ use std::time::{Duration, Instant};
 #[global_allocator]
 static BELLEK: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
 
+/// Dağıtık dedektörün tek kaynağı olmayan alarmlarındaki `ip` değeri.
+const DAGITIK_IP: &str = "dağıtık";
+/// Dağıtık alarm, bölümün son satırından bu kadar sonrasına kadar o bölüme sayılır (pencere boyu).
+const ZAMAN_TOLERANSI: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+
 /// Hız ölçümlerinde tekrar sayısı; ortanca (medyan) raporlanır.
 const TEKRAR: usize = 3;
 
 /// Log alarmı üretebilen türler (hesap_riski site veritabanından gelir, logdan değil).
-const LOG_ALARM_TURLERI: [&str; 6] = [
+const LOG_ALARM_TURLERI: [&str; 7] = [
     "brute_force",
     "sql_injection",
     "xss",
     "tarama",
     "cok_404",
     "saldiri_araci",
+    "dagitik_giris",
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -321,6 +327,7 @@ pub fn etiketleri_oku(metin: &str) -> Result<Vec<EtiketSatiri>, String> {
 struct Bolum {
     tur: String,
     ilk_zaman: Option<DateTime<FixedOffset>>,
+    son_zaman: Option<DateTime<FixedOffset>>,
     /// Alarm türü -> o türden ilk alarmın zamanı.
     ilk_alarmlar: BTreeMap<&'static str, DateTime<FixedOffset>>,
 }
@@ -352,6 +359,24 @@ pub struct Degerlendirme {
     pub turler: BTreeMap<&'static str, TurSonucu>,
     /// Yanlış pozitiflerin normal satır notuna göre dağılımı ("" = sıradan normal).
     pub yp_notlar: BTreeMap<String, u64>,
+    /// Bölüm türü -> o türden bölüm sayısı ve her alarm türünün yakaladığı bölüm sayısı.
+    /// Alarm türüyle aynı adı taşımayan senaryolar (spray, stuffing) için "kim neyi yakaladı" tablosu.
+    pub matris: BTreeMap<String, BolumMatrisi>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct BolumMatrisi {
+    pub bolum: u64,
+    pub alarm_turune_gore: BTreeMap<&'static str, u64>,
+    pub herhangi: u64,
+    /// Yakalanan bölümlerde başlangıçtan ilk alarma (herhangi tür) kadar geçen süreler, sıralı.
+    pub gecikmeler_sn: Vec<i64>,
+}
+
+impl BolumMatrisi {
+    pub fn gecikme_ortanca(&self) -> Option<i64> {
+        self.gecikmeler_sn.get(self.gecikmeler_sn.len() / 2).copied()
+    }
 }
 
 /// Logu dedektörlerden geçirip etiketlerle karşılaştırır.
@@ -372,6 +397,7 @@ pub fn degerlendir_hesapla(
     let mut d = Degerlendirme::default();
     let mut bolumler: HashMap<u32, Bolum> = HashMap::new();
     let mut yp_ipler: HashMap<&'static str, HashSet<String>> = HashMap::new();
+    let mut ertelenen: Vec<(&'static str, DateTime<FixedOffset>)> = Vec::new();
 
     for (satir, etiket) in satirlar.iter().zip(etiketler) {
         d.satir += 1;
@@ -389,11 +415,18 @@ pub fn degerlendir_hesapla(
             let b = bolumler.entry(etiket.bolum).or_default();
             b.tur.clone_from(&etiket.tur);
             b.ilk_zaman = Some(b.ilk_zaman.map_or(kayit.zaman, |z| z.min(kayit.zaman)));
+            b.son_zaman = Some(b.son_zaman.map_or(kayit.zaman, |z| z.max(kayit.zaman)));
         }
         for dedektor in dedektorler.iter_mut() {
             let Some(alarm) = dedektor.isle(&kayit) else { continue };
             let t = d.turler.entry(alarm.tur).or_default();
             t.alarm += 1;
+            // Tek kaynağı olmayan (dağıtık) alarmı tetikleyen satır kampanyanın değil, o an gelen
+            // herhangi bir satır olabilir: bu alarmlar döngüden sonra zamana göre eşlenir.
+            if alarm.ip == DAGITIK_IP {
+                ertelenen.push((alarm.tur, alarm.zaman));
+                continue;
+            }
             if etiket.saldiri {
                 t.dogru_kaynak += 1;
                 if let Some(b) = bolumler.get_mut(&etiket.bolum) {
@@ -405,6 +438,48 @@ pub fn degerlendir_hesapla(
                 *d.yp_notlar.entry(etiket.not.clone()).or_insert(0) += 1;
             }
         }
+    }
+
+    // Dağıtık alarmlar: zamanı bir saldırı bölümünün [ilk, son + ZAMAN_TOLERANSI] aralığındaysa doğru.
+    // Aynı anda süren birden çok bölüm varsa alarm hepsini kapsar (o an süren saldırıyı bildirir):
+    // her biri yakalanmış sayılır; precision için alarm yine bir kez sayılır.
+    for (tur, zaman) in ertelenen {
+        let mut eslesti = false;
+        for b in bolumler.values_mut().filter(|b| {
+            b.ilk_zaman.is_some_and(|ilk| ilk <= zaman) && b.son_zaman.is_some_and(|son| zaman <= son + ZAMAN_TOLERANSI)
+        }) {
+            b.ilk_alarmlar.entry(tur).or_insert(zaman);
+            eslesti = true;
+        }
+        let t = d.turler.entry(tur).or_default();
+        match eslesti {
+            true => t.dogru_kaynak += 1,
+            false => {
+                t.yanlis_pozitif += 1;
+                yp_ipler.entry(tur).or_default().insert(String::from(DAGITIK_IP));
+                // Tetikleyen satırın notu burada anlamsız: alarm, hiçbir bölümün zamanına düşmediği için yanlış.
+                *d.yp_notlar
+                    .entry(String::from("(dağıtık alarm, bölüm dışı)"))
+                    .or_insert(0) += 1;
+            }
+        }
+    }
+
+    for b in bolumler.values() {
+        let m = d.matris.entry(b.tur.clone()).or_default();
+        m.bolum += 1;
+        if !b.ilk_alarmlar.is_empty() {
+            m.herhangi += 1;
+        }
+        for alarm_turu in b.ilk_alarmlar.keys() {
+            *m.alarm_turune_gore.entry(alarm_turu).or_insert(0) += 1;
+        }
+        if let (Some(ilk), Some(alarm)) = (b.ilk_zaman, b.ilk_alarmlar.values().min()) {
+            m.gecikmeler_sn.push((*alarm - ilk).num_seconds());
+        }
+    }
+    for m in d.matris.values_mut() {
+        m.gecikmeler_sn.sort();
     }
 
     for tur in LOG_ALARM_TURLERI {
@@ -471,6 +546,30 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
             t.gecikme_ortanca_sn
                 .map(|g| g.to_string())
                 .unwrap_or_else(|| String::from("-")),
+        );
+    }
+    println!();
+    println!("Bölüm türü x alarm türü (o alarm türünden en az bir alarm alan bölüm sayısı):");
+    println!();
+    println!(
+        "| Bölüm türü | Bölüm | {} | Herhangi | İlk alarm gecikmesi ortanca (sn) |",
+        LOG_ALARM_TURLERI.join(" | ")
+    );
+    println!("|---|---:|{}---:|---:|", "---:|".repeat(LOG_ALARM_TURLERI.len()));
+    for (tur, m) in &d.matris {
+        let hucreler: Vec<String> = LOG_ALARM_TURLERI
+            .iter()
+            .map(|a| m.alarm_turune_gore.get(a).copied().unwrap_or(0).to_string())
+            .collect();
+        let gecikme = m
+            .gecikme_ortanca()
+            .map(|g| g.to_string())
+            .unwrap_or_else(|| String::from("-"));
+        println!(
+            "| {tur} | {} | {} | {} | {gecikme} |",
+            m.bolum,
+            hucreler.join(" | "),
+            m.herhangi
         );
     }
     if !d.yp_notlar.is_empty() {
@@ -564,6 +663,35 @@ mod testler {
         assert_eq!((sql.alarm, sql.yanlis_pozitif, sql.yp_ipler), (1, 1, 1));
         assert_eq!((sql.bolum, sql.yakalanan, sql.herhangi_alarmla), (1, 0, 0));
         assert_eq!(d.yp_notlar.get("zor:arama"), Some(&1));
+
+        assert_eq!(d.matris["xss"].bolum, 1);
+        assert_eq!(d.matris["xss"].alarm_turune_gore.get("xss"), Some(&1));
+        assert_eq!(d.matris["sql_injection"].herhangi, 0);
+    }
+
+    #[test]
+    fn dagitik_alarm_zamana_gore_eslenir() {
+        // Kampanyanın 3 satırından sonra gelen normal bir 401 eşiği aşıp alarmı tetikliyor:
+        // alarm kampanyaya ait sayılmalı, yanlış pozitif değil.
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.populasyon.min_basarisiz = 4;
+        ayarlar.populasyon.min_ip = 4;
+        let giris = |ip: &str, sn: u32| {
+            format!("{ip} - - [27/Nov/2026:10:00:{sn:02} +0300] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\"")
+        };
+        let satirlar = vec![
+            giris("2001:db8:1:1::1", 1),
+            giris("2001:db8:1:2::1", 2),
+            giris("2001:db8:1:3::1", 3),
+            giris("192.0.2.9", 4),
+        ];
+        let s = etiket(true, "stuffing", 7, "");
+        let etiketler = vec![s.clone(), s.clone(), s, etiket(false, "normal", 0, "")];
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &ayarlar).unwrap();
+        let t = &d.turler["dagitik_giris"];
+        assert_eq!((t.alarm, t.dogru_kaynak, t.yanlis_pozitif), (1, 1, 0));
+        assert_eq!(d.matris["stuffing"].herhangi, 1);
+        assert_eq!(d.matris["stuffing"].gecikme_ortanca(), Some(3));
     }
 
     #[test]

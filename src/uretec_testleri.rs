@@ -59,18 +59,51 @@ fn parser_her_satiri_okur_ve_zaman_sirali() {
     }
 }
 
+fn dagitikli(tohum: u64) -> UretecAyari {
+    let mut turler = SALDIRI_TURLERI.to_vec();
+    turler.extend(DAGITIK_TURLER);
+    UretecAyari {
+        turler,
+        dagitik_yogunluk: 5.0,
+        ..kucuk(tohum)
+    }
+}
+
 #[test]
 fn ipler_belgeleme_bloklarindan() {
-    let (satirlar, _) = hepsi(&kucuk(4));
+    let (satirlar, _) = hepsi(&dagitikli(4));
     for s in &satirlar {
         let ip = &s.etiket.ip;
         let blok_uygun = if s.etiket.saldiri_mi() {
-            ip.starts_with("203.0.113.")
+            ip.starts_with("203.0.113.") || ip.starts_with("2001:db8:")
         } else {
             ip.starts_with("192.0.2.") || ip.starts_with("198.51.100.")
         };
         assert!(blok_uygun, "{ip}");
     }
+}
+
+#[test]
+fn dagitik_turler_varsayilanda_yok() {
+    let (satirlar, _) = hepsi(&kucuk(5));
+    assert!(satirlar.iter().all(|s| !DAGITIK_TURLER.contains(&s.etiket.tur)));
+}
+
+#[test]
+fn stuffing_bolumu_cok_ip_ip_basina_az_deneme() {
+    let (satirlar, ozet) = hepsi(&dagitikli(6));
+    let mut ip_basina: std::collections::HashMap<(u32, &str), usize> = std::collections::HashMap::new();
+    for s in satirlar.iter().filter(|s| s.etiket.tur == "stuffing") {
+        *ip_basina.entry((s.etiket.bolum, s.etiket.ip.as_str())).or_insert(0) += 1;
+        assert!(s.metin.contains("\"POST /giris HTTP/1.1\" 401"));
+    }
+    assert!(ip_basina.values().all(|n| *n <= 2));
+    let bolumler: std::collections::HashSet<u32> = ip_basina.keys().map(|(b, _)| *b).collect();
+    for b in bolumler {
+        let ip = ip_basina.keys().filter(|(bb, _)| *bb == b).count();
+        assert!((150..=400).contains(&ip), "bölüm {b}: {ip} IP");
+    }
+    assert!(ozet.saldirilar.iter().any(|(t, _, _)| *t == "spray"));
 }
 
 #[test]
