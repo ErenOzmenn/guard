@@ -113,3 +113,57 @@ Kararlar:
   dakikada <1); stuffing 300 IP, IP başına 1-2, 181 farklı hesap (3'ü gerçek), 1800 sn, hepsi aynı tarayıcı UA.
 - Plan tohumla belirlenir (üretecin SplitMix64'ü paylaşılıyor). `--kuru` istek göndermeden planı özetler.
 - Demo sitede önceden var olan bir clippy uyarısı (`manual_range_contains`) var; kapsam dışı, dokunulmadı.
+
+### 1.2 Baseline ölçüm
+Plan: (a) demo sitede simülatörün üç senaryosunu guard'dan geçir; (b) normal trafikle karışık, tekrarlanabilir
+veri için loggen'e dağıtık bölümler ekle ve per-IP kuralların ne yakaladığını ölç. Yeni dedektör yok.
+- loggen: `spray` ve `stuffing` bölüm türleri (`DAGITIK_TURLER`), `--turler` ve `--dagitik-yogunluk` ile açılır.
+  **Varsayılan üretim değişmedi:** Faz 0 komutu (tohum 42, 1 M) yeni binary ile bayt bayt aynı (SHA-256 eşit).
+  Dağıtık IP'ler bölüm başına ayrı /64'ler (`2001:db8:<bölüm>:<k>::1`).
+- `--degerlendir`'e "bölüm türü x alarm türü" matrisi eklendi (spray/stuffing'in alarm türüyle aynı adı yok).
+- Sonuç (sentetik, 3 tohum): per-IP kurallar 30 spray ve 30 stuffing bölümünün HİÇBİRİNİ yakalamadı (0/30, 0/30).
+  "Dağıtık düşük-yavaş saldırı muhtemelen kaçıyor" varsayımı (YOL_HARITASI, KANITLANMADI) **kanıtlandı**.
+- Demo site sonucu: `docs/olcumler.md` "Faz 1 baseline".
+
+### 1.3 Popülasyon dedektörü tasarımı
+`docs/tasarim-populasyon.md`. Ana kararlar: veri kaynağı erişim logu (kullanıcı adı sinyali Faz 4.1'e);
+kayan pencere + EWMA baz çizgi + yeni IP oranı + başarı oranı; ek "yavaş tek-IP" kuralı; bütün yapılar sınırlı;
+spray için kapsam kısmi (kullanıcı adı olmadan düşük hızlı spraying ayırt edilemez).
+Not: dokümana 1.4'te ölçümle bulunan revizyonlar ayrı bir bölüm olarak eklendi; ilk hali korunarak.
+
+### 1.4 Popülasyon dedektörü uygulaması
+Plan: `src/detectors/populasyon.rs` tasarıma göre; testler: normal trafikte alarm yok, stuffing alarm, spray,
+bellek sınırı. **Ayar disiplini:** eşik/kural değişikliği yalnızca tohum 42'ye bakarak; 7 ve 2026 kontrol seti.
+İlk uygulamanın 8 testi geçti; ama tohum 42'de stuffing yalnızca 2/10. Ölçümle bulunan ve her biri önce kırmızı
+testle yakalanan kusurlar (ayrıntı tasarım dokümanında "Revizyonlar"):
+1. Başarı oranı bütün girişler üzerinden → gündüz kapı hep kapalı. Düzeltme: yalnızca yeni IP'ler. (2 → 5/10)
+2. Brute force + normal hatalar dağıtık sanılıyordu (bölüm dışı alarm). Düzeltme: IP başına en çok 2 deneme
+   sayılır, yeni oranı IP başına. (5 → 9/10, kural düzeyinde bölüm dışı alarm kalmadı)
+3. "Büyüyor" alarm yağmuru (IP sayısı her ikiye katlandığında). Düzeltme: pencere başına bir kez.
+4. **Baz çizgi zehirlenmesi** (kontrol seti tohum 7'de iki eşzamanlı kampanya hiç alarm almadı; tanı çıktısıyla
+   ortalama 2.0 → 3.2/dk, üst sınır 56 → 70 tırmandığı görüldü). Düzeltme: öğrenme yalnızca sakin dakikalarda
+   (alarm penceresi dışı ve pencere bileşimi şüpheli değil) + α 0.01 + μ+3σ kırpma. Mekanizma testi:
+   3 saatlik kampanya sonrası öğrenilen ortalama 3.90 iken düzeltmeden sonra < 0.5.
+- **Kontrol setinin bozulması:** 4. kusur tohum 7'de bulundu. Düzeltme eşik ayarı değil, hata düzeltmesi; yine
+  de 7 artık "görülmemiş" sayılmaz. Bu yüzden hiç bakılmamış iki tohum (11, 99) üretildi; raporda ayrıca verildi.
+- Ölçüm yöntemi düzeltmeleri (`olcum.rs`): (a) `ip = "dağıtık"` alarm zamanla eşlenir ([ilk, son + 10 dk]),
+  çünkü alarmı kampanya sırasında gelen normal bir 401 tetikleyebilir; (b) aynı anda süren bölümlerin hepsi
+  yakalanmış sayılır (precision alarm başına bir kez); (c) matrise ilk alarm gecikmesi eklendi.
+- Süreç hatası (kayıt için): bir ara kıyas eski release binary'si ile alındı (test sonrası `--release`
+  derlenmemişti); fark edilip bütün kıyas yeniden alındı. Raporlanan sayılar son binary'den.
+
+### 1.5 Ayarlar ve entegrasyon
+`ayarlar.json` → `populasyon` (11 alan, doğrulamalı: aralıklar, oranlar 0-1, sonlu sayılar, giriş yolları
+`/` ile başlar, boşluk/`?` yok, 1-20 adet). `ALARM_TURLERI`'ne `dagitik_giris` (Telegram tür filtresi ve
+panel filtresi bunu kullanır). Panelde "Dağıtık giriş saldırıları" ayar grubu; yol listesi için `liste` alan
+tipi. Canlı uygulama testi: kapalı → açık ve eşik düşürme `ayarlari_uygula` ile yeniden başlatmadan etkili
+(`isleyici::populasyon_ayari_yeniden_baslatmadan_uygulanir`). Geçersiz değerler testte reddediliyor.
+
+### 1.6 Kıyas raporu
+`docs/kiyas.md` + `docs/kiyas.csv` (`scripts/kiyas-tablosu.ps1` değerlendirme çıktılarından üretir, elle
+aktarma yok) + `docs/kiyas.svg`. 5 tohum (42, 7, 2026 + hiç bakılmamış 11, 99), her biri 1 M satır:
+stuffing per-IP 0/50 → 50/50, spray 0/50 → 40/50; `dagitik_giris` YP 0 (dağıtık saldırılı 5 M + saldırısız
+5 M satır); ilk alarm ortanca stuffing 137-181 sn, spray 17-27 dk. Demo sitede gerçek HTTP ile tek koşu:
+per-IP yalnızca brute'u yakaladı; popülasyon dedektörüyle üçü de (stuffing 38 sn, spray 674 sn).
+Maliyet: 93 ns/satır, +0.5 MB heap; uçtan uca ~%3 yavaşlama.
+Önemli sınır: sentetik normal trafikte dağıtık-benzeri zor durum yok; YP=0 gerçek trafik için iddia DEĞİL.

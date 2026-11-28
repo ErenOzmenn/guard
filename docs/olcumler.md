@@ -110,3 +110,50 @@ Tohum 7 ve 2026'da bütün sql_injection yanlış pozitifleri `zor:arama` satır
 - **SQLite yazımı pahalı:** 1 105 alarmı kaydetmek ~2.6 sn ekliyor (alarm başına ~2.4 ms; her kayıt ayrı
   işlem ve diske senkronizasyon). Alarm patlamasında servisin satır işleme hızını düşürür.
 - Bellek ölçümü yalnızca heap; 1 M satırlık ölçümde dedektörlerin kalıcı durumu 0.1-0.2 MB.
+
+## Faz 1: dağıtık giriş saldırıları
+
+### Baseline ve sonuç, demo site (gerçek HTTP, 2026-11-28)
+
+Simülatör (`saldiri_sim`) üç senaryoyu aynı anda, kullanıcının demo verisinden ayrı geçici bir demo
+örneğine (127.0.0.1:3100, boş veritabanı) karşı çalıştırdı. Log, senaryo özetlerindeki IP listeleriyle
+etiketlendi (`etiketler.csv`, bölüm 1-3). Demo logunda normal trafik yok.
+
+```powershell
+target\release\saldiri_sim.exe brute    --hedef http://127.0.0.1:3100   # 30 deneme, 1 IP, 60 sn
+target\release\saldiri_sim.exe spray    --hedef http://127.0.0.1:3100   # 60 deneme, 5 IP, 30 hesap, 900 sn
+target\release\saldiri_sim.exe stuffing --hedef http://127.0.0.1:3100   # 461 deneme, 300 IP (en çok 2/IP), 181 hesap, 1800 sn
+```
+
+| Senaryo | İstek | Per-IP kurallar | + popülasyon dedektörü | İlk alarm gecikmesi |
+|---|---:|---|---|---:|
+| brute | 30 (hepsi 401) | yakalandı (`brute_force`) | yakalandı | 8 sn |
+| spray | 60 (hepsi 401) | **kaçtı** | yakalandı (yavaş tek-IP, 5 IP'nin 5'i) | 674 sn |
+| stuffing | 461 (hepsi 401) | **kaçtı** | yakalandı (dağıtık) | 38 sn |
+
+Sınırlar: tek koşu; üç senaryo eşzamanlı olduğundan ilk dağıtık alarm (21:37:51) spray ve stuffing'in
+birlikte ürettiği tabloya dayanıyor; normal trafik ve baz çizgi yok (dedektör ısınma modunda, yalnızca mutlak
+eşikler). Başarılı giriş (302) olmadı: demo şifreleri listede yok.
+
+### Sentetik, 5 tohum
+
+Ayrıntı ve tekrarlama komutları: [kiyas.md](kiyas.md), [kiyas.csv](kiyas.csv).
+
+| | Per-IP | + popülasyon |
+|---|---:|---:|
+| Stuffing (50 bölüm) | 0 | 50 |
+| Spray (50 bölüm) | 0 | 40 |
+| `dagitik_giris` YP, 10 M satır | - | 0 |
+
+### Hız ve bellek (popülasyon dedektörü eklenmiş, tohum 42 Faz 1 verisi, 1 M satır)
+
+`--benchmark uretilen\f1-42\access.log` (`--features olcum`, release):
+
+| Aşama | Satır/sn | ns/satır | Ek tepe heap (MB) | Alarm |
+|---|---:|---:|---:|---:|
+| dedektör: populasyon | 10 719 354 | 93 | 0.5 | 56 |
+| uçtan uca (kanalsız, 4 dedektör) | 361 760 | 2 764 | 0.7 | 1 161 |
+| uçtan uca + SQLite kayıt | 186 510 | 5 362 | 0.7 | 1 161 |
+
+Faz 0'daki uçtan uca 374 256 satır/sn ile kıyas: ~%3 yavaşlama (farklı veri dosyası; tek ölçüm, gürültü payı
+ölçülmedi).

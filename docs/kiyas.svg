@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="baslik aciklama" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <title id="baslik">Dağıtık giriş saldırılarında tespit oranı</title>
+  <desc id="aciklama">Beş tohum, her senaryoda 50 bölüm. Per-IP kurallar: stuffing 0/50, spray 0/50. Popülasyon dedektörü eklenince: stuffing 50/50, spray 40/50. Yanlış pozitif 0 (10 milyon satır).</desc>
+  <style>
+    .yuzey { fill: #fcfcfb; }
+    .metin { fill: #0b0b0b; }
+    .soluk { fill: #52514e; }
+    .izgara { stroke: #e6e5e0; stroke-width: 1; }
+    .eksen { stroke: #a9a8a3; stroke-width: 1; }
+    .baz { fill: #2a78d6; }
+    .yeni { fill: #eb6834; }
+    @media (prefers-color-scheme: dark) {
+      .yuzey { fill: #1a1a19; }
+      .metin { fill: #f0efec; }
+      .soluk { fill: #c3c2b7; }
+      .izgara { stroke: #33332f; }
+      .eksen { stroke: #5c5b56; }
+      .baz { fill: #3987e5; }
+      .yeni { fill: #d95926; }
+    }
+  </style>
+  <rect class="yuzey" width="640" height="360"/>
+  <text class="metin" x="24" y="34" font-size="17" font-weight="600">Dağıtık giriş saldırılarında tespit oranı</text>
+  <text class="soluk" x="24" y="56" font-size="12.5">5 tohum × 1 M satır, senaryo başına 50 bölüm · yanlış pozitif: 0 (10 M satır)</text>
+
+  <!-- Gösterge -->
+  <rect class="baz" x="24" y="72" width="12" height="12" rx="2"/>
+  <text class="metin" x="42" y="82.5" font-size="12.5">Per-IP kurallar (brute force)</text>
+  <rect class="yeni" x="230" y="72" width="12" height="12" rx="2"/>
+  <text class="metin" x="248" y="82.5" font-size="12.5">+ popülasyon dedektörü</text>
+
+  <!-- Izgara: çizim alanı y=110 (100%) .. y=310 (0%) -->
+  <g>
+    <line class="izgara" x1="80" x2="616" y1="110" y2="110"/>
+    <line class="izgara" x1="80" x2="616" y1="160" y2="160"/>
+    <line class="izgara" x1="80" x2="616" y1="210" y2="210"/>
+    <line class="izgara" x1="80" x2="616" y1="260" y2="260"/>
+    <line class="eksen" x1="80" x2="616" y1="310" y2="310"/>
+    <text class="soluk" x="70" y="114" font-size="11.5" text-anchor="end">%100</text>
+    <text class="soluk" x="70" y="164" font-size="11.5" text-anchor="end">%75</text>
+    <text class="soluk" x="70" y="214" font-size="11.5" text-anchor="end">%50</text>
+    <text class="soluk" x="70" y="264" font-size="11.5" text-anchor="end">%25</text>
+    <text class="soluk" x="70" y="314" font-size="11.5" text-anchor="end">%0</text>
+  </g>
+
+  <!-- Stuffing: baz 0/50, yeni 50/50 -->
+  <g>
+    <rect class="baz" x="160" y="308" width="72" height="2"/>
+    <text class="metin" x="196" y="300" font-size="12.5" text-anchor="middle">0/50</text>
+    <path class="yeni" d="M236 310 V114 a4 4 0 0 1 4 -4 H304 a4 4 0 0 1 4 4 V310 Z"/>
+    <text class="metin" x="272" y="102" font-size="12.5" text-anchor="middle" font-weight="600">50/50</text>
+    <text class="metin" x="234" y="332" font-size="13" text-anchor="middle">Credential stuffing</text>
+    <text class="soluk" x="234" y="348" font-size="11.5" text-anchor="middle">ilk alarm ortanca 137–181 sn</text>
+  </g>
+
+  <!-- Spray: baz 0/50, yeni 40/50 = %80 -> y = 310 - 160 = 150 -->
+  <g>
+    <rect class="baz" x="400" y="308" width="72" height="2"/>
+    <text class="metin" x="436" y="300" font-size="12.5" text-anchor="middle">0/50</text>
+    <path class="yeni" d="M476 310 V154 a4 4 0 0 1 4 -4 H544 a4 4 0 0 1 4 4 V310 Z"/>
+    <text class="metin" x="512" y="142" font-size="12.5" text-anchor="middle" font-weight="600">40/50</text>
+    <text class="metin" x="474" y="332" font-size="13" text-anchor="middle">Password spraying</text>
+    <text class="soluk" x="474" y="348" font-size="11.5" text-anchor="middle">ilk alarm ortanca 17–27 dk</text>
+  </g>
+</svg>
