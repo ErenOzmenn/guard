@@ -108,7 +108,7 @@ impl Isleyici {
             Ok(kayit) => kayit,
             Err(hata) => {
                 self.durum.bozuk.fetch_add(1, Ordering::Relaxed);
-                eprintln!("Uyarı: satır atlandı: {hata}");
+                eprintln!("Uyarı: satır atlandı: {}", crate::alert::kontrol_kacir(&hata.to_string()));
                 return None;
             }
         };

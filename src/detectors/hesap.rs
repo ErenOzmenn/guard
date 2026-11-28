@@ -5,6 +5,7 @@
 // birkaçı bir araya gelince (yeni IP + şifre değişikliği + büyük işlem) verir.
 // Bütün eşik ve puanlar ayarlardan (panel / ayarlar.json) gelir.
 
+use super::injection::guvenli_ozet;
 use super::Alarm;
 use crate::ayarlar::HesapAyarlari;
 use crate::site_db::HesapOlayi;
@@ -279,7 +280,8 @@ fn skor_degerlendir(
         tur: "hesap_riski",
         ip: d.son_ip.clone().unwrap_or_else(|| String::from("-")),
         zaman,
-        aciklama: format!("kullanıcı={kullanici} skor={skor}: {}", nedenler.join("; ")),
+        // Kullanıcı adı giriş formundan gelir (saldırgan seçebilir): kısaltılıp zararsızlaştırılır.
+        aciklama: format!("kullanıcı={} skor={skor}: {}", guvenli_ozet(kullanici), nedenler.join("; ")),
     })
 }
 

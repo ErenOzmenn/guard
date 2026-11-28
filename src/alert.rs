@@ -19,14 +19,53 @@ pub struct KonsolKanali;
 impl AlarmKanali for KonsolKanali {
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         let mut cikti = io::stdout().lock();
-        writeln!(
-            cikti,
-            "[{}] {:<14} {:<16} {}",
-            alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
-            alarm.tur,
-            alarm.ip,
-            alarm.aciklama
-        )
+        writeln!(cikti, "{}", konsol_satiri(alarm))
+    }
+}
+
+/// Alarmın konsoldaki tek satırlık hali. IP ve açıklama saldırgan kontrolündeki metin
+/// içerebilir: kontrol karakterleri (ESC, CR, LF...) görünür kaçış dizisine çevrilir,
+/// böylece terminal komutu olarak yorumlanamaz ve sahte satır üretemez.
+fn konsol_satiri(alarm: &Alarm) -> String {
+    format!(
+        "[{}] {:<14} {:<16} {}",
+        alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
+        alarm.tur,
+        kontrol_kacir(&alarm.ip),
+        kontrol_kacir(&alarm.aciklama)
+    )
+}
+
+/// Kontrol karakterlerini `\u{1b}` gibi görünür biçime çevirir; diğer karakterlere dokunmaz.
+pub fn kontrol_kacir(metin: &str) -> String {
+    let mut cikti = String::with_capacity(metin.len());
+    for karakter in metin.chars() {
+        if karakter.is_control() {
+            cikti.extend(karakter.escape_default());
+        } else {
+            cikti.push(karakter);
+        }
+    }
+    cikti
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+    use chrono::DateTime;
+
+    #[test]
+    fn konsola_kacis_dizisi_gitmez() {
+        // Saldırganın seçtiği kullanıcı adı / IP alanı terminali temizleyip sahte satır basamamalı.
+        let alarm = Alarm {
+            tur: "hesap_riski",
+            ip: String::from("203.0.113.5\x1b[2J"),
+            zaman: DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
+            aciklama: String::from("kullanıcı=ali\r\n[2026-11-28 10:00:00] sahte satır\x07"),
+        };
+        let satir = konsol_satiri(&alarm);
+        assert!(!satir.chars().any(|c| c.is_control()), "{satir:?}");
+        assert!(satir.contains("\\u{1b}[2J"));
     }
 }
 
