@@ -4,7 +4,7 @@
 // bir kuyrukta tutarız. Yeni deneme gelince pencereden taşanları baştan atarız.
 // Kuyrukta `esik` kadar deneme kalırsa alarm veririz.
 
-use super::{zaman_listesi, Alarm, Dedektor};
+use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -68,7 +68,9 @@ impl Dedektor for BruteForceDedektoru {
             self.temizle(simdi);
         }
 
-        let kuyruk = self.denemeler.entry(kayit.ip.clone()).or_default();
+        // Kaynak: IPv4 adresi ya da IPv6 /64 (aynı /64'te adres değiştirmek sayacı sıfırlamaz).
+        let kaynak = ip_anahtari(&kayit.ip);
+        let kuyruk = self.denemeler.entry(kaynak.clone()).or_default();
         kuyruk.push_back(simdi);
 
         // Pencerenin dışına düşen eski denemeleri at.
@@ -86,19 +88,24 @@ impl Dedektor for BruteForceDedektoru {
         }
 
         // Bu IP için yakın zamanda zaten alarm verdiysek tekrar verme.
-        if let Some(&onceki) = self.son_alarm.get(&kayit.ip) {
+        if let Some(&onceki) = self.son_alarm.get(&kaynak) {
             if simdi - onceki <= self.pencere {
                 return None;
             }
         }
-        self.son_alarm.insert(kayit.ip.clone(), simdi);
+        self.son_alarm.insert(kaynak.clone(), simdi);
+        let grup = if kaynak == kayit.ip {
+            String::new()
+        } else {
+            format!(" (kaynak {kaynak})")
+        };
 
         Some(Alarm {
             tur: "brute_force",
             ip: kayit.ip.clone(),
             zaman: simdi,
             aciklama: format!(
-                "{} saniye içinde {} başarısız deneme (401/403)",
+                "{} saniye içinde {} başarısız deneme (401/403){grup}",
                 self.pencere.num_seconds(),
                 adet
             ),
@@ -109,7 +116,7 @@ impl Dedektor for BruteForceDedektoru {
                     self.esik
                 ),
                 format!(
-                    "bu IP'nin penceredeki denemeleri ({adet}): {}",
+                    "kaynağın ({kaynak}) penceredeki denemeleri ({adet}): {}",
                     zaman_listesi(kuyruk.iter())
                 ),
                 format!(
@@ -124,19 +131,20 @@ impl Dedektor for BruteForceDedektoru {
         if kayit.durum != 401 && kayit.durum != 403 {
             return vec![format!("durum {} (401/403 değil): sayılmaz", kayit.durum)];
         }
+        let kaynak = ip_anahtari(&kayit.ip);
         let onceki = self
             .denemeler
-            .get(&kayit.ip)
+            .get(&kaynak)
             .map_or(0, |q| q.iter().filter(|t| kayit.zaman - **t <= self.pencere).count());
         let mut v = vec![format!(
-            "başarısız deneme: bu IP'nin son {} sn'deki denemesi {onceki}, bu satırla {}; eşik {}",
+            "başarısız deneme: kaynağın ({kaynak}) son {} sn'deki denemesi {onceki}, bu satırla {}; eşik {}",
             self.pencere.num_seconds(),
             onceki + 1,
             self.esik
         )];
         if let Some(t) = self
             .son_alarm
-            .get(&kayit.ip)
+            .get(&kaynak)
             .filter(|t| kayit.zaman - **t <= self.pencere)
         {
             v.push(format!(
@@ -167,6 +175,29 @@ mod testler {
 
     fn dedektor() -> BruteForceDedektoru {
         BruteForceDedektoru::new(5, TimeDelta::seconds(60))
+    }
+
+    #[test]
+    fn ayni_64_icinde_adres_degistiren_tek_kaynak() {
+        // Saldırgan her denemede /64'ü içinde farklı bir adres kullanır.
+        let mut d = dedektor();
+        let kayitlar: Vec<_> = (0..5)
+            .map(|i| kayit(&format!("2001:db8:5:6::{:x}", i + 1), i, 401))
+            .collect();
+        let alarmlar = calistir(&mut d, &kayitlar);
+        assert_eq!(alarmlar.len(), 1, "aynı /64 tek kaynak sayılmalı");
+        assert!(
+            alarmlar[0].aciklama.contains("2001:db8:5:6::/64"),
+            "{}",
+            alarmlar[0].aciklama
+        );
+
+        // Farklı /64'lerden birer deneme: ayrı kaynaklar, alarm yok.
+        let mut d = dedektor();
+        let kayitlar: Vec<_> = (0..5)
+            .map(|i| kayit(&format!("2001:db8:5:{:x}::1", i + 10), i, 401))
+            .collect();
+        assert!(calistir(&mut d, &kayitlar).is_empty());
     }
 
     /// Kayıtları sırayla işler, üretilen alarmları toplar.

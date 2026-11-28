@@ -8,7 +8,7 @@
 //! Tasarım ve gerekçeler: docs/tasarim-populasyon.md. Bütün yapılar bellek sınırlıdır.
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{zaman_listesi, Alarm, Dedektor};
+use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
 use crate::ayarlar::PopulasyonAyarlari;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
@@ -279,16 +279,17 @@ impl PopulasyonDedektoru {
 
     /// Yavaş tek-IP kuralı: IP yavas_pencere içinde yavas_esik deneme, en az 10 dk'ya yayılmış,
     /// bu sürede başarılı girişi yok.
-    fn yavas_kontrol(&mut self, k: &LogKaydi) -> Option<Alarm> {
+    fn yavas_kontrol(&mut self, k: &LogKaydi, kaynak: &str) -> Option<Alarm> {
+        let kaynak = kaynak.to_string();
         if self.a.yavas_esik == 0 {
             return None;
         }
         let simdi = k.zaman;
         let yavas_pencere = TimeDelta::minutes(self.a.yavas_pencere_dk);
-        if !self.yavas.contains_key(&k.ip) && self.yavas.len() >= MAKS_YAVAS_IP {
+        if !self.yavas.contains_key(&kaynak) && self.yavas.len() >= MAKS_YAVAS_IP {
             return None;
         }
-        let q = self.yavas.entry(k.ip.clone()).or_default();
+        let q = self.yavas.entry(kaynak.clone()).or_default();
         q.push_back(simdi);
         while q.len() > MAKS_YAVAS_DENEME || q.front().is_some_and(|t| simdi - *t > yavas_pencere) {
             q.pop_front();
@@ -301,17 +302,17 @@ impl PopulasyonDedektoru {
         }
         let basarili = self
             .bilinen
-            .get(&k.ip)
+            .get(&kaynak)
             .and_then(|b| b.son_basari)
             .is_some_and(|t| simdi - t <= yavas_pencere);
         if basarili {
             return None;
         }
         let tekrar = TimeDelta::minutes(self.a.tekrar_dk);
-        if self.yavas_son_alarm.get(&k.ip).is_some_and(|t| simdi - *t < tekrar) {
+        if self.yavas_son_alarm.get(&kaynak).is_some_and(|t| simdi - *t < tekrar) {
             return None;
         }
-        self.yavas_son_alarm.insert(k.ip.clone(), simdi);
+        self.yavas_son_alarm.insert(kaynak.clone(), simdi);
         Some(Alarm {
             tur: "dagitik_giris",
             ip: k.ip.clone(),
@@ -525,6 +526,7 @@ impl Dedektor for PopulasyonDedektoru {
     }
 
     fn acikla(&self, k: &LogKaydi) -> Vec<String> {
+        let kaynak = ip_anahtari(&k.ip);
         if !self.giris_istegi_mi(k) {
             return vec![format!(
                 "giriş isteği değil (POST ve yol {:?} olmalı): yalnızca IP'nin 'görüldü' bilgisi güncellenir",
@@ -539,7 +541,7 @@ impl Dedektor for PopulasyonDedektoru {
                 200 | 302 | 303 => "başarılı",
                 _ => "sayılmaz",
             },
-            if self.yeni_mi(&k.ip, k.zaman) {
+            if self.yeni_mi(&kaynak, k.zaman) {
                 "yeni (10 dk'dan önce görülmemiş)"
             } else {
                 "bilinen"
@@ -559,7 +561,7 @@ impl Dedektor for PopulasyonDedektoru {
                 s.zaman.format("%H:%M:%S")
             ));
         }
-        let yavas = self.yavas.get(&k.ip).map_or(0, |q| {
+        let yavas = self.yavas.get(&kaynak).map_or(0, |q| {
             q.iter()
                 .filter(|t| k.zaman - **t <= TimeDelta::minutes(self.a.yavas_pencere_dk))
                 .count()
@@ -572,6 +574,8 @@ impl Dedektor for PopulasyonDedektoru {
     }
 
     fn isle(&mut self, k: &LogKaydi) -> Option<Alarm> {
+        // Kaynak: IPv4 ya da IPv6 /64. Bütün sayaçlar (pencere, bilinen IP'ler, yavaş kural) bununla.
+        let kaynak = ip_anahtari(&k.ip);
         let simdi = k.zaman;
         self.islenen += 1;
         if self.islenen.is_multiple_of(TEMIZLIK_ARALIGI) {
@@ -580,14 +584,14 @@ impl Dedektor for PopulasyonDedektoru {
         self.dakika_ilerlet(simdi);
 
         if !self.giris_istegi_mi(k) {
-            self.ip_gorundu(&k.ip, simdi);
+            self.ip_gorundu(&kaynak, simdi);
             return None;
         }
         self.pencereyi_kirp(simdi);
 
         match k.durum {
             200 | 302 | 303 => {
-                let yeni = self.yeni_mi(&k.ip, simdi);
+                let yeni = self.yeni_mi(&kaynak, simdi);
                 if self.basarililar.len() >= MAKS_PENCERE_OLAYI {
                     self.en_eski_basariliyi_cikar();
                 }
@@ -595,17 +599,17 @@ impl Dedektor for PopulasyonDedektoru {
                 if yeni {
                     self.yeni_basarili += 1;
                 }
-                self.ip_gorundu(&k.ip, simdi);
-                if let Some(b) = self.bilinen.get_mut(&k.ip) {
+                self.ip_gorundu(&kaynak, simdi);
+                if let Some(b) = self.bilinen.get_mut(&kaynak) {
                     b.son_basari = Some(simdi);
                 }
                 None
             }
             401 | 403 => {
-                let yeni = self.yeni_mi(&k.ip, simdi);
+                let yeni = self.yeni_mi(&kaynak, simdi);
                 let katki = self.pencereye_ekle(Basarisiz {
                     zaman: simdi,
-                    ip: k.ip.clone(),
+                    ip: kaynak.clone(),
                     ua: k.user_agent.clone(),
                     yeni,
                 });
@@ -613,9 +617,9 @@ impl Dedektor for PopulasyonDedektoru {
                 if katki {
                     self.dakika_sayac = self.dakika_sayac.saturating_add(1);
                 }
-                self.ip_gorundu(&k.ip, simdi);
+                self.ip_gorundu(&kaynak, simdi);
 
-                self.dagitik_kontrol(simdi).or_else(|| self.yavas_kontrol(k))
+                self.dagitik_kontrol(simdi).or_else(|| self.yavas_kontrol(k, &kaynak))
             }
             _ => None,
         }
@@ -794,6 +798,18 @@ mod testler {
                 v.push(giris(&ip, sn, 401));
             }
             v.push(giris(&ip, sn + 3, 302));
+        }
+        v.sort_by_key(|k| k.zaman);
+        let mut d = PopulasyonDedektoru::new(PopulasyonAyarlari::default());
+        assert!(calistir(&mut d, &v).iter().all(|a| a.ip != "dağıtık"));
+    }
+
+    #[test]
+    fn tek_64_icinde_adres_rotasyonu_dagitik_sayilmaz() {
+        // 100 deneme, her biri aynı /64 içinde farklı adresten: bu tek kaynak (brute force'un işi).
+        let mut v = normal_trafik(2);
+        for i in 0..100i64 {
+            v.push(giris(&format!("2001:db8:7:8::{:x}", i + 1), 3600 + i * 3, 401));
         }
         v.sort_by_key(|k| k.zaman);
         let mut d = PopulasyonDedektoru::new(PopulasyonAyarlari::default());

@@ -221,3 +221,17 @@ Doğrulama: 132 test; `sample.log` replay'inde `198.51.100.0/24` kuralıyla 7 al
 raporlandı; geçici panel örneğinde sayaç satırı görüldü, geçersiz CIDR/UA 400 ile reddedildi.
 Sınır: Faz 0'daki SQLi `sleep` yanlış pozitifi beyaz listeyle (`/arama` öneki) susturulabilir ama bu, aynı
 yoldaki gerçek SQLi'yi de körleştirir; doğru çözüm kuralın kendisini daraltmak (ayrı iş, Faz 4.4 kurallar veri olarak).
+
+### 3.1 IPv6 /64 gruplama
+Plan: `detectors::ip_anahtari(&str) -> String`; brute force, tarama ve popülasyon sayaçlarının anahtarı.
+Kararlar:
+- IPv4 olduğu gibi; IPv6 → /64 öneki (u128 maske, `Ipv6Addr` Display ile kanonik yazım; büyük harf / baştaki
+  sıfırlar aynı anahtar); IPv4-mapped IPv6 → IPv4; çözülemeyen değer olduğu gibi (panik yok).
+- /64 sabit (ayar değil): RFC 6177 gereği abonelere en küçük /64 verilir; daha geniş gruplama (/56, /48)
+  farklı abonelerin trafiğini birleştirip yanlış pozitif riski doğurur. İleride ayar olabilir.
+- Alarmın `ip` alanı tetikleyen gerçek adres kalır (beyaz liste, panel, Telegram); grup açıklamada
+  "(kaynak 2001:db8:5:6::/64)" ve kanıtta görünür.
+- Popülasyon dedektöründe "farklı IP" artık "farklı kaynak": aynı /64 içinde 100 adres dağıtık sayılmaz (test).
+- Hesap analizcisi (site_db) değişmedi: kullanıcı başına bilinen IP'ler adres düzeyinde (ayrı iş).
+Doğrulama: 3 kırmızı test (brute force, cok_404, popülasyon) → yeşil; Faz 1 tohum 42 değerlendirme çıktısı
+değişiklikten önce ve sonra bayt bayt aynı (sentetik dağıtık IP'ler zaten ayrı /64'ler).

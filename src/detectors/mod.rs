@@ -8,6 +8,7 @@ pub mod tarama;
 
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset};
+use std::net::{IpAddr, Ipv6Addr};
 
 /// Bir dedektörün ürettiği alarm.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +21,24 @@ pub struct Alarm {
     /// panelin canlı akışında gösterilir. Denetim kaydına YAZILMAZ: hash zincirinin kayıt biçimi
     /// değişmesin; kalıcı özet `aciklama`dadır.
     pub kanit: Vec<String>,
+}
+
+/// Sayaçlarda kullanılan kaynak anahtarı.
+///
+/// - IPv4: olduğu gibi.
+/// - IPv6: /64 öneki ("2001:db8:1:2::/64"). Bir ev/abone genelde tek /64 alır ve içinde istediği kadar
+///   adres üretebilir (gizlilik adresleri, saldırgan rotasyonu); tek tek adres saymak bu yüzden anlamsız.
+/// - IPv4-mapped IPv6 (::ffff:192.0.2.1): IPv4'e çevrilir.
+/// - IP olarak çözülemeyen değer (bozuk log, "-"): olduğu gibi döner; panik yok.
+pub fn ip_anahtari(ip: &str) -> String {
+    match ip.trim().parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => format!("{}/64", Ipv6Addr::from(u128::from(v6) & !(u128::MAX >> 64))),
+        },
+        Err(_) => ip.to_string(),
+    }
 }
 
 /// Kanıt için zaman listesi: "10:00:01, 10:00:03, ..." (en fazla son 10).
@@ -47,5 +66,30 @@ pub trait Dedektor {
     /// (hangi kural, şu anki sayaç, eşik). Durumu değiştirmez.
     fn acikla(&self, _kayit: &LogKaydi) -> Vec<String> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    #[test]
+    fn ip_anahtari_gruplama() {
+        assert_eq!(ip_anahtari("192.0.2.7"), "192.0.2.7");
+        // Aynı /64'teki farklı adresler tek kaynak.
+        assert_eq!(ip_anahtari("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(ip_anahtari("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64");
+        // Farklı /64 ayrı.
+        assert_eq!(ip_anahtari("2001:db8:1:3::1"), "2001:db8:1:3::/64");
+        // Yazım farkı aynı anahtar (büyük harf, sıfırlar).
+        assert_eq!(
+            ip_anahtari("2001:0DB8:0001:0002:0000:0000:0000:0001"),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(ip_anahtari("::ffff:198.51.100.4"), "198.51.100.4");
+        // Geçersiz değerler panik yapmaz.
+        for kotu in ["-", "", "2001:db8::g", "999.1.1.1", "203.0.113.5\u{1b}[2J"] {
+            assert_eq!(ip_anahtari(kotu), kotu.trim());
+        }
     }
 }
