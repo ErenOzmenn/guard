@@ -13,12 +13,12 @@ bir yerel süreç (paneli 127.0.0.1 üzerinden görebilir); (c) dosya sistemine 
 
 | No | Önem | Bulgu | Yer | Durum |
 |----|------|-------|-----|-------|
-| Y1 | Yüksek | Hesap analizcisinde sınırsız büyüyen bellek: saldırganın seçtiği kullanıcı adları | `src/detectors/hesap.rs:51,67,71,122` | 0.1b'de düzeltilecek |
-| O1 | Orta | Panel giriş kilidi yarış durumu (TOCTOU): paralel isteklerle 5 deneme sınırı aşılır, paralel Argon2 ile CPU/RAM tüketimi | `src/giris.rs:67-80` | 0.1b |
-| O2 | Orta | Terminal kaçış dizisi enjeksiyonu: hesap alarmındaki ham kullanıcı adı ve log'dan gelen IP konsola filtresiz yazılıyor | `src/alert.rs:22-29`, `src/detectors/hesap.rs:205`, `src/isleyici.rs:111` | 0.1b |
-| O3 | Orta | Site DB'sinde tek bozuk satır (NULL / tür uyuşmazlığı) bütün partiyi düşürüyor; okunmuş olaylar kayboluyor, satır sonsuza kadar hesap izlemeyi kör ediyor | `src/site_db.rs:91-135` | 0.1b |
-| O4 | Orta | Her açılışta `hash IS NULL` kayıtlar yeniden mühürleniyor: dosyaya yazabilen saldırgan değiştirdiği kayıtların hash'ini NULL yapıp guard'a "SAĞLAM" dedirtebilir | `src/storage.rs:127-128,146-167` | 0.1b |
-| O5 | Orta | Şifre değiştirme ucunda mevcut şifre denemesi sınırsız: çalınmış oturumla panel şifresi kaba kuvvetle bulunabilir | `src/giris.rs:123-142` | 0.1b |
+| Y1 | Yüksek | Hesap analizcisinde sınırsız büyüyen bellek: saldırganın seçtiği kullanıcı adları | `src/detectors/hesap.rs:51,67,71,122` | Kapandı (3770f27) |
+| O1 | Orta | Panel giriş kilidi yarış durumu (TOCTOU): paralel isteklerle 5 deneme sınırı aşılır, paralel Argon2 ile CPU/RAM tüketimi | `src/giris.rs:67-80` | Kapandı (53f0dd2) |
+| O2 | Orta | Terminal kaçış dizisi enjeksiyonu: hesap alarmındaki ham kullanıcı adı ve log'dan gelen IP konsola filtresiz yazılıyor | `src/alert.rs:22-29`, `src/detectors/hesap.rs:205`, `src/isleyici.rs:111` | Kapandı (697a882) |
+| O3 | Orta | Site DB'sinde tek bozuk satır (NULL / tür uyuşmazlığı) bütün partiyi düşürüyor; okunmuş olaylar kayboluyor, satır sonsuza kadar hesap izlemeyi kör ediyor | `src/site_db.rs:91-135` | Kapandı (af89318) |
+| O4 | Orta | Her açılışta `hash IS NULL` kayıtlar yeniden mühürleniyor: dosyaya yazabilen saldırgan değiştirdiği kayıtların hash'ini NULL yapıp guard'a "SAĞLAM" dedirtebilir | `src/storage.rs:127-128,146-167` | Kapandı (0cb5eae) |
+| O5 | Orta | Şifre değiştirme ucunda mevcut şifre denemesi sınırsız: çalınmış oturumla panel şifresi kaba kuvvetle bulunabilir | `src/giris.rs:123-142` | Kapandı (53f0dd2) |
 | O6 | Orta | Dış çapa olmadan hash zinciri, kurcalanan kayıttan sona kadar yeniden hesaplanırsa fark edilmez (sondan silme dahil) | `src/storage.rs` (tasarım) | Ertelendi → plan 4.3 |
 | D1 | Düşük | Log satırı kanalı sınırsız (`unbounded_channel`): işleyici yavaşlarsa satırlar bellekte birikir | `src/servis.rs:91` | Ertelendi (0.4'te ölçülecek) |
 | D2 | Düşük | Çıkış / oturum süresi dolması / şifre değişimi açık SSE akışlarını kapatmıyor | `src/panel.rs:344-351` | Ertelendi |
