@@ -1,0 +1,512 @@
+//! Etiketli sahte nginx erişim logu üreteci (Faz 0.3).
+//!
+//! Gerçekçi normal trafik (gündüz/gece dalgası, çoğu 200) ve üstüne zamana yayılmış saldırı
+//! bölümleri (episode) üretir. Her satır için bir etiket döner: normal mi, saldırıysa hangi tür ve
+//! hangi bölüm. Ölçüm (`--degerlendir`) bu etiketleri "gerçek cevap" (ground truth) olarak kullanır.
+//!
+//! - Tekrarlanabilir: aynı tohum (seed) ve ayarlar aynı logu üretir. Kendi küçük PRNG'miz
+//!   (SplitMix64) var; kütüphane sürümü değişince çıktı değişmesin diye.
+//! - Bütün IP'ler belgeleme bloklarından: normal trafik 192.0.2.0/24 ve 198.51.100.0/24,
+//!   saldırganlar 203.0.113.0/24.
+//! - Bellekte yalnızca saldırı satırları tutulur; normal trafik akış halinde üretilir
+//!   (1 milyon satır için de bellek küçük kalır).
+
+use chrono::{DateTime, FixedOffset, TimeDelta, Timelike};
+
+/// Bir satırın etiketi.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Etiket {
+    /// "normal" ya da saldırı türü (SALDIRI_TURLERI).
+    pub tur: &'static str,
+    /// Saldırı bölümü numarası (1'den başlar); normal satırda 0.
+    pub bolum: u32,
+    pub ip: String,
+    /// Normal ama dedektörü zorlayabilecek satırlar için kısa not ("zor:unutkan" gibi); yoksa boş.
+    pub not: &'static str,
+}
+
+impl Etiket {
+    pub fn saldiri_mi(&self) -> bool {
+        self.bolum > 0
+    }
+}
+
+/// Üretilen bir log satırı ve etiketi.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Satir {
+    pub metin: String,
+    pub etiket: Etiket,
+}
+
+/// Üretilebilen saldırı türleri. Adlar guard'ın alarm türleriyle aynı.
+pub const SALDIRI_TURLERI: [&str; 6] = [
+    "brute_force",
+    "sql_injection",
+    "xss",
+    "tarama",
+    "cok_404",
+    "saldiri_araci",
+];
+
+#[derive(Debug, Clone)]
+pub struct UretecAyari {
+    /// Toplam satır sayısı (normal + saldırı).
+    pub satir: u64,
+    pub tohum: u64,
+    pub baslangic: DateTime<FixedOffset>,
+    /// Ortalama normal trafik hızı (satır/sn). Gündüz daha yüksek, gece daha düşük.
+    pub ortalama_hiz: f64,
+    /// Her saldırı türü için 100 000 satırda kaç bölüm (en az 1).
+    pub yogunluk: f64,
+}
+
+impl Default for UretecAyari {
+    fn default() -> Self {
+        UretecAyari {
+            satir: 100_000,
+            tohum: 42,
+            baslangic: DateTime::parse_from_rfc3339("2026-11-01T00:00:00+03:00").unwrap_or_default(),
+            ortalama_hiz: 2.0,
+            yogunluk: 5.0,
+        }
+    }
+}
+
+/// Üretim özeti (raporlama için).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Ozet {
+    pub toplam: u64,
+    pub normal: u64,
+    pub zor_normal: u64,
+    /// (tür, bölüm sayısı, satır sayısı), SALDIRI_TURLERI sırasıyla.
+    pub saldirilar: Vec<(&'static str, u32, u64)>,
+}
+
+/// Logu üretir; her satır zaman sırasıyla `yaz`a verilir.
+pub fn uret(ayar: &UretecAyari, mut yaz: impl FnMut(&Satir)) -> Ozet {
+    let mut r = Rastgele::new(ayar.tohum);
+    let hiz = if ayar.ortalama_hiz.is_finite() && ayar.ortalama_hiz > 0.0 {
+        ayar.ortalama_hiz
+    } else {
+        2.0
+    };
+    let beklenen_sure_ms = (ayar.satir as f64 / hiz * 1000.0) as u64;
+
+    // 1) Saldırı bölümleri (az sayıda satır): önceden üretilip zamana göre sıralanır.
+    let mut saldirilar = Vec::new();
+    let mut ozet = Ozet::default();
+    let mut bolum = 0u32;
+    for tur in SALDIRI_TURLERI {
+        let adet = ((ayar.satir as f64 / 100_000.0) * ayar.yogunluk).round().max(1.0) as u32;
+        let mut satir_sayisi = 0;
+        for _ in 0..adet {
+            bolum += 1;
+            let baslangic = r.aralik(0, beklenen_sure_ms.max(1));
+            let onceki = saldirilar.len();
+            saldiri_bolumu(&mut r, tur, bolum, baslangic, &mut saldirilar);
+            satir_sayisi += (saldirilar.len() - onceki) as u64;
+        }
+        ozet.saldirilar.push((tur, adet, satir_sayisi));
+    }
+    // Kararlı sıralama: aynı milisaniyedeki satırlar üretildikleri sırada kalır.
+    saldirilar.sort_by_key(|o: &Olay| o.ms);
+    let saldiri_satiri = saldirilar.len() as u64;
+
+    // 2) Normal trafik akış halinde; araya zamanı gelen saldırı satırları karıştırılır.
+    let normal_hedef = ayar.satir.saturating_sub(saldiri_satiri);
+    let kullanicilar = kullanicilari_olustur(&mut r);
+    let mut sirada = saldirilar.into_iter().peekable();
+    let mut ms: u64 = 0;
+    let mut bekleyen: Vec<Olay> = Vec::new();
+    let mut uretilen_normal = 0u64;
+
+    while uretilen_normal < normal_hedef {
+        if bekleyen.is_empty() {
+            ms += sonraki_aralik_ms(&mut r, ayar.baslangic, ms, hiz);
+            normal_olay(&mut r, &kullanicilar, ms, &mut bekleyen);
+            // Çok satırlı olaylarda (bot, unutkan kullanıcı) zaman dizinin sonuna ilerler.
+            if let Some(son) = bekleyen.last() {
+                ms = ms.max(son.ms);
+            }
+            bekleyen.reverse(); // pop() ile baştan almak için
+        }
+        let Some(olay) = bekleyen.pop() else { break };
+        while let Some(s) = sirada.next_if(|s| s.ms <= olay.ms) {
+            satiri_ver(ayar.baslangic, &s, &mut ozet, &mut yaz);
+        }
+        satiri_ver(ayar.baslangic, &olay, &mut ozet, &mut yaz);
+        uretilen_normal += 1;
+    }
+    for s in sirada {
+        satiri_ver(ayar.baslangic, &s, &mut ozet, &mut yaz);
+    }
+    ozet
+}
+
+/// Henüz metne çevrilmemiş tek bir istek.
+struct Olay {
+    /// Başlangıçtan itibaren milisaniye.
+    ms: u64,
+    ip: String,
+    metot: &'static str,
+    yol: String,
+    durum: u16,
+    boyut: u32,
+    ua: &'static str,
+    tur: &'static str,
+    bolum: u32,
+    not: &'static str,
+}
+
+fn satiri_ver(baslangic: DateTime<FixedOffset>, o: &Olay, ozet: &mut Ozet, yaz: &mut impl FnMut(&Satir)) {
+    let zaman = baslangic + TimeDelta::milliseconds(o.ms as i64);
+    let metin = format!(
+        "{} - - [{}] \"{} {} HTTP/1.1\" {} {} \"-\" \"{}\"",
+        o.ip,
+        zaman.format("%d/%b/%Y:%H:%M:%S %z"),
+        o.metot,
+        o.yol,
+        o.durum,
+        o.boyut,
+        o.ua
+    );
+    ozet.toplam += 1;
+    if o.bolum == 0 {
+        ozet.normal += 1;
+        if !o.not.is_empty() {
+            ozet.zor_normal += 1;
+        }
+    }
+    yaz(&Satir {
+        metin,
+        etiket: Etiket {
+            tur: o.tur,
+            bolum: o.bolum,
+            ip: o.ip.clone(),
+            not: o.not,
+        },
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Normal trafik
+
+const TARAYICILAR: [&str; 6] = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+    "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+];
+const ARAMA_BOTU: &str = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+const SEMBOLLER: [&str; 8] = ["THYAO", "ASELS", "GARAN", "AKBNK", "BIMAS", "EREGL", "KCHOL", "SISE"];
+/// Normal kullanıcıların arama sorguları; bir kısmı SQL/XSS kurallarına benzeyen masum metinler.
+const ARAMALAR: [&str; 6] = ["banka", "enerji+fonu", "temettu", "altin", "teknoloji", "katilim"];
+const ZOR_ARAMALAR: [&str; 4] = [
+    "l%27oreal",
+    "ali%27s+portfoy",
+    "sleep+(uyku)+fonu",
+    "union+yatirim+select+fonu",
+];
+
+struct Kullanici {
+    ip: String,
+    ua: &'static str,
+}
+
+fn kullanicilari_olustur(r: &mut Rastgele) -> Vec<Kullanici> {
+    (0..400)
+        .map(|i| {
+            let ip = if i % 2 == 0 {
+                format!("192.0.2.{}", 1 + (i / 2) % 254)
+            } else {
+                format!("198.51.100.{}", 1 + (i / 2) % 199)
+            };
+            Kullanici {
+                ip,
+                ua: r.sec(&TARAYICILAR),
+            }
+        })
+        .collect()
+}
+
+/// Gündüz/gece dalgası: saat 04:00'te en düşük (0.2), 16:00'da en yüksek (1.0); ortalama ~0.6.
+fn gun_carpani(saat: f64) -> f64 {
+    0.2 + 0.8 * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * (saat - 4.0) / 24.0).cos())
+}
+
+/// Bir sonraki normal isteğe kadar geçen süre (üstel dağılım, hız günün saatine göre).
+fn sonraki_aralik_ms(r: &mut Rastgele, baslangic: DateTime<FixedOffset>, ms: u64, hiz: f64) -> u64 {
+    let zaman = baslangic + TimeDelta::milliseconds(ms as i64);
+    let saat = zaman.hour() as f64 + zaman.minute() as f64 / 60.0;
+    let anlik_hiz = hiz * gun_carpani(saat) / 0.6;
+    let sn = -(1.0 - r.ondalik()).ln() / anlik_hiz;
+    (sn * 1000.0).max(1.0) as u64
+}
+
+/// Bir normal olay üretir. Çoğu tek istek; ara sıra kısa bir dizi (bot taraması, unutkan kullanıcı).
+fn normal_olay(r: &mut Rastgele, kullanicilar: &[Kullanici], ms: u64, cikti: &mut Vec<Olay>) {
+    // Kullanıcı seçimi hafif çarpık: küçük sıradakiler daha aktif.
+    let sira = (r.ondalik() * r.ondalik() * kullanicilar.len() as f64) as usize;
+    let Some(k) = kullanicilar.get(sira).or(kullanicilar.first()) else {
+        return;
+    };
+    let normal = |yol: String, metot: &'static str, durum: u16, boyut: u32, not: &'static str| Olay {
+        ms,
+        ip: k.ip.clone(),
+        metot,
+        yol,
+        durum,
+        boyut,
+        ua: k.ua,
+        tur: "normal",
+        bolum: 0,
+        not,
+    };
+
+    let zar = r.ondalik();
+    // Zor normal 1: şifresini unutan kullanıcı, 1 dakika içinde 3-4 yanlış deneme sonra başarı.
+    if zar < 0.0004 {
+        let yanlis = r.aralik(3, 4);
+        let mut t = ms;
+        for _ in 0..yanlis {
+            cikti.push(Olay {
+                ms: t,
+                ..normal("/giris".into(), "POST", 401, 512, "zor:unutkan")
+            });
+            t += r.aralik(4_000, 12_000);
+        }
+        cikti.push(Olay {
+            ms: t,
+            ..normal("/giris".into(), "POST", 302, 0, "zor:unutkan")
+        });
+        return;
+    }
+    // Zor normal 2: arama motoru botu, kısa sürede 10-15 sayfa, birkaçı 404.
+    if zar < 0.0008 {
+        let mut t = ms;
+        for _ in 0..r.aralik(10, 15) {
+            let (yol, durum) = if r.olasilik(0.3) {
+                (format!("/hisse/ESKI{}", r.aralik(1, 99)), 404)
+            } else {
+                (format!("/hisse/{}", r.sec(&SEMBOLLER)), 200)
+            };
+            cikti.push(Olay {
+                ms: t,
+                ip: String::from("198.51.100.250"),
+                ua: ARAMA_BOTU,
+                ..normal(yol, "GET", durum, r.aralik(2_000, 9_000) as u32, "zor:bot")
+            });
+            t += r.aralik(500, 3_000);
+        }
+        return;
+    }
+    // Zor normal 3: saldırı kalıbına benzeyen masum arama.
+    if zar < 0.0012 {
+        let yol = format!("/arama?q={}", r.sec(&ZOR_ARAMALAR));
+        cikti.push(normal(yol, "GET", 200, r.aralik(3_000, 8_000) as u32, "zor:arama"));
+        return;
+    }
+
+    let secim = r.aralik(0, 99);
+    let (metot, yol, durum) = match secim {
+        0..=9 => ("GET", String::from("/"), 200),
+        10..=29 => ("GET", String::from("/portfoy"), 200),
+        30..=39 => ("GET", String::from("/islemler"), 200),
+        40..=44 => ("GET", format!("/islemler?id={}", r.aralik(1, 5_000)), 200),
+        45..=59 => ("GET", format!("/hisse/{}", r.sec(&SEMBOLLER)), 200),
+        60..=74 => ("GET", String::from(*r.sec(&["/static/app.css", "/static/app.js"])), 200),
+        75..=77 => ("GET", String::from("/favicon.ico"), 404),
+        78..=81 => ("GET", String::from("/giris"), 200),
+        82..=85 => {
+            // Ara sıra tek bir yanlış şifre (yazım hatası).
+            let durum = if r.olasilik(0.08) { 401 } else { 302 };
+            ("POST", String::from("/giris"), durum)
+        }
+        86..=88 => ("POST", String::from("/islem"), 302),
+        89..=91 => ("GET", format!("/arama?q={}", r.sec(&ARAMALAR)), 200),
+        92..=94 => ("GET", String::from("/hesabim"), 200),
+        _ => ("POST", String::from("/cikis"), 302),
+    };
+    let boyut = if durum == 200 {
+        r.aralik(800, 25_000) as u32
+    } else {
+        r.aralik(0, 600) as u32
+    };
+    cikti.push(normal(yol, metot, durum, boyut, ""));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Saldırı bölümleri
+
+const SALDIRGAN_UA: [&str; 3] = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "python-requests/2.32.3",
+    "curl/8.10.1",
+];
+const ARAC_UA: [&str; 6] = [
+    "Mozilla/5.00 (Nikto/2.5.0) (Evasions:None) (Test:000001)",
+    "Mozilla/5.0 (compatible; Nuclei - Open-source project (github.com/projectdiscovery/nuclei))",
+    "sqlmap/1.8.11#stable (https://sqlmap.org)",
+    "gobuster/3.6",
+    "WPScan v3.8.27 (https://wpscan.com/wordpress-security-scanner)",
+    "Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)",
+];
+/// SQLi yükleri (URL kodlu). Son ikisi bilinçli olarak kurallarımızı atlatan biçimler:
+/// yorumla gizlenmiş UNION ve boolean körü; ölçümde kaçırılması beklenir.
+const SQLI: [&str; 9] = [
+    "/islemler?id=1%27%20OR%20%271%27%3D%271",
+    "/islemler?id=1+UNION+SELECT+kullanici_adi,sifre_hash+FROM+kullanicilar--",
+    "/islemler?id=1%3B%20DROP%20TABLE%20islemler--%20",
+    "/hisse?sembol=THYAO%27%20AND%20SLEEP(5)--",
+    "/islemler?id=1%20union%20all%20select%20table_name%20from%20information_schema.tables",
+    "/arama?q=%2527%2520or%25201%253D1--",
+    "/islemler?id=-1%27%20or%20%27x%27%3D%27x",
+    "/islemler?id=1/**/UNION/**/SELECT/**/1,2,3",
+    "/islemler?id=1%20AND%201%3D1",
+];
+const XSS: [&str; 6] = [
+    "/arama?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+    "/arama?q=%3Cimg%20src%3Dx%20onerror%3Dalert(document.cookie)%3E",
+    "/arama?q=%3Csvg%2Fonload%3Dalert(1)%3E",
+    "/yonlendir?url=javascript:alert(1)",
+    "/arama?q=%253Ciframe%2520src%253D%2F%2Fkotu.example%253E",
+    "/arama?q=%22%3E%3Cscript%3Efetch(%27%2F%2Fkotu.example%27)%3C%2Fscript%3E",
+];
+const HASSAS: [&str; 14] = [
+    "/.env",
+    "/.git/config",
+    "/wp-admin/",
+    "/wp-login.php",
+    "/phpmyadmin/",
+    "/admin",
+    "/backup.sql",
+    "/db.bak",
+    "/www.zip",
+    "/.aws/credentials",
+    "/server-status",
+    "/config.php",
+    "/..%2F..%2Fetc%2Fpasswd",
+    "/actuator/env",
+];
+const SOZLUK: [&str; 12] = [
+    "api", "eski", "test", "dev", "yedek", "dosyalar", "uploads", "img", "private", "rapor", "v1", "panel2",
+];
+
+fn saldirgan_ip(bolum: u32) -> String {
+    format!("203.0.113.{}", 1 + (bolum - 1) % 254)
+}
+
+fn saldiri_bolumu(r: &mut Rastgele, tur: &'static str, bolum: u32, baslangic: u64, cikti: &mut Vec<Olay>) {
+    let ip = saldirgan_ip(bolum);
+    let ua = *r.sec(&SALDIRGAN_UA);
+    let mut t = baslangic;
+    let mut ekle = |r: &mut Rastgele, t: u64, metot: &'static str, yol: String, durum: u16, ua: &'static str| {
+        cikti.push(Olay {
+            ms: t,
+            ip: ip.clone(),
+            metot,
+            yol,
+            durum,
+            boyut: r.aralik(0, 2_000) as u32,
+            ua,
+            tur,
+            bolum,
+            not: "",
+        });
+    };
+    match tur {
+        "brute_force" => {
+            for _ in 0..r.aralik(15, 60) {
+                ekle(r, t, "POST", String::from("/giris"), 401, ua);
+                t += r.aralik(500, 3_000);
+            }
+        }
+        "sql_injection" => {
+            for _ in 0..r.aralik(5, 20) {
+                let durum = if r.olasilik(0.3) { 500 } else { 200 };
+                let yol = String::from(*r.sec(&SQLI));
+                ekle(r, t, "GET", yol, durum, ua);
+                t += r.aralik(1_000, 10_000);
+            }
+        }
+        "xss" => {
+            for _ in 0..r.aralik(3, 10) {
+                let yol = String::from(*r.sec(&XSS));
+                ekle(r, t, "GET", yol, 200, ua);
+                t += r.aralik(1_000, 10_000);
+            }
+        }
+        "tarama" => {
+            for _ in 0..r.aralik(8, 30) {
+                let yol = String::from(*r.sec(&HASSAS));
+                ekle(r, t, "GET", yol, 404, ua);
+                t += r.aralik(200, 2_000);
+            }
+        }
+        "cok_404" => {
+            for _ in 0..r.aralik(30, 120) {
+                let yol = format!("/{}{}", r.sec(&SOZLUK), r.aralik(0, 999));
+                ekle(r, t, "GET", yol, 404, ua);
+                t += r.aralik(100, 1_000);
+            }
+        }
+        _ => {
+            // saldiri_araci: bilinen araç user-agent'ı ile sıradan sayfalar.
+            let arac = *r.sec(&ARAC_UA);
+            for _ in 0..r.aralik(5, 30) {
+                let (yol, durum) = if r.olasilik(0.5) {
+                    (String::from("/"), 200)
+                } else {
+                    (format!("/hisse/{}", r.sec(&SEMBOLLER)), 200)
+                };
+                ekle(r, t, "GET", yol, durum, arac);
+                t += r.aralik(300, 3_000);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tekrarlanabilir rastgele sayı üreteci
+
+/// SplitMix64: küçük, hızlı, sürümden bağımsız. Kriptografik DEĞİL; yalnızca test verisi için.
+pub struct Rastgele(u64);
+
+impl Rastgele {
+    pub fn new(tohum: u64) -> Self {
+        Rastgele(tohum)
+    }
+
+    pub fn sonraki(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// [0, 1) aralığında ondalık sayı.
+    pub fn ondalik(&mut self) -> f64 {
+        (self.sonraki() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// [alt, ust] (ikisi dahil). `ust < alt` ise `alt` döner.
+    pub fn aralik(&mut self, alt: u64, ust: u64) -> u64 {
+        if ust <= alt {
+            return alt;
+        }
+        alt + self.sonraki() % (ust - alt + 1)
+    }
+
+    pub fn olasilik(&mut self, p: f64) -> bool {
+        self.ondalik() < p
+    }
+
+    /// Boş olmayan sabit listeden bir eleman. (Liste boşsa programcı hatası.)
+    fn sec<'a, T>(&mut self, liste: &'a [T]) -> &'a T {
+        let i = self.aralik(0, liste.len().saturating_sub(1) as u64) as usize;
+        &liste[i.min(liste.len() - 1)]
+    }
+}

@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2021"
 # crates.io'ya yayımlanmaz (cargo-deny lisans kontrolünde "private" sayılır).
 publish = false
+default-run = "portfoy-guard"
+
+# Etiketli sahte log üreteci. Çekirdeği (src/uretec.rs) ana programın testlerinde doğrulanır;
+# bu binary'nin ayrıca test derlemesi yok.
+[[bin]]
+name = "loggen"
+path = "src/bin/loggen.rs"
+test = false
 
 [dependencies]
 argon2 = "0.6.0"

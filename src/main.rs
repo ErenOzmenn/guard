@@ -17,6 +17,11 @@ mod site_db;
 mod storage;
 mod takip;
 mod telegram;
+// Sahte log üretecinin çekirdeği; burada yalnızca testleri (parser ile uyum) derlenir.
+#[cfg(test)]
+mod uretec;
+#[cfg(test)]
+mod uretec_testleri;
 
 use alert::{AlarmKanali, KonsolKanali, PanelKanali};
 use ayarlar::Ayarlar;

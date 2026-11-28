@@ -22,3 +22,6 @@ ayarlar.json
 ayarlar.json.tmp
 panel-sifre.hash
 panel-sifre.hash.tmp
+
+# Sahte log üretecinin çýktýsý (tekrar üretilebilir, büyük)
+uretilen/

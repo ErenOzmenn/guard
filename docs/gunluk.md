@@ -49,3 +49,29 @@ CI dosyası.
 - `.github/workflows/ci.yml` hazır (Linux + Windows; push yapılmadı).
 - Not: Windows PowerShell 5.1 BOM'suz UTF-8 betikteki Türkçe karakterleri bozuyor; `kontrol.ps1` BOM'lu.
 - Araç: cargo-audit ve cargo-deny 0.22.2 `cargo install --locked` ile kuruldu.
+
+### 0.3 Etiketli sahte log üreteci
+Plan: `src/uretec.rs` çekirdek + `src/bin/loggen.rs` arayüz; normal trafik akış halinde, saldırılar
+bölüm (episode) olarak önceden üretilip zamana göre araya karıştırılır; her satıra etiket.
+Kararlar:
+- **Kendi PRNG'miz (SplitMix64).** `rand`'ın `StdRng` algoritması sürümler arasında garanti edilmiyor;
+  "aynı tohum aynı log" kabul kriteri kütüphane güncellemesiyle bozulmasın.
+- **Çekirdek paylaşımı `#[path]` ile.** Paket yalnızca binary (lib yok); loggen çekirdeği `#[path]` ile
+  içeri alıyor, ana crate ise `#[cfg(test)] mod uretec` ile parser uyumunu test ediyor. Lib+bin yapısına
+  geçiş 4.1'de (ortak olay tipi) ele alınacak. `loggen` için `test = false`, `default-run = "portfoy-guard"`.
+- **Etiket birimi bölüm.** `etiketler.csv`: `satir,etiket,tur,bolum,ip,not`. Ölçüm hem satır hem bölüm
+  düzeyinde yapılabilir; tespit "bölümde en az bir doğru alarm" olarak değerlendirilecek (0.4).
+- **Zor normaller** (`not = zor:*`): şifresini unutan kullanıcı (3-4 yanlış + başarı), arama motoru botu
+  (10-15 sayfa, ~%30 404), saldırı kalıbına benzeyen masum aramalar (`l'oreal`, `sleep (uyku) fonu`,
+  `union yatirim select fonu`). Amaç yanlış pozitif ölçümünü dürüst yapmak.
+- **Bilinçli atlatma yükleri:** SQLi listesinde iki örnek (`/**/` ile gizlenmiş UNION, boolean `AND 1=1`)
+  mevcut kurallara takılmayacak biçimde; recall'u şişirmemek için.
+- Saldırgan IP'leri 203.0.113.0/24'ten sırayla (bölüm numarasına göre); 254'ten fazla bölümde IP tekrar eder
+  (farklı zamanlarda). Normal trafik 192.0.2.0/24 ve 198.51.100.0/24.
+
+Doğrulama (tohum 42, 1 000 000 satır, release, 1.2 sn): iki üretimin log ve etiket dosyalarının SHA-256'sı
+aynı; guard tek seferlik taramada `1000000 geçerli kayıt, 0 bozuk satır`. Etiketler: normal 991 907
+(zor normal 7 163); her saldırı türünden 50 bölüm: brute_force 1 844, sql_injection 589, xss 301,
+tarama 937, cok_404 3 503, saldiri_araci 919 satır.
+İlk gözlem (ölçüm değil, 0.4'te ölçülecek): injection dedektörü 860 alarm verdi; tekrar bastırması yok,
+her saldırı satırı ayrı alarm.
