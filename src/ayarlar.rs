@@ -20,6 +20,7 @@ pub struct Ayarlar {
     pub oturum: OturumAyarlari,
     pub id_tarama: IdTaramaAyarlari,
     pub tls: TlsAyarlari,
+    pub capa: CapaAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
@@ -145,6 +146,30 @@ impl Default for OturumAyarlari {
                 String::from("/api/logout"),
             ],
             tekrar_dk: 30,
+        }
+    }
+}
+
+/// Hash çapası (src/capa.rs): denetim kaydının son durumu veritabanı dışına yazılır.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CapaAyarlari {
+    /// Canlı modda periyodik çapa.
+    pub aktif: bool,
+    /// Çapa dosyası; boşsa veritabanının yanında `<db>.capa`. Koruma için saldırganın yazamayacağı bir yer olmalı.
+    pub dosya: String,
+    pub aralik_dk: u64,
+    /// Son hash'i ayrıca Telegram'a gönder (Telegram açıksa). Varsayılan kapalı.
+    pub telegram: bool,
+}
+
+impl Default for CapaAyarlari {
+    fn default() -> Self {
+        CapaAyarlari {
+            aktif: true,
+            dosya: String::new(),
+            aralik_dk: 60,
+            telegram: false,
         }
     }
 }
@@ -422,6 +447,9 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        if !(1..=1440).contains(&self.capa.aralik_dk) || self.capa.dosya.len() > 500 {
+            h.push("Çapa aralığı 1-1440 dk olmalı, dosya yolu en fazla 500 karakter.".to_string());
+        }
         if !(0..=365).contains(&self.tls.uyari_gun) || !(1..=120).contains(&self.tls.zaman_asimi_sn) {
             h.push("TLS uyarı süresi 0-365 gün, zaman aşımı 1-120 sn olmalı.".to_string());
         }

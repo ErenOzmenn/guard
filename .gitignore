@@ -25,3 +25,6 @@ panel-sifre.hash.tmp
 
 # Sahte log üretecinin çýktýsý (tekrar üretilebilir, büyük)
 uretilen/
+
+# Hash çapasý (çalýþma zamaný; koruma için baþka bir yerde saklanmalý)
+*.capa

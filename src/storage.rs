@@ -268,6 +268,27 @@ impl OlayDeposu {
         islem.commit()
     }
 
+    /// Zincirin son kaydı: (id, hash). Boşsa None.
+    pub fn son_kayit(&self) -> rusqlite::Result<Option<(i64, String)>> {
+        self.baglanti
+            .query_row(
+                "SELECT id, hash FROM alarmlar WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1",
+                [],
+                |s| Ok((s.get(0)?, s.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Verilen kaydın saklanan hash'i (kayıt yoksa None).
+    pub fn kayit_hash(&self, id: i64) -> rusqlite::Result<Option<String>> {
+        self.baglanti
+            .query_row("SELECT hash FROM alarmlar WHERE id = ?1", params![id], |s| {
+                s.get::<_, Option<String>>(0)
+            })
+            .optional()
+            .map(Option::flatten)
+    }
+
     /// Veritabanındaki toplam alarm sayısı.
     pub fn alarm_sayisi(&self) -> rusqlite::Result<i64> {
         self.baglanti

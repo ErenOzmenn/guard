@@ -10,7 +10,8 @@
 //   --ayarlar YOL  Ayarlar dosyası (varsayılan: ayarlar.json). Eşikler, puanlar, kaynaklar.
 //   --db YOL       Alarm veritabanı (varsayılan: olaylar.db).
 //   --site-db YOL  Sitenin veritabanı (ayarlar dosyasındakinin yerine geçer).
-//   --dogrula      Alarm veritabanının hash zincirini doğrula ve çık (bozuksa çıkış kodu 1).
+//   --dogrula      Alarm veritabanının hash zincirini ve çapalarını doğrula ve çık (bozuksa çıkış kodu 1).
+//   --capa-yaz     Zincirin şu anki halini çapa dosyasına ekle ve çık.
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
@@ -33,6 +34,7 @@ pub struct Argumanlar {
     pub bastan: bool,
     pub panel: bool,
     pub dogrula: bool,
+    pub capa_yaz: bool,
     pub sifre_sifirla: bool,
     pub benchmark: Option<PathBuf>,
     /// (log, etiketler.csv)
@@ -57,6 +59,7 @@ impl Argumanlar {
             bastan: false,
             panel: false,
             dogrula: false,
+            capa_yaz: false,
             sifre_sifirla: false,
             benchmark: None,
             degerlendir: None,
@@ -74,6 +77,7 @@ impl Argumanlar {
                 "--takip" => a.takip = true,
                 "--bastan" => a.bastan = true,
                 "--dogrula" => a.dogrula = true,
+                "--capa-yaz" => a.capa_yaz = true,
                 "--panel-sifresi-sifirla" => a.sifre_sifirla = true,
                 "--db" => a.db_yolu = PathBuf::from(deger(&mut argumanlar, "--db")?),
                 "--site-db" => a.site_db = Some(PathBuf::from(deger(&mut argumanlar, "--site-db")?)),

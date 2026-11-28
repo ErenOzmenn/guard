@@ -319,3 +319,15 @@ Kararlar ve doğrulamalar:
 Doğrulama: 5 test (geçerli: TLSv1_3, kalan 88-90 gün, ad uyuyor, alarm yok; 5 gün kala ve 3 gün önce dolmuş →
 alarm; ad uyuşmazlığı → alarm; kapalı port ve geçersiz hedefler → panik yok). CLI: kapalı yerel port →
 hata raporu + alarm; "kotu hedef" → reddedildi.
+
+### 4.3 Hash çapası (kısmi)
+Yapılan: `src/capa.rs`; çapa = {zaman, kayıt sayısı, son id, son hash}, JSON Lines olarak `<db>.capa`'ya
+(ya da `capa.dosya`) EKLENİR. `--capa-yaz` çapa ekler; `--dogrula` zincire ek olarak her çapadaki kaydın
+aynı hash'le durduğunu ve kayıt sayısının azalmadığını denetler (bozuksa çıkış kodu 1). Bozuk çapa dosyası
+hata. `*.capa` git'e girmez.
+Kabul: test `sondan_silme_zincirde_gorunmez_capada_gorunur` (zincir SAĞLAM derken çapa farkı yakalar) ve
+`yeniden_yazilan_zincir_capada_gorunur` (hash yeniden hesaplanmış zincir). Sınır: çapa ancak saldırganın
+yazamadığı yerde koruma sağlar (modül belgesi).
+**YAPILMADI (kullanım limiti):** canlı modda periyodik çapa görevi ve Telegram'a çapa gönderme
+(`CapaAyarlari.aktif/aralik_dk/telegram` alanları tanımlı ama henüz kullanılmıyor). Şimdilik `--capa-yaz`
+zamanlanmış görevle çalıştırılabilir. Kullanıcının olaylar.db'si üzerinde çalıştırılmadı.

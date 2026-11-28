@@ -8,6 +8,7 @@ mod alert;
 mod analiz;
 mod ayarlar;
 mod beyaz_liste;
+mod capa;
 mod config;
 mod detectors;
 mod giris;
@@ -113,8 +114,27 @@ async fn main() {
         }
     };
 
+    let capa_dosyasi = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
     if arg.dogrula {
-        process::exit(zinciri_dogrula(&depo, &arg));
+        let zincir = zinciri_dogrula(&depo, &arg);
+        let capa = capa_dogrula(&depo, &capa_dosyasi);
+        process::exit(zincir.max(capa));
+    }
+    if arg.capa_yaz {
+        match capa::gerekirse_capa_ekle(&depo, &capa_dosyasi) {
+            Ok(Some(c)) => println!(
+                "Çapa eklendi ({}): kayıt #{} {}",
+                capa_dosyasi.display(),
+                c.son_id,
+                c.son_hash
+            ),
+            Ok(None) => println!("Çapa güncel ya da zincir boş ({})", capa_dosyasi.display()),
+            Err(h) => {
+                eprintln!("Hata: {h}");
+                process::exit(1);
+            }
+        }
+        process::exit(0);
     }
     if arg.sifre_sifirla {
         match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
@@ -197,6 +217,35 @@ fn zinciri_dogrula(depo: &OlayDeposu, arg: &Argumanlar) -> i32 {
         }
         Err(hata) => {
             eprintln!("Hata: zincir okunamadı: {hata}");
+            1
+        }
+    }
+}
+
+/// `--dogrula` çapa kısmı: her çapadaki kayıt veritabanında aynı hash'le duruyor mu (0 sağlam, 1 bozuk).
+fn capa_dogrula(depo: &OlayDeposu, yol: &Path) -> i32 {
+    let capalar = match capa::capalari_oku(yol) {
+        Ok(c) => c,
+        Err(h) => {
+            eprintln!("Hata: çapa dosyası: {h}");
+            return 1;
+        }
+    };
+    if capalar.is_empty() {
+        println!("Çapa yok ({}): sondan silme denetlenemedi (--capa-yaz)", yol.display());
+        return 0;
+    }
+    match capa::capa_dogrula(depo, &capalar) {
+        Ok(r) if r.saglam => {
+            println!("Çapalar SAĞLAM: {} çapa ({})", r.capa_sayisi, yol.display());
+            0
+        }
+        Ok(r) => {
+            println!("Çapa FARKI: {}", r.sorun.unwrap_or_default());
+            1
+        }
+        Err(h) => {
+            eprintln!("Hata: çapa doğrulanamadı: {h}");
             1
         }
     }
