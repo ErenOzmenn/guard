@@ -11,12 +11,19 @@ use tokio::sync::broadcast;
 pub trait AlarmKanali {
     /// Alarmı gönderir. Gönderim başarısız olabilir (ağ, disk...), o yüzden `Result`.
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()>;
+
+    /// Kanalın kısa adı (testlerde ve günlükte hangi kanalların kurulduğunu görmek için).
+    fn ad(&self) -> &'static str;
 }
 
 /// Alarmları standart çıktıya yazan kanal.
 pub struct KonsolKanali;
 
 impl AlarmKanali for KonsolKanali {
+    fn ad(&self) -> &'static str {
+        "konsol"
+    }
+
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         let mut cikti = io::stdout().lock();
         writeln!(cikti, "{}", konsol_satiri(alarm))
@@ -26,7 +33,7 @@ impl AlarmKanali for KonsolKanali {
 /// Alarmın konsoldaki tek satırlık hali. IP ve açıklama saldırgan kontrolündeki metin
 /// içerebilir: kontrol karakterleri (ESC, CR, LF...) görünür kaçış dizisine çevrilir,
 /// böylece terminal komutu olarak yorumlanamaz ve sahte satır üretemez.
-fn konsol_satiri(alarm: &Alarm) -> String {
+pub(crate) fn konsol_satiri(alarm: &Alarm) -> String {
     format!(
         "[{}] {:<14} {:<16} {}",
         alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
@@ -85,6 +92,10 @@ pub struct PanelKanali {
 }
 
 impl AlarmKanali for PanelKanali {
+    fn ad(&self) -> &'static str {
+        "panel"
+    }
+
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         let _ = self.yayin.send(PanelAlarmi {
             tur: alarm.tur.to_string(),

@@ -90,6 +90,11 @@ impl Isleyici {
         }
     }
 
+    /// Kurulu alarm kanallarının adları (başlangıçta ekrana yazılır).
+    pub fn kanal_adlari(&self) -> Vec<&'static str> {
+        self.kanallar.iter().map(|k| k.ad()).collect()
+    }
+
     /// Sonradan bir alarm kanalı ekler (ör. işleyicinin durumuna ihtiyaç duyan Telegram kanalı).
     pub fn kanal_ekle(&mut self, kanal: Box<dyn AlarmKanali>) {
         self.kanallar.push(kanal);

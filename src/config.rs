@@ -14,6 +14,8 @@
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
+//   --tekrar-oynat LOG        Eski logu dedektörlerden geçir; Telegram'a ve denetim kaydına YAZMAZ.
+//   --ozet DOSYA              --tekrar-oynat sonucunu JSON olarak da yaz.
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
@@ -32,6 +34,8 @@ pub struct Argumanlar {
     pub benchmark: Option<PathBuf>,
     /// (log, etiketler.csv)
     pub degerlendir: Option<(PathBuf, PathBuf)>,
+    pub tekrar_oynat: Option<PathBuf>,
+    pub ozet: Option<PathBuf>,
 }
 
 impl Argumanlar {
@@ -50,6 +54,8 @@ impl Argumanlar {
             sifre_sifirla: false,
             benchmark: None,
             degerlendir: None,
+            tekrar_oynat: None,
+            ozet: None,
         };
 
         let mut argumanlar = argumanlar;
@@ -69,6 +75,8 @@ impl Argumanlar {
                     let etiketler = PathBuf::from(deger(&mut argumanlar, "--degerlendir")?);
                     a.degerlendir = Some((log, etiketler));
                 }
+                "--tekrar-oynat" => a.tekrar_oynat = Some(PathBuf::from(deger(&mut argumanlar, "--tekrar-oynat")?)),
+                "--ozet" => a.ozet = Some(PathBuf::from(deger(&mut argumanlar, "--ozet")?)),
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
@@ -84,12 +92,26 @@ impl Argumanlar {
         if a.bastan && !(a.takip || a.panel) {
             return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
         }
-        if (a.benchmark.is_some() || a.degerlendir.is_some()) && (a.canli() || a.log_yolu.is_some()) {
+        let cevrimdisi = [a.benchmark.is_some(), a.degerlendir.is_some(), a.tekrar_oynat.is_some()];
+        if cevrimdisi.iter().filter(|x| **x).count() > 1 {
             return Err(String::from(
-                "--benchmark / --degerlendir tek başına kullanılır (log yolunu seçeneğin kendisine verin)",
+                "--benchmark, --degerlendir ve --tekrar-oynat aynı anda kullanılamaz",
             ));
         }
+        if a.cevrimdisi_mod() && (a.canli() || a.log_yolu.is_some() || a.dogrula) {
+            return Err(String::from(
+                "--benchmark / --degerlendir / --tekrar-oynat tek başına kullanılır (log yolunu seçeneğin kendisine verin)",
+            ));
+        }
+        if a.ozet.is_some() && a.tekrar_oynat.is_none() {
+            return Err(String::from("--ozet yalnızca --tekrar-oynat ile kullanılır"));
+        }
         Ok(a)
+    }
+
+    /// Olay veritabanını ve alarm kanallarını hiç açmayan modlardan biri mi?
+    pub fn cevrimdisi_mod(&self) -> bool {
+        self.benchmark.is_some() || self.degerlendir.is_some() || self.tekrar_oynat.is_some()
     }
 
     /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.
@@ -159,6 +181,9 @@ mod testler {
         assert!(oku(&["--bastan"]).is_err());
         assert!(oku(&["--degerlendir", "a.log"]).is_err(), "etiket dosyası eksik");
         assert!(oku(&["--benchmark", "a.log", "--panel"]).is_err());
+        assert!(oku(&["--tekrar-oynat", "a.log", "--takip"]).is_err());
+        assert!(oku(&["--tekrar-oynat", "a.log", "--benchmark", "b.log"]).is_err());
+        assert!(oku(&["--ozet", "o.json"]).is_err(), "--ozet tek başına anlamsız");
     }
 
     #[test]

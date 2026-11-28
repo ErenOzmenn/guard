@@ -270,6 +270,10 @@ impl TelegramKanali {
 }
 
 impl AlarmKanali for TelegramKanali {
+    fn ad(&self) -> &'static str {
+        "telegram"
+    }
+
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         // Her alarmda güncel ayarlara bakılır: panelden yapılan değişiklik hemen geçerli.
         let t = self.ayarlar.borrow().telegram.clone();

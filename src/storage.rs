@@ -298,6 +298,10 @@ fn eski_kayitlari_muhurle(baglanti: &Connection) -> rusqlite::Result<()> {
 
 /// Depo aynı zamanda bir alarm kanalı: alarmlar konsola yazılırken buraya da kaydedilir.
 impl AlarmKanali for OlayDeposu {
+    fn ad(&self) -> &'static str {
+        "olay_deposu"
+    }
+
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         self.kaydet(alarm).map_err(io::Error::other)
     }

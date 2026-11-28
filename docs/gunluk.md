@@ -167,3 +167,17 @@ stuffing per-IP 0/50 → 50/50, spray 0/50 → 40/50; `dagitik_giris` YP 0 (dağ
 per-IP yalnızca brute'u yakaladı; popülasyon dedektörüyle üçü de (stuffing 38 sn, spray 674 sn).
 Maliyet: 93 ns/satır, +0.5 MB heap; uçtan uca ~%3 yavaşlama.
 Önemli sınır: sentetik normal trafikte dağıtık-benzeri zor durum yok; YP=0 gerçek trafik için iddia DEĞİL.
+
+### 2.1 Replay modu
+Plan: `--tekrar-oynat LOG [--ozet DOSYA]`; bellekte toplayan tek kanal; Telegram/olay deposu/panel hiç
+kurulmaz; JSON özeti çalıştırma zamanı içermez (tekrarlanabilir).
+Kararlar:
+- "Deneme olarak işaretle" yerine **hiç yazmama** seçildi: denetim kaydı yalnızca canlı olayları taşısın,
+  hash zinciri deneme kayıtlarıyla karışmasın.
+- Güvence iki katmanlı: (1) replay dalı `main`'de olay deposu ve Telegram kurulmadan ÖNCE döner (ölçüm
+  modlarıyla aynı `cevrimdisi_mod`); (2) kanal listesi testte doğrulanıyor (`AlarmKanali::ad`, yalnızca
+  `toplayici`), Telegram açık ayarla bile.
+- `AlarmKanali`'na `ad()` eklendi; canlı modda başlangıçta "Alarm kanalları: ..." yazılır.
+- Hesap (site_db) analizi replay'e dahil değil; yalnızca log.
+Doğrulama: `test-data/sample.log` iki kez → özet SHA-256 aynı, yeni `.db` oluşmadı; 7 alarm.
+Not: varsayılan tek seferlik tarama (seçeneksiz) hâlâ `olaylar.db`'ye yazar; geçmiş incelemek için replay kullanılmalı.

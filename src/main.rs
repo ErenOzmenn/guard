@@ -17,6 +17,7 @@ mod servis;
 mod site_db;
 mod storage;
 mod takip;
+mod tekrar;
 mod telegram;
 // Sahte log üretecinin çekirdeği; burada yalnızca testleri (parser ile uyum) derlenir.
 #[cfg(test)]
@@ -70,17 +71,22 @@ async fn main() {
         ayarlar.kaynaklar.site_db = yol.to_string_lossy().into_owned();
     }
 
-    // Ölçüm modları olay veritabanına ve kanallara dokunmaz.
-    if arg.benchmark.is_some() || arg.degerlendir.is_some() {
+    // Ölçüm ve inceleme modları olay veritabanına ve kanallara (Telegram dahil) dokunmaz:
+    // olay deposu ve Telegram aşağıda, bu dallardan SONRA kurulur.
+    if arg.cevrimdisi_mod() {
         let kaynak = if arg.ayarlar_yolu.exists() {
             arg.ayarlar_yolu.display().to_string()
         } else {
             format!("varsayılanlar ({} yok)", arg.ayarlar_yolu.display())
         };
-        let sonuc = match (&arg.benchmark, &arg.degerlendir) {
-            (Some(log), _) => olcum::benchmark(log, &ayarlar, &kaynak),
-            (_, Some((log, etiketler))) => olcum::degerlendir(log, etiketler, &ayarlar, &kaynak),
-            _ => Ok(()),
+        let sonuc = if let Some(log) = &arg.benchmark {
+            olcum::benchmark(log, &ayarlar, &kaynak)
+        } else if let Some((log, etiketler)) = &arg.degerlendir {
+            olcum::degerlendir(log, etiketler, &ayarlar, &kaynak)
+        } else if let Some(log) = &arg.tekrar_oynat {
+            tekrar::calistir(log, arg.ozet.as_deref(), &ayarlar, &kaynak)
+        } else {
+            Ok(())
         };
         if let Err(hata) = sonuc {
             eprintln!("Hata: {hata}");
@@ -137,6 +143,7 @@ async fn main() {
         }
         let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
         isleyici.kanal_ekle(Box::new(kanal));
+        println!("Alarm kanalları: {}", isleyici.kanal_adlari().join(", "));
         if arg.panel {
             paneli_baslat(&arg, &ayarlar, ayar_gonderici, yayin, telegram, &isleyici);
         }
