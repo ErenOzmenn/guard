@@ -1,0 +1,48 @@
+# Tehdit modeli
+
+## Neyi koruyoruz
+
+| Varlık | Neden önemli |
+|---|---|
+| Portföy sitesinin kullanıcı hesapları ve işlemleri | Asıl hedef: hesap ele geçirme, izinsiz işlem, başkasının kaydını görme |
+| Guard'ın tespit yeteneği | Saldırgan önce gözcüyü kör etmeye çalışır |
+| Denetim kaydı (`olaylar.db`) | Olay sonrası inceleme ve hesap verebilirlik; silinirse iz kaybolur |
+| Telegram bot token'ı (`.env`) | Ele geçirilirse sahte alarm gönderilebilir, sohbetler okunabilir |
+| Panel erişimi | Ayarları değiştiren dedektörleri kapatabilir, beyaz listeye kendini ekleyebilir |
+
+## Saldırgan profilleri
+
+| Saldırgan | Yetenek | Bu projede ilgili tespitler |
+|---|---|---|
+| **A1. Uzak, kimliksiz** (internetten) | Siteye istediği HTTP isteğini atar; log satırının yol, user-agent, (proxy güvenilirse) IP alanlarını ve giriş formuna yazılan kullanıcı adını kontrol eder | Bütün dedektörler; ayrıca guard'ın kendisine karşı (aşağıda) |
+| **A2. Geçerli hesabı olan kullanıcı** | Kendi oturumuyla başkasının kaydını dener | `id_tarama` |
+| **A3. Çerez çalan** (XSS, kötü amaçlı eklenti, ele geçirilmiş cihaz) | Kurbanın oturumunu başka makineden kullanır | `oturum_ele_gecirme` |
+| **A4. Sunucuda yerel, yetkisiz süreç** | 127.0.0.1'e bağlanabilir (panel), dosya izinlerine göre okur | Panel girişi, Host denetimi, CSRF başlığı |
+| **A5. Sunucuda dosyaya yazabilen** | `olaylar.db`, `ayarlar.json`, kural dosyası, çapa dosyasını değiştirebilir | Hash zinciri + tetikleyiciler + **dış** çapa; ayar/kural doğrulaması |
+
+## Guard'ın kendi saldırı yüzeyi ve önlemler
+
+| Yüzey | Tehdit | Önlem (uygulanmış) | Kalan risk |
+|---|---|---|---|
+| **Log ayrıştırma** (A1) | Bozuk/dev satırla çökertme, panik | `Result` dönen parser, girdiyle tetiklenen yerde `unwrap`/indeksleme yok (Faz 0.1 taraması), takipte 64 KB satır sınırı, geçersiz UTF-8 kayıpsız atlanır | - |
+| **Dedektör belleği** (A1) | Sahte IP/kullanıcı adı yağmuruyla belleği şişirmek | Bütün yapılar sınırlı ve periyodik temizlenir (hesap: 50 000 kullanıcı; popülasyon: 20 000 olay, 200 000 IP; oturum: 100 000; ID tarama: 50 000 kaynak); testlerde 300 000 sahte IP | Sınır dolunca yeni kaynak izlenmeyebilir (bilinçli, sayılır) |
+| **Terminal / panel çıktısı** (A1) | Log'daki kaçış dizisiyle terminali bozmak, panelde XSS | Konsolda kontrol karakterleri kaçırılır; panel yalnızca `textContent`, CSP `default-src 'self'` | - |
+| **Kaynak sahteciliği** (A1) | `X-Forwarded-For` ile IP taklidi, IPv6 /64 içinde adres değiştirme | Demo site XFF'ye yalnızca 127.0.0.1'den güvenir; sayaçlar IPv6'da /64 | Gerçek kurulumda proxy güven ayarı sitenin sorumluluğu |
+| **Panel** (A4) | Yetkisiz erişim, DNS rebinding, CSRF, kaba kuvvet | Yalnızca 127.0.0.1; Host denetimi; her değiştirici istekte özel başlık; Argon2id + 5 dk'da 5 yanlış denemede kilit (yarış durumu düzeltildi, eşzamanlı doğrulama sınırlı); `HttpOnly; SameSite=Strict` çerez | Kilit global: yerel süreç sahibini 5 dk dışarıda bırakabilir; açık SSE akışları çıkışta kapanmaz |
+| **Ayarlar / kural dosyası** (A4, A5) | Mantıksız değer, her şeyi beyaz listeye alan kural, dev kural dosyası | Her değer doğrulanır (aralıklar, CIDR, en az 3 karakter UA, boş kural değeri reddi, 1 MB / 200 kural sınırı) | Panel erişimi olan biri dedektörleri kapatabilir (yetkili kullanıcı varsayımı) |
+| **Denetim kaydı** (A5) | Kayıt silme/değiştirme, zinciri yeniden yazma, hash'i NULL'layıp yeniden mühürletme | SQLite tetikleyicileri; hash zinciri; yeniden mühürleme yalnızca şema göçünde (Faz 0.1b O4); dış çapa + `--dogrula` | Çapa aynı disk ve yetkideyse saldırgan onu da değiştirebilir: çapa başka yerde tutulmalı |
+| **Telegram token'ı** (A1, A5) | Hata mesajı, panel, log ya da veritabanı üzerinden sızma | Yalnızca `.env`/ortam değişkeni; URL içeren hatalar temizlenir; `Debug` türetilmez; replay ve ölçüm modları Telegram kanalı kurmaz (testli) | `.env` dosya izinleri işletim sisteminin sorumluluğu |
+| **Site veritabanı** (A1 dolaylı) | Guard'ın yazması, bozuk satırla izlemeyi durdurma | Salt-okunur bayrak + `query_only` + yalnızca parametreli SELECT; bozuk satır atlanır, olay kaybolmaz (Faz 0.1b O3) | Site şeması değişirse okuma hata verir (durum panelde görünür) |
+| **Simülatör ve TLS denetçisi** | Aracın başka hedeflere karşı kullanılması | Simülatör yalnızca `http://127.0.0.1` (yazılı biçim dahil, testli); TLS denetçisi kullanıcının verdiği hedefe bağlanır, veri göndermez | TLS denetçisini kendi hedefleri dışında kullanmak kullanıcının sorumluluğu |
+| **Bağımlılıklar** | Bilinen açıklı crate, beklenmeyen kaynak | `cargo audit --deny warnings` (bir gerekçeli istisna: chrono bakımsız), `cargo deny` (yalnızca crates.io, lisans listesi), `forbid(unsafe_code)` | chrono'nun yerine geçecek crate değerlendirilmedi |
+
+## Güven varsayımları
+
+- Guard sitenin yanında, aynı makinede ve ayrı bir kullanıcıyla çalışır; panel kullanıcısı yetkilidir.
+- Erişim logu sitenin (ya da nginx'in) yazdığı haliyle güvenilirdir: guard log'u kimin yazdığını doğrulamaz.
+- Saat (log zamanları) doğrudur; geriye giden zaman panik yaratmaz ama pencereleri kaydırabilir.
+
+## Bilinçli olarak yapılmayanlar
+
+- Otomatik engelleme (güvenlik duvarı, ban): yanlış alarm kullanıcıyı siteden atabilir; kullanıcı onayı gerekir.
+- Ağ paketi yakalama (L3/L4).
