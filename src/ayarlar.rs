@@ -16,6 +16,7 @@ pub struct Ayarlar {
     pub injection: InjectionAyarlari,
     pub tarama: TaramaAyarlari,
     pub populasyon: PopulasyonAyarlari,
+    pub beyaz_liste: BeyazListeAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
@@ -109,6 +110,18 @@ impl Default for PopulasyonAyarlari {
             ],
         }
     }
+}
+
+/// Beyaz liste (ayrıntı: src/beyaz_liste.rs). Eşleşen satırlar dedektörlere gitmez, sayılır.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BeyazListeAyarlari {
+    /// Tek IP ya da CIDR (198.51.100.0/24, 2001:db8::/32).
+    pub ipler: Vec<String>,
+    /// İstek yolu öneki (/saglik).
+    pub yol_onekleri: Vec<String>,
+    /// User-agent içinde geçen metin (büyük/küçük harf duyarsız).
+    pub user_agentlar: Vec<String>,
 }
 
 /// Telegram bildirimleri. Bot token'ı burada DEĞİL, .env dosyasında durur (sır).
@@ -317,6 +330,10 @@ impl Ayarlar {
             h.push("Tarama alarmı tekrar süresi 0-86400 sn olmalı.".to_string());
         }
 
+        if let Err(hatalar) = crate::beyaz_liste::BeyazListe::kur(&self.beyaz_liste) {
+            h.extend(hatalar);
+        }
+
         let p = &self.populasyon;
         for (ad, deger) in [
             ("Dağıtık pencere", p.pencere_dk),
@@ -471,6 +488,18 @@ mod testler {
         let mut a = Ayarlar::default();
         a.populasyon.yavas_esik = 0; // kural kapalı: geçerli
         assert!(a.dogrula().is_ok());
+    }
+
+    #[test]
+    fn beyaz_liste_dogrulamasi() {
+        let mut a = Ayarlar::default();
+        a.beyaz_liste.ipler = vec![String::from("198.51.100.0/24"), String::from("2001:db8::/32")];
+        a.beyaz_liste.yol_onekleri = vec![String::from("/saglik")];
+        a.beyaz_liste.user_agentlar = vec![String::from("UptimeRobot")];
+        assert!(a.dogrula().is_ok());
+        a.beyaz_liste.ipler.push(String::from("10.0.0.0/40"));
+        a.beyaz_liste.user_agentlar.push(String::from("x"));
+        assert_eq!(a.dogrula().unwrap_err().len(), 2);
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod acikla;
 mod alert;
 mod analiz;
 mod ayarlar;
+mod beyaz_liste;
 mod config;
 mod detectors;
 mod giris;

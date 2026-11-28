@@ -116,6 +116,12 @@ async function durumuYenile() {
   kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
   kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
   kaynakYaz("#kay-tg-durum", null, d.kaynaklar.telegram_durumu, "");
+
+  // Beyaz liste: hangi kural kaç satırı dedektörlerden geçirmeden atladı (görünürlük).
+  const beyaz = Object.entries(d.beyaz_liste || {});
+  const toplam = beyaz.reduce((t, [, n]) => t + n, 0);
+  $("#beyaz-durum").textContent = beyaz.length ? `${toplam} satır atlandı` : "eşleşme yok";
+  $("#beyaz-ayrinti").textContent = beyaz.map(([kural, n]) => `${kural}: ${n}`).join(" · ");
 }
 
 function kaynakYaz(durumSecici, yolSecici, durum, yol) {
@@ -271,6 +277,15 @@ const AYAR_SEMASI = [
       { yol: "populasyon.yavas_esik", ad: "Yavaş deneme eşiği (0 = kapalı)", tip: "sayi", min: 0, max: 10000, yardim: "Bir IP bu pencerede bu kadar başarısız deneme yaparsa (en az 10 dk'ya yayılmış) alarm." },
       { yol: "populasyon.tekrar_dk", ad: "Tekrar alarm aralığı (dk)", tip: "sayi", min: 0, max: 1440 },
       { yol: "populasyon.giris_yollari", ad: "Giriş yolları", tip: "liste", genis: true, yardim: "Virgülle ayrılmış; POST istekleri giriş denemesi sayılır. Örn. /api/login, /giris" },
+    ],
+  },
+  {
+    baslik: "Beyaz liste",
+    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Genel sekmesinde görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
+    alanlar: [
+      { yol: "beyaz_liste.ipler", ad: "IP / CIDR", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. 192.0.2.10, 198.51.100.0/24, 2001:db8::/32" },
+      { yol: "beyaz_liste.yol_onekleri", ad: "Yol önekleri", tip: "liste", genis: true, yardim: "Örn. /saglik, /metrics (sorgu hariç, büyük/küçük harf duyarsız)" },
+      { yol: "beyaz_liste.user_agentlar", ad: "User-agent içinde geçen", tip: "liste", genis: true, yardim: "En az 3 karakter. Örn. UptimeRobot" },
     ],
   },
   {

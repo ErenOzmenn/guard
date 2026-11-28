@@ -199,3 +199,25 @@ Kabul: 7 alarm türünün her biri için "→ ALARM" + "kanıt: kural:" satırı
 (`acikla::testler`, `hesap::testler::hesap_alarmi_etkenleri...`).
 Örnek: Faz 0'daki SQLi yanlış pozitifi (`f1-42` satır 8719) açıklandı: eşleşen parça `"sleep ("`,
 desen `(sleep|benchmark|pg_sleep)\s*\(`.
+
+### 2.3 Beyaz liste
+Plan: `ayarlar.json` → `beyaz_liste { ipler (IP/CIDR), yol_onekleri, user_agentlar }`; `src/beyaz_liste.rs`
+(kendi CIDR eşleştirmesi, crate yok); işleyicide uygulama; sayaçlar; `--acikla` ve panel.
+Kararlar:
+- **Atla, bastırma değil:** eşleşen satır dedektörlerin HİÇBİRİNE gitmez. Alternatif (alarmı sonradan
+  bastırmak) beyaz listedeki bir izleme botunun 401'lerini popülasyon penceresine ve baz çizgisine sokardı;
+  ayrıca dağıtık alarm başka bir kaynağın satırıyla tetiklenebildiği için satıra göre bastırmak yanlış
+  alarmları düşürürdü. Bedel: beyaz listedeki kaynak gerçekten saldırırsa yalnızca sayaçta görünür.
+- **Görünürlük:** kural başına sayaç (`CalismaDurumu::beyaz_liste`) → panel Genel/Kaynaklar, `/api/durum`,
+  tek seferlik özet, replay çıktısı ve JSON özeti. `--acikla` hangi kurala takıldığını yazar.
+- Hesap alarmı: alarmın IP'si (son giriş IP'si) IP kuralına uyuyorsa gönderilmez, "ip ... (hesap_riski)"
+  olarak sayılır.
+- Eşleşme: IP alanı IpAddr'e çevrilemezse eşleşmez (panik yok); yol sorgusuz, iki kez URL-çözülmüş, küçük harf
+  önek; UA büyük/küçük harf duyarsız alt metin.
+- Doğrulama: CIDR önek 0-32/0-128, yol `/` ile başlar ve boşluk yok, UA en az 3 karakter (tek harflik kural
+  her şeyi beyazlatırdı), liste başına en fazla 1 000 kural. Panel ve dosyadan gelen ayar aynı doğrulamadan geçer.
+- `--degerlendir` beyaz listeyi uygulamaz (dedektörleri ölçer); replay uygular.
+Doğrulama: 132 test; `sample.log` replay'inde `198.51.100.0/24` kuralıyla 7 alarm → 2, "11 satır atlandı"
+raporlandı; geçici panel örneğinde sayaç satırı görüldü, geçersiz CIDR/UA 400 ile reddedildi.
+Sınır: Faz 0'daki SQLi `sleep` yanlış pozitifi beyaz listeyle (`/arama` öneki) susturulabilir ama bu, aynı
+yoldaki gerçek SQLi'yi de körleştirir; doğru çözüm kuralın kendisini daraltmak (ayrı iş, Faz 4.4 kurallar veri olarak).

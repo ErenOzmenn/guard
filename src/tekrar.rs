@@ -45,6 +45,8 @@ pub struct TekrarSonucu {
     pub gecerli: u64,
     pub bozuk: u64,
     pub alarmlar: Vec<Alarm>,
+    /// Beyaz liste kuralı -> dedektörlere gönderilmeyen satır sayısı.
+    pub beyaz_liste: BTreeMap<String, u64>,
 }
 
 impl TekrarSonucu {
@@ -72,6 +74,7 @@ impl TekrarSonucu {
             "gecerli": self.gecerli,
             "bozuk": self.bozuk,
             "alarm_sayilari": self.tur_sayilari(),
+            "beyaz_liste": self.beyaz_liste,
             "alarmlar": alarmlar,
         });
         serde_json::to_string_pretty(&ozet).unwrap_or_default()
@@ -98,6 +101,7 @@ pub fn tekrar_oynat(okuyucu: impl BufRead, ayarlar: &Ayarlar) -> io::Result<Tekr
         }
         tampon.clear();
     }
+    sonuc.beyaz_liste = isleyici.durum.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default();
     drop(isleyici);
     sonuc.alarmlar = Arc::try_unwrap(toplanan)
         .ok()
@@ -127,6 +131,9 @@ pub fn calistir(log: &Path, ozet_yolu: Option<&Path>, ayarlar: &Ayarlar, ayar_ka
     );
     for (tur, adet) in sonuc.tur_sayilari() {
         println!("  {tur:<14} {adet}");
+    }
+    for (kural, adet) in &sonuc.beyaz_liste {
+        println!("  beyaz liste    {adet} satır atlandı ({})", kontrol_kacir(kural));
     }
     if let Some(yol) = ozet_yolu {
         std::fs::write(yol, sonuc.ozet_json(&log.display().to_string()))

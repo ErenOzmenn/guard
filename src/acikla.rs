@@ -10,6 +10,7 @@
 
 use crate::alert::kontrol_kacir;
 use crate::ayarlar::Ayarlar;
+use crate::beyaz_liste::BeyazListe;
 use crate::detectors::hesap::HesapRiskAnalizcisi;
 use crate::isleyici::dedektorleri_kur;
 use crate::parser::Parser;
@@ -58,6 +59,20 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         kayit.durum,
         kontrol_kacir(&kayit.user_agent)
     );
+    // Beyaz liste dedektörlerden önce uygulanır (Isleyici ile aynı sıra).
+    if let Ok(beyaz) = BeyazListe::kur(&ayarlar.beyaz_liste) {
+        if let Some(kural) = beyaz.eslesen(&kayit) {
+            let _ = writeln!(
+                m,
+                "Beyaz liste: kural \"{}\" eşleşti → satır hiçbir dedektöre gitmez (yalnızca sayılır)",
+                kontrol_kacir(&kural)
+            );
+            return m;
+        }
+        if !beyaz.bos_mu() {
+            let _ = writeln!(m, "Beyaz liste: hiçbir kural eşleşmedi");
+        }
+    }
     let adlar: Vec<&str> = dedektorler.iter().map(|d| d.ad()).collect();
     let _ = writeln!(m, "Açık dedektörler: {}", adlar.join(", "));
 
@@ -251,6 +266,18 @@ mod testler {
         let m = acikla_metni(&[], "bozuk\x1b[2J", &Ayarlar::default());
         assert!(m.contains("Parse: HATA"));
         assert!(!m.contains('\x1b'), "kaçış dizisi temizlenmeli");
+    }
+
+    #[test]
+    fn beyaz_listeye_takilan_kural_gosterilir() {
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.beyaz_liste.yol_onekleri = vec![String::from("/arama")];
+        let s = satir("198.51.100.56", 0, "GET", "/arama?q=sleep+(uyku)+fonu", 200, "x");
+        let m = acikla_metni(&[], &s, &ayarlar);
+        assert!(m.contains("Beyaz liste: kural \"yol öneki /arama\" eşleşti"), "{m}");
+        assert!(!m.contains("ALARM"), "{m}");
+        // Kural yokken aynı satır SQLi alarmı (bilinen yanlış pozitif).
+        assert!(acikla_metni(&[], &s, &Ayarlar::default()).contains("→ ALARM sql_injection"));
     }
 
     #[test]

@@ -228,6 +228,7 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "bozuk": c.bozuk.load(Ordering::Relaxed),
         "son_satir": c.son_satir.lock().ok().and_then(|s| s.clone()),
         "bu_oturum_alarmlari": bu_oturum,
+        "beyaz_liste": c.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default(),
         "ozet_24s": ozet,
         "yeni_alarm": depo.yeni_alarm_sayisi().unwrap_or(0),
         "kaynaklar": {
