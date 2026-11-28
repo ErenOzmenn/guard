@@ -118,14 +118,19 @@ impl OlayDeposu {
             [],
             |s| s.get(0),
         )?;
+        // Mühürleme YALNIZCA bu göçle aynı işlemde yapılır. Sonradan hash'i NULL görülen kayıt
+        // bozulma sayılır (`zinciri_dogrula` "hash bilgisi eksik" der); her açılışta mühürleseydik
+        // kayıtları değiştirip hash'lerini silen biri guard'a zinciri yeniden onaylatabilirdi.
         if !hash_var {
-            baglanti.execute_batch(
+            let islem = baglanti.unchecked_transaction()?;
+            islem.execute_batch(
                 "ALTER TABLE alarmlar ADD COLUMN onceki_hash TEXT;
                  ALTER TABLE alarmlar ADD COLUMN hash TEXT;",
             )?;
+            eski_kayitlari_muhurle(&islem)?;
+            islem.commit()?;
         }
         let depo = OlayDeposu { baglanti };
-        depo.eski_kayitlari_muhurle()?;
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.
         // (Mühürlenmemiş bir kaydın hash'ini ilk kez yazmaya izin var: OLD.hash IS NOT NULL.)
@@ -140,43 +145,6 @@ impl OlayDeposu {
              BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;",
         )?;
         Ok(depo)
-    }
-
-    /// Hash'i olmayan (zincirden önceki sürümde yazılmış) kayıtları sırayla zincire ekler.
-    fn eski_kayitlari_muhurle(&self) -> rusqlite::Result<()> {
-        let mut sorgu = self.baglanti.prepare(
-            "SELECT id, tur, ip, zaman, aciklama FROM alarmlar WHERE hash IS NULL ORDER BY id",
-        )?;
-        let eskiler: Vec<(i64, String, String, String, String)> = sorgu
-            .query_map([], |s| Ok((s.get(0)?, s.get(1)?, s.get(2)?, s.get(3)?, s.get(4)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        if eskiler.is_empty() {
-            return Ok(());
-        }
-
-        let islem = self.baglanti.unchecked_transaction()?;
-        for (id, tur, ip, zaman, aciklama) in eskiler {
-            let onceki = self.son_hash_bul(id)?;
-            let hash = kayit_hash(&onceki, &tur, &ip, &zaman, &aciklama);
-            islem.execute(
-                "UPDATE alarmlar SET onceki_hash = ?1, hash = ?2 WHERE id = ?3",
-                params![onceki, hash, id],
-            )?;
-        }
-        islem.commit()
-    }
-
-    /// `id`'den önceki son mühürlü kaydın hash'i (yoksa başlangıç hash'i).
-    fn son_hash_bul(&self, id_den_once: i64) -> rusqlite::Result<String> {
-        let son: Option<String> = self
-            .baglanti
-            .query_row(
-                "SELECT hash FROM alarmlar WHERE id < ?1 AND hash IS NOT NULL ORDER BY id DESC LIMIT 1",
-                params![id_den_once],
-                |s| s.get(0),
-            )
-            .optional()?;
-        Ok(son.unwrap_or_else(baslangic_hash))
     }
 
     /// Bütün zinciri baştan sona doğrular.
@@ -303,6 +271,28 @@ impl OlayDeposu {
         self.baglanti
             .query_row("SELECT COUNT(*) FROM alarmlar", [], |satir| satir.get(0))
     }
+}
+
+/// Hash'i olmayan (zincirden önceki sürümde yazılmış) kayıtları sırayla zincire ekler.
+/// Yalnızca hash sütunlarını ekleyen şema göçünün işlemi içinde çağrılır.
+fn eski_kayitlari_muhurle(baglanti: &Connection) -> rusqlite::Result<()> {
+    let mut sorgu = baglanti.prepare(
+        "SELECT id, tur, ip, zaman, aciklama FROM alarmlar WHERE hash IS NULL ORDER BY id",
+    )?;
+    let eskiler: Vec<(i64, String, String, String, String)> = sorgu
+        .query_map([], |s| Ok((s.get(0)?, s.get(1)?, s.get(2)?, s.get(3)?, s.get(4)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let mut onceki = baslangic_hash();
+    for (id, tur, ip, zaman, aciklama) in eskiler {
+        let hash = kayit_hash(&onceki, &tur, &ip, &zaman, &aciklama);
+        baglanti.execute(
+            "UPDATE alarmlar SET onceki_hash = ?1, hash = ?2 WHERE id = ?3",
+            params![onceki, hash, id],
+        )?;
+        onceki = hash;
+    }
+    Ok(())
 }
 
 /// Depo aynı zamanda bir alarm kanalı: alarmlar konsola yazılırken buraya da kaydedilir.
@@ -469,6 +459,24 @@ mod testler {
         assert!(!rapor.saglam);
         assert_eq!(rapor.ilk_bozuk_id, Some(3));
         assert!(rapor.neden.unwrap().contains("zincir kopuk"));
+    }
+
+    #[test]
+    fn hash_silinen_kayit_yeniden_muhurlenmez() {
+        // Saldırgan 2. kaydı değiştirip 2 ve 3'ün hash'lerini NULL yapar; guard yeniden
+        // açıldığında bunları "eski kayıt" sanıp mühürlememeli.
+        let depo = uc_kayitli_depo();
+        tetikleyicileri_kaldir(&depo);
+        depo.baglanti
+            .execute_batch(
+                "UPDATE alarmlar SET ip = '192.0.2.200' WHERE id = 2;
+                 UPDATE alarmlar SET onceki_hash = NULL, hash = NULL WHERE id >= 2;",
+            )
+            .unwrap();
+        let depo = OlayDeposu::hazirla(depo.baglanti).unwrap();
+        let rapor = depo.zinciri_dogrula().unwrap();
+        assert!(!rapor.saglam, "{rapor:?}");
+        assert_eq!(rapor.ilk_bozuk_id, Some(2));
     }
 
     #[test]
