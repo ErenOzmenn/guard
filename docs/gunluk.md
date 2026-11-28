@@ -358,3 +358,18 @@ Kararlar:
 - Dedektör anahtarında kural içeriği var: dosya değişince ayar uygulanırken tarama dedektörü yeniden kurulur.
 Kabul: derlemeden kural ekleme testi (`/gizli-panel`, büyük/küçük harf duyarsız, yeni UA) ve geçersiz dosya
 testleri (9 durum). Davranış korundu: Faz 1 tohum 42 değerlendirme çıktısı 4.4 öncesiyle bayt bayt aynı.
+
+## Faz 6: Vitrin (2026-11-29)
+- **Tespit kataloğu** (`docs/tespit-katalogu.md`): 12 alarm türü + guard'ın kendi bütünlüğü; ATT&CK kimlikleri
+  attack.mitre.org'dan doğrulandı (content v20.1, 14 sayfa canlı, hiçbiri deprecated). Doğrudan karşılığı olmayan
+  IDOR için "karşılık yok (OWASP A01, CWE-639), en yakın T1190" yazıldı; TLS hijyeni ATT&CK tekniği değil.
+  Oturum dedektörü T1550.004'e (çalınan çerezin kullanımı) eşlendi; çalınmanın kendisi (T1539) görüş dışında.
+- **Tehdit modeli** (`docs/tehdit-modeli.md`): varlıklar, 5 saldırgan profili, guard'ın 11 saldırı yüzeyi,
+  uygulanmış önlemler ve kalan riskler; `SECURITY.md`.
+- **README**: Türkçe gövde + üstte ölçülmüş rakamlarla İngilizce özet (CV için); Mermaid mimari diyagramı
+  (tarayıcıda Mermaid 10.9.1 ile çizilip hatasız olduğu doğrulandı); kurulum, kullanım, demo, ölçümler, sınırlar,
+  "Tasarım kararları ve dersler" (8 madde, günlükten). fail2ban/CrowdSec/Wazuh ile nicel kıyas yapılmadığı
+  açıkça yazıldı. Demo GIF'i yok (ekran kaydı bu ortamda alınamadı).
+- **Özgeçmiş maddesi** (`docs/ozgecmis-maddesi.md`): yalnızca ölçülmüş rakamlar (90/100, 0 YP / 10 M, ~315 k
+  satır/sn) ve her birinin kaynağı; mülakatta söylenmesi gereken çekinceler.
+- **Lisans seçilmedi**: kullanıcıya soruldu (karar bekliyor); `LICENSE` eklenmedi.

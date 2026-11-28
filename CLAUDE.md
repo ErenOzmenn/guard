@@ -3,6 +3,10 @@
 Portföy yönetimi sitesinin yanında ayrı süreç olarak çalışan, Rust ile yazılmış güvenlik izleme servisi.
 Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm üretir. Önce sadece alarm; otomatik ban en sona.
 
+> **Güncel durum:** Proje `YOL_HARITASI.md`'deki otonom çalışma protokolüyle ilerliyor (aşağıdaki "Çalışma şekli"
+> bölümünün yerine geçer). Faz 0-4 ve 6 tamamlandı; kararlar `docs/gunluk.md`'de, ölçümler `docs/olcumler.md`'de,
+> genel bakış `README.md`'de. Aşağıdaki "Aşamalar" listesi Faz 0 öncesinin tarihçesidir.
+
 ## Çalışma şekli (öğrenme projesi)
 - Kullanıcı Rust öğreniyor. Her seferinde TEK küçük parça (bir dosya/fonksiyon) yaz, anlaşılmadan ilerleme.
 - Her parçayı Türkçe açıkla: ownership, borrowing (`&`, `&mut`), `Result`/`Option`, lifetime, trait, async "neden böyle".

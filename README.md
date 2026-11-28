@@ -1,0 +1,216 @@
+# portfoy-guard
+
+Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olarak çalışan, Rust ile yazılmış,
+**uygulama farkında** güvenlik izleme servisi. Erişim logunu ve sitenin veritabanını (salt-okunur) izler,
+şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
+Telegram'a gider.
+
+> **In short (EN):** An application-aware security monitor in Rust (~11k lines, 175 tests). It watches the
+> HTTP access log and the site's database read-only, and detects brute force, distributed credential
+> stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
+> a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
+> synthetic labelled data (5 seeds × 1M lines) the population-level detector caught **50/50 credential
+> stuffing and 40/50 password spraying episodes that per-IP rules missed entirely (0/100)**, with **0 false
+> positives in 10M lines**, at **~315k log lines/s** end-to-end (single run, Ryzen 5 7500F). Synthetic
+> results; real-traffic performance is unmeasured.
+
+## Neden
+
+Log tabanlı yaygın savunmalar çoğunlukla **IP başına** kurallarla çalışır ("bir IP 60 sn'de 5 kez hatalı
+giriş yaptıysa"). Bu, tek kaynaktan gelen kaba kuvveti yakalar ama:
+
+- yüzlerce IP'ye dağılmış, IP başına 1-2 deneme yapan **credential stuffing**'i,
+- saatlere yayılmış **password spraying**'i,
+- çalınmış bir **oturum çerezinin** başka makinede kullanılmasını,
+- giriş yapmış bir kullanıcının **başkasının kayıtlarını ID ile denemesini (IDOR)**
+
+görmez. portfoy-guard uygulamanın bağlamını kullanır: giriş ucunun **toplam** davranışı (popülasyon), oturum
+kimliğinin özeti, sitenin hesap olayları. (fail2ban / CrowdSec / Wazuh gibi araçlarla nicel karşılaştırma
+**yapılmadı**; fark yaklaşım düzeyinde anlatılmıştır.)
+
+## Mimari
+
+```mermaid
+flowchart LR
+  subgraph Kaynaklar
+    LOG["nginx erişim logu<br/>(takip, logrotate)"]
+    DB[("site.db<br/>salt-okunur")]
+    TLS["TLS hedefleri<br/>--tls-denetle"]
+  end
+  LOG -- "satır → parser → Olay::Log" --> ISL
+  DB -- "SiteDbKaynagi → Olay::Hesap" --> ISL
+  TLS -- "TlsKaynagi → Olay::Tls" --> ISL
+  ISL["Isleyici<br/>beyaz liste → dedektörler"]
+  ISL --> DED["brute force · popülasyon (dağıtık)<br/>injection · tarama (kurallar JSON)<br/>oturum (L5) · ID tarama · hesap riski · TLS (L6)"]
+  DED -- Alarm + kanıt --> KAN
+  subgraph KAN["Kanallar"]
+    K1[konsol]
+    K2[("olaylar.db<br/>hash zinciri")]
+    K3["panel<br/>127.0.0.1, girişli, SSE"]
+    K4[Telegram]
+  end
+  K2 -. "periyodik çapa" .-> CAPA[".capa dosyası /<br/>Telegram"]
+  AYAR["ayarlar.json<br/>(panelden canlı)"] -. watch .-> ISL
+```
+
+- Her gözlem ortak bir `Olay` tipine dönüşür; yeni bir kaynak eklemek için yalnızca bir `Kaynak` yazmak yeter
+  ([tasarim-olay.md](docs/tasarim-olay.md)).
+- Ayar değişince yalnızca ayarı değişen dedektör yeniden kurulur; diğerlerinin hafızası korunur.
+- Bütün dedektör yapıları bellek sınırlıdır (sahte IP / kullanıcı adı yağmuruyla şişirilemez).
+
+## Neler tespit edilir
+
+Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sınırlar):
+**[docs/tespit-katalogu.md](docs/tespit-katalogu.md)**
+
+| Alarm türü | Örnek |
+|---|---|
+| `brute_force` | Bir kaynaktan 60 sn'de 5 hatalı giriş (IPv6'da /64 tek kaynak) |
+| `dagitik_giris` | Çok IP'den az denemeli stuffing; tek IP'den yavaş ve ısrarlı deneme |
+| `sql_injection`, `xss` | Yolda (iki kez URL-çözülmüş) saldırı kalıpları |
+| `tarama`, `saldiri_araci`, `cok_404` | `/.env`, `/.git`, yedek dosyaları, sqlmap/nikto UA, 404 yağmuru |
+| `oturum_ele_gecirme` | Aynı oturum farklı makine + tarayıcıdan; çıkıştan sonra yeniden kullanım |
+| `id_tarama` | Kısa sürede çok sayıda farklı ve ardışık ID (IDOR) |
+| `hesap_riski` | Hatalı girişler → yeni IP'den giriş → şifre değişikliği → olağan dışı büyük işlem |
+| `tls_sertifika` | Sertifika süresi dolmuş/doluyor, ad uyuşmuyor |
+
+Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi eşik"): panelde "Neden?",
+`--acikla` ve replay çıktısında görünür.
+
+## Kurulum
+
+Gereksinim: Rust (stable, 2021 edition). Windows'ta geliştirildi; Linux'ta derlenmesi beklenir (CI dosyası
+her ikisi için hazır, henüz çalıştırılmadı).
+
+```powershell
+cargo build --release
+```
+
+Sırlar yalnızca `.env`'de (git'e girmez), örnek: `.env.example` (`TELEGRAM_BOT_TOKEN=`).
+
+## Kullanım
+
+```powershell
+# Servis + panel (http://127.0.0.1:8080; ilk açılışta panel şifresi terminale bir kez yazılır)
+portfoy-guard --panel
+
+# Panelsiz canlı takip / bir logu bir kez tara (olaylar.db'ye yazar)
+portfoy-guard --takip erisim.log
+portfoy-guard erisim.log
+
+# İnceleme modları: hiçbir kanala ve denetim kaydına yazmaz
+portfoy-guard --tekrar-oynat eski.log --ozet ozet.json     # replay
+portfoy-guard --acikla "erisim.log:8719"                    # bu satır neden alarm verdi?
+portfoy-guard --hesap-acikla ayse --site-db site.db         # kullanıcının risk etkenleri
+portfoy-guard --tls-denetle ornek.com:443                   # yalnızca kendi sunucuların
+
+# Denetim kaydı
+portfoy-guard --dogrula        # hash zinciri + çapalar (bozuksa çıkış kodu 1)
+portfoy-guard --capa-yaz       # zincirin şu anki halini çapa dosyasına ekle
+
+# Ölçüm
+loggen --satir 1000000 --tohum 42 --turler hepsi --cikti uretilen/access.log
+portfoy-guard --degerlendir uretilen/access.log uretilen/etiketler.csv
+cargo build --release --features olcum && portfoy-guard --benchmark uretilen/access.log
+```
+
+Ayarlar `ayarlar.json`'da (yoksa varsayılanlar); panelden değiştirilince yeniden başlatmadan uygulanır, her
+değer doğrulanır. Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
+
+## Demo
+
+Yanındaki `../portfoy-demo` (axum + SQLite) test hedefidir; oturum kimliğinin yalnızca özetini loglar.
+
+```powershell
+# 1) Demo siteyi ayrı bir klasörde, ayrı portta başlat (kendi demo verine dokunmaz)
+$env:PORTFOY_DEMO_PORT = "3100"; portfoy-demo
+
+# 2) Saldırı simülatörü (yalnızca http://127.0.0.1 kabul eder)
+saldiri_sim brute    --hedef http://127.0.0.1:3100
+saldiri_sim stuffing --hedef http://127.0.0.1:3100 --sure 600
+$env:SIM_SIFRE = "<README'deki demo şifresi>"; saldiri_sim oturum --hedef http://127.0.0.1:3100
+
+# 3) Guard'ın gördüğü
+portfoy-guard --tekrar-oynat logs/access.log
+```
+
+Demo sitede gerçek HTTP ile alınan sonuçlar: [olcumler.md](docs/olcumler.md) ("Faz 1", "Faz 3").
+(Ekran kaydı/GIF henüz yok.)
+
+## Ölçümler
+
+Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs/olcumler.md),
+[docs/kiyas.md](docs/kiyas.md). **Sentetik veri; gerçek trafikteki başarımı göstermez.**
+
+| | Sonuç |
+|---|---|
+| Credential stuffing (5 tohum, 50 bölüm) | per-IP kurallar **0/50**, + popülasyon dedektörü **50/50** |
+| Password spraying (50 bölüm) | per-IP **0/50**, + popülasyon **40/50** |
+| `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
+| İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-27 dk |
+| Hız (uçtan uca, 7 dedektör, kanalsız) | ~315 000 satır/sn (tek ölçüm, Ryzen 5 7500F) |
+| Hız (+ SQLite denetim kaydı) | ~170 000 satır/sn |
+| SQLi precision | 0.82-0.85 (masum `sleep (...)` aramaları; bilinen zayıflık) |
+
+![Tespit oranı](docs/kiyas.svg)
+
+## Sınırlar
+
+- Değerlendirme **döngüsel**: saldırı üreteci dedektörleri bilen kişi tarafından yazıldı. Bunu azaltmak için
+  eşikler yalnızca bir tohumda ayarlandı ve hiç bakılmamış tohumlar ayrıca raporlandı; yine de gerçek trafik
+  ölçümü yerine geçmez.
+- Sentetik normal trafikte dağıtık saldırıya benzeyen zor durumlar (toplu şifre unutma, kampanya) yalnızca
+  birim testlerinde var; **YP=0 gerçek trafik için bir iddia değildir**.
+- Log'da kullanıcı adı yok: çok düşük hızlı spraying ayırt edilemez.
+- İstek gövdesi (POST) görülmez; L3/L4 (port tarama) kapsam dışı.
+- Oturum dedektörü log'da oturum özeti alanı gerektirir; yanlış pozitif oranı ölçülmedi.
+- Hash çapası ancak saldırganın yazamadığı bir yerde saklanırsa koruma sağlar.
+- Otomatik engelleme yok (bilinçli: yalnızca alarm).
+- Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
+
+## Tasarım kararları ve dersler
+
+Kararların tamamı tarihleriyle [docs/gunluk.md](docs/gunluk.md)'de. Mülakatta anlatmaya değer olanlar:
+
+1. **IP başına değil, popülasyon düzeyinde düşünmek.** Dağıtık stuffing'i yakalayan, tek tek IP'lere değil giriş
+   ucunun toplamına bakmaktı: başarısız giriş sayısı (IP başına en çok 2 sayılarak), farklı IP sayısı, yeni IP
+   oranı, yeni IP'lerin başarı oranı ve öğrenilen bir baz çizgi.
+2. **Ölçüm tasarımı düzeltti.** İlk popülasyon dedektörü 10 stuffing bölümünün yalnızca 2'sini yakaladı. Ölçüm dört
+   kusur gösterdi: başarı oranını bütün girişler üzerinden hesaplamak (gündüz kapı hep kapalıydı), tek IP'nin
+   çok denemesinin "dağıtık" sayılması, alarm yağmuru ve **baz çizgi zehirlenmesi** (yavaş süren kampanya alarmdan
+   10 dk sonra "normal" diye öğreniliyordu). Her biri önce kırmızı testle yakalandı.
+3. **Kontrol setini korumak.** Eşikler yalnızca bir tohumda ayarlandı. Bir hata kontrol setinde bulununca, o
+   set artık "görülmemiş" sayılmadı ve hiç bakılmamış iki yeni tohum ayrıca raporlandı.
+4. **Değerlendirme yöntemi de bir tasarım konusu.** Tek kaynağı olmayan bir alarmı tetikleyen satır, kampanyanın
+   değil o an gelen normal bir kullanıcının satırı olabilir; bu alarmlar zamana göre eşlendi.
+5. **En tehlikeli durumu kural dışı bırakmamak.** IDOR'da yalnızca "çok 403/404" kuralı, sitenin gerçekten açık
+   olduğu (200 döndüğü) durumu kaçırırdı; ardışık ID kuralı eklendi.
+6. **Gözcünün kendisi de hedef.** Kendi kodumuzu saldırgan gözüyle inceleme bir Yüksek (sahte kullanıcı adlarıyla
+   sınırsız bellek) ve beş Orta bulgu çıkardı (giriş kilidinde yarış durumu, terminal kaçış dizisi, bozuk satırla
+   izlemenin durması, hash'i silinen kaydın yeniden mühürlenmesi...). Hepsi testle kapatıldı.
+7. **Hash zinciri tek başına yetmez.** Dosyaya yazabilen biri zinciri sondan kısaltabilir ya da yeniden
+   hesaplayabilir; zincirin durumu dışarıya çapalandı.
+8. **Ölçümde dürüstlük.** Recall'un 1.000 çıkması başarı değil döngüsellikti; bir ara eski binary ile alınan kıyas
+   fark edilip baştan alındı; hız kaybı (%13) nedeniyle birlikte yazıldı.
+
+## Proje yapısı
+
+```
+src/
+  main.rs, config.rs          giriş noktası, komut satırı
+  olay.rs, isleyici.rs        ortak olay tipi, kaynaklar, tek işleme yolu
+  detectors/                  bruteforce, populasyon, injection, tarama, oturum, id_tarama, hesap
+  kurallar.rs                 tarama kuralları (JSON)
+  storage.rs, capa.rs         hash zincirli denetim kaydı, çapa
+  panel.rs, giris.rs          yerel panel ve girişi
+  telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
+  olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain
+  bin/loggen.rs, bin/saldiri_sim.rs   etiketli log üreteci, yerel saldırı simülatörü
+docs/                         tasarım, ölçümler, inceleme, tehdit modeli, katalog, günlük
+scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo deny
+```
+
+## Güvenlik ve lisans
+
+- Açık bildirme: [SECURITY.md](SECURITY.md).
+- Lisans: **henüz seçilmedi** (karar depo sahibinde).
