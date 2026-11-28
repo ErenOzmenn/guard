@@ -7,6 +7,7 @@ use crate::alert::AlarmKanali;
 use crate::ayarlar::Ayarlar;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::bruteforce::BruteForceDedektoru;
+use crate::detectors::id_tarama::IdTaramaDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
 use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
@@ -98,6 +99,9 @@ pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
     }
     if a.oturum.aktif {
         liste.push(Box::new(OturumDedektoru::new(a.oturum.clone())));
+    }
+    if a.id_tarama.aktif {
+        liste.push(Box::new(IdTaramaDedektoru::new(a.id_tarama.clone())));
     }
     liste
 }

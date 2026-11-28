@@ -157,3 +157,19 @@ Ayrıntı ve tekrarlama komutları: [kiyas.md](kiyas.md), [kiyas.csv](kiyas.csv)
 
 Faz 0'daki uçtan uca 374 256 satır/sn ile kıyas: ~%3 yavaşlama (farklı veri dosyası; tek ölçüm, gürültü payı
 ölçülmedi).
+
+## Faz 3: oturum ve ID tarama (demo site, gerçek HTTP, 2026-11-28)
+
+Geçici demo örneği (127.0.0.1:3101, boş veritabanı, README'deki `demo` test hesabı; şifre yalnızca
+`SIM_SIFRE` ortam değişkeninde). Log oturum özeti alanlı (`"oturum=<16 hex>"`); logda 64 hex'lik ham kimlik yok
+(kontrol edildi).
+
+| Senaryo adımı | Beklenen | Sonuç |
+|---|---|---|
+| Kurban gezinir (3×), sonra ağ değiştirir (aynı tarayıcı, 198.51.100.77) | alarm yok | alarm yok |
+| Saldırgan çalınan çerezle (203.0.113.66, curl) | `oturum_ele_gecirme` | alarm (demo 200 döndü) |
+| Kurban çıkış yapar, saldırgan yeniden dener | `oturum_ele_gecirme` | alarm (demo 401 döndü) |
+| Saldırgan kendi hesabıyla `/islemler?id=1..40` (38× 404) | `id_tarama` | alarm, 20. ID'de (+ `cok_404`) |
+
+Yanlış pozitif (sentetik, 5 tohum × 1 M satır, tohum başına ~50 000 rastgele `/islemler?id=` isteği):
+`id_tarama` 0. Oturum dedektörü için sentetik veride oturum alanı yok; FP ölçümü yapılamadı (sınır).

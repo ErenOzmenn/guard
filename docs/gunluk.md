@@ -251,3 +251,23 @@ Kararlar:
 Doğrulama: 7 birim testi; demo sitede (geçici örnek, 127.0.0.1:3101) senaryo: meşru ağ geçişi → alarm yok,
 çalınan çerez (curl, 203.0.113.66) → alarm, çıkıştan sonra deneme (demo 401 döndü) → alarm. 8 satır, 2 alarm,
 yanlış alarm yok. Gözlem: demo site çalınan çerezle isteğe 200 döndü (oturum IP'ye bağlı değil; yaygın).
+
+### 3.3 IDOR / ID tarama dedektörü
+Plan: `src/detectors/id_tarama.rs`; kaynak = oturum özeti varsa oturum, yoksa `ip_anahtari`; sayısal ID
+sorgu parametreleri (`param_adlari`, varsayılan `id`); uç nokta başına değerlendirme.
+Kararlar:
+- **Kural:** pencerede (300 sn) ≥ 20 farklı ID VE (red oranı ≥ %50 YA DA ardışık ID oranı ≥ %80).
+  Yol haritası "yüksek 403/404" diyordu; yalnızca ona bakmak, sitenin gerçekten IDOR'a açık olduğu (200
+  döndüğü) en tehlikeli durumu kaçırırdı. Ardışıklık kuralı bunu yakalar (testli: hepsi 200, sıralı → alarm).
+- **Kaynak oturum:** aynı NAT arkasındaki iki kullanıcı karışmaz (testli); oturum yoksa IP / /64.
+- Sayısal olmayan, 18 haneden uzun ya da kodlanmış operatör içeren değerler ID sayılmaz (taşma ve sahte
+  eşleşme yok); SQLi denemeleri (`id=1' OR ...`) bu dedektörü değil injection'ı tetikler.
+- Bellek: kaynak başına 512 istek, en fazla 50 000 kaynak.
+Doğrulama: 6 birim testi. Yanlış pozitif: 5 tohum Faz 1 verisinde (tohum başına ~50 000 `/islemler?id=`
+isteği, rastgele ID, 200) **0 alarm**; aynı veride `oturum_ele_gecirme` de 0 (sentetik logda oturum alanı yok:
+anlamlı bir FP ölçümü değil). Demo site (127.0.0.1:3101): demo hesabıyla 40 sıralı ID (38× 404) → 1
+`id_tarama` alarmı (20. ID'de, %90 red, %100 ardışık) + 1 `cok_404` (aynı istekler 404 yağmuru; korelasyon
+Faz 5.3'ün işi).
+Süreç notu: simülasyon çıktısı `Select-Object -First` ile kesilince alt süreçler borusu kapandığı için
+takıldı; görev durduruldu, 3101'de kalan geçici demo süreci kapatıldı, senaryo çıktı dosyaya yazılarak yeniden
+çalıştırıldı.

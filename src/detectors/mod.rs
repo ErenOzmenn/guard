@@ -2,6 +2,7 @@
 
 pub mod bruteforce;
 pub mod hesap;
+pub mod id_tarama;
 pub mod injection;
 pub mod oturum;
 pub mod populasyon;

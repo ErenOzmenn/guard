@@ -293,6 +293,19 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "ID tarama (IDOR)",
+    aciklama: "Aynı kaynak (oturum ya da IP) kısa sürede çok sayıda farklı ID isterse ve ya çoğu reddedilirse ya da ID'ler ardışıksa alarm. Ardışıklık kuralı, site açığa sahip olup 200 döndürse bile çalışır.",
+    alanlar: [
+      { yol: "id_tarama.aktif", ad: "Açık", tip: "onay" },
+      { yol: "id_tarama.pencere_sn", ad: "Pencere (sn)", tip: "sayi", min: 10, max: 86400 },
+      { yol: "id_tarama.esik_farkli_id", ad: "En az farklı ID", tip: "sayi", min: 2, max: 100000 },
+      { yol: "id_tarama.min_hata_orani", ad: "En az red oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05, yardim: "401/403/404 oranı." },
+      { yol: "id_tarama.min_sirali_oran", ad: "En az ardışık ID oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05 },
+      { yol: "id_tarama.param_adlari", ad: "ID parametreleri", tip: "liste", genis: true, yardim: "Virgülle ayrılmış sorgu parametresi adları. Örn. id, islem_id" },
+      { yol: "id_tarama.tekrar_dk", ad: "Tekrar alarm aralığı (dk)", tip: "sayi", min: 0, max: 1440 },
+    ],
+  },
+  {
     baslik: "Beyaz liste",    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Genel sekmesinde görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
     alanlar: [
       { yol: "beyaz_liste.ipler", ad: "IP / CIDR", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. 192.0.2.10, 198.51.100.0/24, 2001:db8::/32" },

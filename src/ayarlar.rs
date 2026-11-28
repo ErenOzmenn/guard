@@ -18,6 +18,7 @@ pub struct Ayarlar {
     pub populasyon: PopulasyonAyarlari,
     pub beyaz_liste: BeyazListeAyarlari,
     pub oturum: OturumAyarlari,
+    pub id_tarama: IdTaramaAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
@@ -142,6 +143,38 @@ impl Default for OturumAyarlari {
                 String::from("/logout"),
                 String::from("/api/logout"),
             ],
+            tekrar_dk: 30,
+        }
+    }
+}
+
+/// IDOR / ID tarama dedektörü.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IdTaramaAyarlari {
+    pub aktif: bool,
+    /// Bu kadar saniyelik pencerede...
+    pub pencere_sn: i64,
+    /// ...en az bu kadar farklı ID istenirse ve aşağıdakilerden biri sağlanırsa alarm.
+    pub esik_farkli_id: usize,
+    /// 401/403/404 oranı en az bu kadar (sunucu reddediyor: başkasının kaydını deniyor)...
+    pub min_hata_orani: f64,
+    /// ...ya da ID'lerin en az bu oranı ardışık (+1) (sunucu reddetmese bile, ör. gerçek IDOR açığı).
+    pub min_sirali_oran: f64,
+    /// ID sayılan sorgu parametreleri (sayısal değer).
+    pub param_adlari: Vec<String>,
+    pub tekrar_dk: i64,
+}
+
+impl Default for IdTaramaAyarlari {
+    fn default() -> Self {
+        IdTaramaAyarlari {
+            aktif: true,
+            pencere_sn: 300,
+            esik_farkli_id: 20,
+            min_hata_orani: 0.5,
+            min_sirali_oran: 0.8,
+            param_adlari: vec![String::from("id")],
             tekrar_dk: 30,
         }
     }
@@ -369,6 +402,28 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        let i = &self.id_tarama;
+        if !(10..=86_400).contains(&i.pencere_sn) || !(2..=100_000).contains(&i.esik_farkli_id) {
+            h.push("ID tarama penceresi 10-86400 sn, eşik 2-100000 olmalı.".to_string());
+        }
+        if [i.min_hata_orani, i.min_sirali_oran]
+            .iter()
+            .any(|o| !o.is_finite() || !(0.0..=1.0).contains(o))
+        {
+            h.push("ID tarama oranları 0-1 arasında olmalı.".to_string());
+        }
+        if i.param_adlari.is_empty()
+            || i.param_adlari.len() > 20
+            || i.param_adlari
+                .iter()
+                .any(|p| p.is_empty() || p.len() > 50 || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        {
+            h.push("ID parametre adları 1-20 adet, harf/rakam/_ olmalı.".to_string());
+        }
+        if !(0..=1440).contains(&i.tekrar_dk) {
+            h.push("ID tarama tekrar aralığı 0-1440 dk olmalı.".to_string());
+        }
+
         let o = &self.oturum;
         if !(1..=1440).contains(&o.pencere_dk) || !(0..=1440).contains(&o.tekrar_dk) {
             h.push("Oturum penceresi 1-1440 dk, tekrar aralığı 0-1440 dk olmalı.".to_string());
@@ -535,6 +590,16 @@ mod testler {
         let mut a = Ayarlar::default();
         a.populasyon.yavas_esik = 0; // kural kapalı: geçerli
         assert!(a.dogrula().is_ok());
+    }
+
+    #[test]
+    fn id_tarama_dogrulamasi() {
+        let mut a = Ayarlar::default();
+        a.id_tarama.param_adlari = vec![String::from("id;drop")];
+        assert!(a.dogrula().is_err());
+        let mut a = Ayarlar::default();
+        a.id_tarama.min_sirali_oran = 1.5;
+        assert!(a.dogrula().is_err());
     }
 
     #[test]
