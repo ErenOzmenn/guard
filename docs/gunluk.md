@@ -94,5 +94,22 @@ Sonuçlar ve beklenmeyenler (`docs/olcumler.md`):
 - Alarm yorgunluğu: 50 SQLi bölümü ~560 alarm. brute_force/cok_404 uzun bölümlerde yeniden alarm.
 - Uçtan uca işlem, parse + dedektör toplamından ~1 µs/satır yavaş (şüphe: her satırda `Local::now()`
   biçimlendirme; profil çıkarılmadı). SQLite: alarm başına ~2.4 ms.
-- Plan etkisi: yukarıdaki üç bulgu (SQLi `sleep` kuralı, alarm tekrarı, satır başı zaman damgası) Faz 2
+- Plan etkisi (Faz 0): yukarıdaki üç bulgu (SQLi `sleep` kuralı, alarm tekrarı, satır başı zaman damgası) Faz 2
   (explain/whitelist) ve sonrası için aday; Faz 0 kapsamında düzeltilmedi.
+
+### 1.1 Saldırı simülatörü
+Plan: `src/bin/saldiri_sim.rs`; üç senaryo (brute, spray, stuffing), yalnızca 127.0.0.1, XFF ile belgeleme
+IP'leri, hız ve toplam sınır, `senaryo-<ad>.json` özeti.
+Kararlar:
+- **Hedef doğrulama iki katlı:** ayrıştırılmış host `127.0.0.1` VE yazılı adres `http://127.0.0.1` ile
+  başlamalı (ayrıştırıcı `http://2130706433`'ü de 127.0.0.1'e çeviriyor; testte yakalandı). localhost, ::1,
+  https, kullanıcı bilgisi, yol reddedilir. Yönlendirme izlenmez, sistem proxy'si kullanılmaz.
+- **Kullanıcının demo verisi korunur:** demo siteye isteğe bağlı `PORTFOY_DEMO_PORT` eklendi (portfoy-demo
+  `7e45cb8`); simülasyon geçici klasörde, boş veritabanıyla açılan ikinci örneğe (127.0.0.1:3100) karşı
+  çalışır. Şifre listesinde demo şifreleri yok: başarılı giriş/oturum oluşmaz (302 görülürse uyarı).
+- **IP'ler:** 203.0.113.1-254, fazlası her biri ayrı /64 olan `2001:db8::/32` (RFC 3849 belgeleme bloğu).
+  Senaryolar ayrık IP aralıkları kullanır (brute 10, spray 21-25, stuffing 101+) → aynı logda ayrılabilir.
+- Varsayılanlar: brute 30 deneme/60 sn/1 IP; spray 2 şifre x 30 hesap, 5 IP, 900 sn (IP başına 12 deneme,
+  dakikada <1); stuffing 300 IP, IP başına 1-2, 181 farklı hesap (3'ü gerçek), 1800 sn, hepsi aynı tarayıcı UA.
+- Plan tohumla belirlenir (üretecin SplitMix64'ü paylaşılıyor). `--kuru` istek göndermeden planı özetler.
+- Demo sitede önceden var olan bir clippy uyarısı (`manual_range_contains`) var; kapsam dışı, dokunulmadı.
