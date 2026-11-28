@@ -1,0 +1,574 @@
+//! Ölçüm modları (Faz 0.4).
+//!
+//! - `--benchmark LOG`: okuma, parse, dedektör başına ve uçtan uca hız; `olcum` özelliğiyle
+//!   derlenmişse aşama başına ek tepe heap belleği.
+//! - `--degerlendir LOG ETIKETLER`: üretecin etiketlerine göre alarm türü başına doğruluk
+//!   (precision), bölüm düzeyinde tespit oranı (recall), yanlış pozitif ve tespit gecikmesi.
+//!
+//! Çıktılar Markdown tablosu olarak yazılır; `docs/olcumler.md`'ye doğrudan alınabilir.
+
+use crate::ayarlar::Ayarlar;
+use crate::isleyici::{dedektorleri_kur, Isleyici};
+use crate::parser::{LogKaydi, Parser};
+use crate::storage::OlayDeposu;
+use chrono::{DateTime, FixedOffset};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+#[cfg(feature = "olcum")]
+#[global_allocator]
+static BELLEK: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
+/// Hız ölçümlerinde tekrar sayısı; ortanca (medyan) raporlanır.
+const TEKRAR: usize = 3;
+
+/// Log alarmı üretebilen türler (hesap_riski site veritabanından gelir, logdan değil).
+const LOG_ALARM_TURLERI: [&str; 6] = [
+    "brute_force",
+    "sql_injection",
+    "xss",
+    "tarama",
+    "cok_404",
+    "saldiri_araci",
+];
+
+// ---------------------------------------------------------------------------------------------
+// Bellek (yalnızca `--features olcum` ile)
+
+fn bellek_simdi() -> Option<usize> {
+    #[cfg(feature = "olcum")]
+    {
+        Some(BELLEK.current_usage())
+    }
+    #[cfg(not(feature = "olcum"))]
+    {
+        None
+    }
+}
+
+fn bellek_tepe_sifirla() {
+    #[cfg(feature = "olcum")]
+    BELLEK.reset_peak_usage();
+}
+
+fn bellek_tepe() -> Option<usize> {
+    #[cfg(feature = "olcum")]
+    {
+        Some(BELLEK.peak_usage())
+    }
+    #[cfg(not(feature = "olcum"))]
+    {
+        None
+    }
+}
+
+/// Bir aşamanın ölçüm sonucu.
+struct Olcum {
+    sure: Duration,
+    /// Aşama başındaki kullanıma göre ek tepe heap (bayt).
+    ek_bellek: Option<usize>,
+}
+
+/// `f`'i TEKRAR kez çalıştırır; ortanca süreyi ve en büyük ek tepe belleği döner.
+/// `hazirla` her tekrardan önce süre dışında çalışır (ör. dedektörü sıfırdan kurmak).
+fn olc<H, F, T>(mut hazirla: H, mut f: F) -> Olcum
+where
+    H: FnMut() -> T,
+    F: FnMut(T),
+{
+    let mut sureler = Vec::with_capacity(TEKRAR);
+    let mut ek: Option<usize> = None;
+    for _ in 0..TEKRAR {
+        let girdi = hazirla();
+        let taban = bellek_simdi();
+        bellek_tepe_sifirla();
+        let baslama = Instant::now();
+        f(girdi);
+        sureler.push(baslama.elapsed());
+        if let (Some(taban), Some(tepe)) = (taban, bellek_tepe()) {
+            let fark = tepe.saturating_sub(taban);
+            ek = Some(ek.map_or(fark, |e| e.max(fark)));
+        }
+    }
+    sureler.sort();
+    Olcum {
+        sure: sureler.get(TEKRAR / 2).copied().unwrap_or_default(),
+        ek_bellek: ek,
+    }
+}
+
+/// Dosyanın satırları (geçersiz UTF-8 bozuk karakterle değiştirilir, satır sonları atılır).
+fn satirlari_oku(yol: &Path) -> std::io::Result<Vec<String>> {
+    let mut okuyucu = BufReader::new(File::open(yol)?);
+    let mut tampon = Vec::new();
+    let mut satirlar = Vec::new();
+    while okuyucu.read_until(b'\n', &mut tampon)? > 0 {
+        satirlar.push(
+            String::from_utf8_lossy(&tampon)
+                .trim_end_matches(['\r', '\n'])
+                .to_string(),
+        );
+        tampon.clear();
+    }
+    Ok(satirlar)
+}
+
+fn hiz_satiri(ad: &str, satir: usize, o: &Olcum, alarm: Option<usize>) {
+    let sn = o.sure.as_secs_f64();
+    let satir_sn = if sn > 0.0 { satir as f64 / sn } else { 0.0 };
+    let ns = if satir > 0 {
+        o.sure.as_nanos() as f64 / satir as f64
+    } else {
+        0.0
+    };
+    let bellek = o
+        .ek_bellek
+        .map(|b| format!("{:.1}", b as f64 / (1024.0 * 1024.0)))
+        .unwrap_or_else(|| String::from("-"));
+    let alarm = alarm.map(|a| a.to_string()).unwrap_or_else(|| String::from("-"));
+    println!("| {ad} | {sn:.3} | {satir_sn:.0} | {ns:.0} | {bellek} | {alarm} |");
+}
+
+// ---------------------------------------------------------------------------------------------
+// --benchmark
+
+/// `--benchmark LOG`: hız ve bellek ölçümü. Kanallara (konsol, Telegram) hiçbir şey gönderilmez.
+pub fn benchmark(log: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<(), String> {
+    let hata = |h: std::io::Error| format!("{}: {h}", log.display());
+    let boyut = fs::metadata(log).map_err(hata)?.len();
+
+    let baslama = Instant::now();
+    let satirlar = satirlari_oku(log).map_err(hata)?;
+    let okuma = baslama.elapsed();
+
+    println!("## Benchmark: {}", log.display());
+    println!();
+    println!(
+        "- Satır: {}, boyut: {:.1} MB",
+        satirlar.len(),
+        boyut as f64 / (1024.0 * 1024.0)
+    );
+    println!("- Ayarlar: {ayar_kaynagi}");
+    println!(
+        "- Derleme: {}",
+        if cfg!(debug_assertions) {
+            "debug (ölçüm için --release kullanın)"
+        } else {
+            "release"
+        }
+    );
+    println!(
+        "- Bellek ölçümü: {}",
+        if cfg!(feature = "olcum") {
+            "açık (aşama başına ek tepe heap)"
+        } else {
+            "kapalı (--features olcum)"
+        }
+    );
+    println!("- Her satır {TEKRAR} tekrarın ortancası; SQLite satırı tek çalıştırma.");
+    println!(
+        "- Dosyadan okuma (bir kez, işletim sistemi önbelleği etkiler): {:.3} sn",
+        okuma.as_secs_f64()
+    );
+    println!();
+    println!("| Aşama | Süre (sn) | Satır/sn | ns/satır | Ek tepe heap (MB) | Alarm |");
+    println!("|---|---:|---:|---:|---:|---:|");
+
+    let n = satirlar.len();
+    let parser = Parser::new();
+    let o = olc(
+        || (),
+        |_| {
+            let mut gecerli = 0usize;
+            for s in &satirlar {
+                if parser.parse(s).is_ok() {
+                    gecerli += 1;
+                }
+            }
+            std::hint::black_box(gecerli);
+        },
+    );
+    hiz_satiri("parse", n, &o, None);
+
+    // Dedektörler parse edilmiş kayıtlar üzerinde tek tek.
+    let kayitlar: Vec<LogKaydi> = satirlar.iter().filter_map(|s| parser.parse(s).ok()).collect();
+    let dedektor_sayisi = dedektorleri_kur(ayarlar).len();
+    for i in 0..dedektor_sayisi {
+        let ad = dedektorleri_kur(ayarlar).get(i).map(|d| d.ad()).unwrap_or("?");
+        let mut alarm = 0usize;
+        let o = olc(
+            || dedektorleri_kur(ayarlar).into_iter().nth(i),
+            |dedektor| {
+                alarm = 0;
+                if let Some(mut d) = dedektor {
+                    for k in &kayitlar {
+                        if d.isle(k).is_some() {
+                            alarm += 1;
+                        }
+                    }
+                }
+            },
+        );
+        hiz_satiri(&format!("dedektör: {ad}"), kayitlar.len(), &o, Some(alarm));
+    }
+    drop(kayitlar);
+
+    // Uçtan uca: satır -> parse -> bütün dedektörler (kanalsız).
+    let mut alarm = 0usize;
+    let o = olc(
+        || Isleyici::new(ayarlar, Vec::new()),
+        |mut isleyici| {
+            for s in &satirlar {
+                isleyici.satir_isle(s);
+            }
+            alarm = isleyici
+                .durum
+                .alarm_sayilari
+                .lock()
+                .map(|m| m.values().sum::<u64>() as usize)
+                .unwrap_or(0);
+        },
+    );
+    hiz_satiri("uçtan uca (kanalsız)", n, &o, Some(alarm));
+
+    // Uçtan uca + alarmları SQLite denetim kaydına yazma (geçici dosya).
+    let db = std::env::temp_dir().join(format!("pg-benchmark-{}.db", std::process::id()));
+    let _ = fs::remove_file(&db);
+    let depo = OlayDeposu::ac(&db).map_err(|h| format!("geçici veritabanı: {h}"))?;
+    let mut isleyici = Isleyici::new(ayarlar, vec![Box::new(depo)]);
+    let taban = bellek_simdi();
+    bellek_tepe_sifirla();
+    let baslama = Instant::now();
+    for s in &satirlar {
+        isleyici.satir_isle(s);
+    }
+    let sure = baslama.elapsed();
+    let ek_bellek = taban.zip(bellek_tepe()).map(|(t, p)| p.saturating_sub(t));
+    let kayitli = OlayDeposu::ac(&db).and_then(|d| d.alarm_sayisi()).unwrap_or(-1);
+    drop(isleyici);
+    let _ = fs::remove_file(&db);
+    hiz_satiri(
+        "uçtan uca + SQLite kayıt",
+        n,
+        &Olcum { sure, ek_bellek },
+        usize::try_from(kayitli).ok(),
+    );
+    println!();
+    println!("Not: SQLite satırındaki alarm sayısı veritabanına yazılan (tekrarları atılmış) kayıt sayısıdır.");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// --degerlendir
+
+/// etiketler.csv'den bir satır.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EtiketSatiri {
+    pub saldiri: bool,
+    pub tur: String,
+    pub bolum: u32,
+    pub not: String,
+}
+
+/// etiketler.csv'yi okur. Biçim: `satir,etiket,tur,bolum,ip,not` (ilk satır başlık).
+/// Satır numaraları 1'den başlayıp sırayla artmalı.
+pub fn etiketleri_oku(metin: &str) -> Result<Vec<EtiketSatiri>, String> {
+    let mut sonuc = Vec::new();
+    for (i, satir) in metin.lines().enumerate().skip(1) {
+        if satir.trim().is_empty() {
+            continue;
+        }
+        let alanlar: Vec<&str> = satir.split(',').collect();
+        let [no, etiket, tur, bolum, _ip, not] = alanlar.as_slice() else {
+            return Err(format!("etiket satırı {}: 6 alan bekleniyordu", i + 1));
+        };
+        let no: usize = no
+            .parse()
+            .map_err(|_| format!("etiket satırı {}: geçersiz satır no", i + 1))?;
+        if no != sonuc.len() + 1 {
+            return Err(format!(
+                "etiket satırı {}: satır no {} beklenirken {no}",
+                i + 1,
+                sonuc.len() + 1
+            ));
+        }
+        let saldiri = match *etiket {
+            "saldiri" => true,
+            "normal" => false,
+            diger => return Err(format!("etiket satırı {}: bilinmeyen etiket {diger:?}", i + 1)),
+        };
+        let bolum: u32 = bolum
+            .parse()
+            .map_err(|_| format!("etiket satırı {}: geçersiz bölüm", i + 1))?;
+        if saldiri != (bolum > 0) {
+            return Err(format!("etiket satırı {}: etiket ile bölüm uyuşmuyor", i + 1));
+        }
+        sonuc.push(EtiketSatiri {
+            saldiri,
+            tur: tur.to_string(),
+            bolum,
+            not: not.to_string(),
+        });
+    }
+    Ok(sonuc)
+}
+
+/// Bir saldırı bölümünün değerlendirmesi.
+#[derive(Debug, Default)]
+struct Bolum {
+    tur: String,
+    ilk_zaman: Option<DateTime<FixedOffset>>,
+    /// Alarm türü -> o türden ilk alarmın zamanı.
+    ilk_alarmlar: BTreeMap<&'static str, DateTime<FixedOffset>>,
+}
+
+/// Bir alarm türünün sayaçları.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct TurSonucu {
+    pub alarm: u64,
+    /// Saldırı satırının tetiklediği alarmlar (kaynak doğru).
+    pub dogru_kaynak: u64,
+    /// Normal satırın tetiklediği alarmlar.
+    pub yanlis_pozitif: u64,
+    pub yp_ipler: usize,
+    /// Bu türden saldırı bölümü sayısı ve bu türden alarmla yakalananlar.
+    pub bolum: u64,
+    pub yakalanan: u64,
+    /// Herhangi bir türden alarmla yakalananlar.
+    pub herhangi_alarmla: u64,
+    /// Bölüm başlangıcından ilk doğru tür alarma kadar geçen sürelerin ortancası (sn).
+    pub gecikme_ortanca_sn: Option<i64>,
+}
+
+/// Değerlendirme sonucu (test edilebilir olsun diye yazdırmadan ayrı).
+#[derive(Debug, Default)]
+pub struct Degerlendirme {
+    pub satir: u64,
+    pub bozuk: u64,
+    pub normal_satir: u64,
+    pub turler: BTreeMap<&'static str, TurSonucu>,
+    /// Yanlış pozitiflerin normal satır notuna göre dağılımı ("" = sıradan normal).
+    pub yp_notlar: BTreeMap<String, u64>,
+}
+
+/// Logu dedektörlerden geçirip etiketlerle karşılaştırır.
+pub fn degerlendir_hesapla(
+    satirlar: &[String],
+    etiketler: &[EtiketSatiri],
+    ayarlar: &Ayarlar,
+) -> Result<Degerlendirme, String> {
+    if satirlar.len() != etiketler.len() {
+        return Err(format!(
+            "log {} satır, etiket dosyası {} satır: uyuşmuyor",
+            satirlar.len(),
+            etiketler.len()
+        ));
+    }
+    let parser = Parser::new();
+    let mut dedektorler = dedektorleri_kur(ayarlar);
+    let mut d = Degerlendirme::default();
+    let mut bolumler: HashMap<u32, Bolum> = HashMap::new();
+    let mut yp_ipler: HashMap<&'static str, HashSet<String>> = HashMap::new();
+
+    for (satir, etiket) in satirlar.iter().zip(etiketler) {
+        d.satir += 1;
+        if !etiket.saldiri {
+            d.normal_satir += 1;
+        }
+        let kayit = match parser.parse(satir) {
+            Ok(k) => k,
+            Err(_) => {
+                d.bozuk += 1;
+                continue;
+            }
+        };
+        if etiket.saldiri {
+            let b = bolumler.entry(etiket.bolum).or_default();
+            b.tur.clone_from(&etiket.tur);
+            b.ilk_zaman = Some(b.ilk_zaman.map_or(kayit.zaman, |z| z.min(kayit.zaman)));
+        }
+        for dedektor in dedektorler.iter_mut() {
+            let Some(alarm) = dedektor.isle(&kayit) else { continue };
+            let t = d.turler.entry(alarm.tur).or_default();
+            t.alarm += 1;
+            if etiket.saldiri {
+                t.dogru_kaynak += 1;
+                if let Some(b) = bolumler.get_mut(&etiket.bolum) {
+                    b.ilk_alarmlar.entry(alarm.tur).or_insert(alarm.zaman);
+                }
+            } else {
+                t.yanlis_pozitif += 1;
+                yp_ipler.entry(alarm.tur).or_default().insert(alarm.ip.clone());
+                *d.yp_notlar.entry(etiket.not.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    for tur in LOG_ALARM_TURLERI {
+        let t = d.turler.entry(tur).or_default();
+        t.yp_ipler = yp_ipler.get(tur).map_or(0, |s| s.len());
+        let mut gecikmeler = Vec::new();
+        for b in bolumler.values().filter(|b| b.tur == tur) {
+            t.bolum += 1;
+            if !b.ilk_alarmlar.is_empty() {
+                t.herhangi_alarmla += 1;
+            }
+            if let (Some(ilk), Some(alarm)) = (b.ilk_zaman, b.ilk_alarmlar.get(tur)) {
+                t.yakalanan += 1;
+                gecikmeler.push((*alarm - ilk).num_seconds());
+            }
+        }
+        gecikmeler.sort();
+        t.gecikme_ortanca_sn = gecikmeler.get(gecikmeler.len() / 2).copied();
+    }
+    Ok(d)
+}
+
+fn oran(pay: u64, payda: u64) -> String {
+    if payda == 0 {
+        String::from("-")
+    } else {
+        format!("{:.3}", pay as f64 / payda as f64)
+    }
+}
+
+/// `--degerlendir LOG ETIKETLER`: sonucu Markdown tablosu olarak yazar.
+pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<(), String> {
+    let satirlar = satirlari_oku(log).map_err(|h| format!("{}: {h}", log.display()))?;
+    let metin = fs::read_to_string(etiket_yolu).map_err(|h| format!("{}: {h}", etiket_yolu.display()))?;
+    let etiketler = etiketleri_oku(&metin)?;
+    let d = degerlendir_hesapla(&satirlar, &etiketler, ayarlar)?;
+
+    println!("## Değerlendirme: {}", log.display());
+    println!();
+    println!("- Satır: {} (normal {}, bozuk {})", d.satir, d.normal_satir, d.bozuk);
+    println!("- Ayarlar: {ayar_kaynagi}");
+    println!("- Precision: alarmı tetikleyen satırın saldırı satırı olma oranı (tür fark etmeksizin).");
+    println!("- Recall: o türden bölümlerin, o türden en az bir alarm alan oranı. \"Herhangi\": her tür alarm.");
+    println!("- YP/100k: 100 000 normal satır başına yanlış pozitif alarm.");
+    println!();
+    println!("| Alarm türü | Alarm | Precision | YP | YP/100k | YP IP | Bölüm | Recall | Recall (herhangi) | Gecikme ortanca (sn) |");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for tur in LOG_ALARM_TURLERI {
+        let Some(t) = d.turler.get(tur) else { continue };
+        let yp_100k = if d.normal_satir > 0 {
+            format!("{:.2}", t.yanlis_pozitif as f64 * 100_000.0 / d.normal_satir as f64)
+        } else {
+            String::from("-")
+        };
+        println!(
+            "| {tur} | {} | {} | {} | {yp_100k} | {} | {} | {} | {} | {} |",
+            t.alarm,
+            oran(t.dogru_kaynak, t.alarm),
+            t.yanlis_pozitif,
+            t.yp_ipler,
+            t.bolum,
+            oran(t.yakalanan, t.bolum),
+            oran(t.herhangi_alarmla, t.bolum),
+            t.gecikme_ortanca_sn
+                .map(|g| g.to_string())
+                .unwrap_or_else(|| String::from("-")),
+        );
+    }
+    if !d.yp_notlar.is_empty() {
+        println!();
+        println!("Yanlış pozitiflerin kaynağı (normal satır notu):");
+        println!();
+        println!("| Not | YP alarm |");
+        println!("|---|---:|");
+        for (not, adet) in &d.yp_notlar {
+            let ad = if not.is_empty() {
+                "(sıradan normal)"
+            } else {
+                not.as_str()
+            };
+            println!("| {ad} | {adet} |");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    fn satir(ip: &str, saniye: u32, yol: &str, durum: u16) -> String {
+        format!("{ip} - - [27/Nov/2026:10:00:{saniye:02} +0300] \"GET {yol} HTTP/1.1\" {durum} 10 \"-\" \"x\"")
+    }
+
+    fn etiket(saldiri: bool, tur: &str, bolum: u32, not: &str) -> EtiketSatiri {
+        EtiketSatiri {
+            saldiri,
+            tur: tur.into(),
+            bolum,
+            not: not.into(),
+        }
+    }
+
+    #[test]
+    fn etiket_dosyasi_okunur_ve_dogrulanir() {
+        let e = etiketleri_oku(
+            "satir,etiket,tur,bolum,ip,not\n1,normal,normal,0,192.0.2.1,\n2,saldiri,xss,3,203.0.113.1,\n",
+        )
+        .unwrap();
+        assert_eq!(e, vec![etiket(false, "normal", 0, ""), etiket(true, "xss", 3, "")]);
+        assert!(
+            etiketleri_oku("b\n2,normal,normal,0,ip,\n").is_err(),
+            "satır no 1'den başlamalı"
+        );
+        assert!(etiketleri_oku("b\n1,normal,normal,0\n").is_err(), "eksik alan");
+        assert!(
+            etiketleri_oku("b\n1,belki,normal,0,ip,\n").is_err(),
+            "bilinmeyen etiket"
+        );
+        assert!(
+            etiketleri_oku("b\n1,saldiri,xss,0,ip,\n").is_err(),
+            "saldırı ama bölüm 0"
+        );
+    }
+
+    #[test]
+    fn metrikler_hesaplanir() {
+        // Bölüm 1: XSS (yakalanır). Bölüm 2: SQLi atlatma yükü (yakalanmaz).
+        // Normal: masum arama "sleep (uyku)" SQLi kuralına takılır (yanlış pozitif).
+        let satirlar = vec![
+            satir("192.0.2.1", 0, "/portfoy", 200),
+            satir("203.0.113.1", 1, "/arama?q=%3Cscript%3E", 200),
+            satir("203.0.113.1", 5, "/arama?q=%3Cscript%3E", 200),
+            satir("203.0.113.2", 6, "/islemler?id=1/**/UNION/**/SELECT/**/1", 200),
+            satir("192.0.2.2", 7, "/arama?q=sleep+(uyku)", 200),
+            String::from("bozuk satir"),
+        ];
+        let etiketler = vec![
+            etiket(false, "normal", 0, ""),
+            etiket(true, "xss", 1, ""),
+            etiket(true, "xss", 1, ""),
+            etiket(true, "sql_injection", 2, ""),
+            etiket(false, "normal", 0, "zor:arama"),
+            etiket(false, "normal", 0, ""),
+        ];
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
+        assert_eq!(d.satir, 6);
+        assert_eq!(d.bozuk, 1);
+        assert_eq!(d.normal_satir, 3);
+
+        let xss = &d.turler["xss"];
+        assert_eq!((xss.alarm, xss.dogru_kaynak, xss.yanlis_pozitif), (2, 2, 0));
+        assert_eq!((xss.bolum, xss.yakalanan), (1, 1));
+        assert_eq!(xss.gecikme_ortanca_sn, Some(0));
+
+        let sql = &d.turler["sql_injection"];
+        assert_eq!((sql.alarm, sql.yanlis_pozitif, sql.yp_ipler), (1, 1, 1));
+        assert_eq!((sql.bolum, sql.yakalanan, sql.herhangi_alarmla), (1, 0, 0));
+        assert_eq!(d.yp_notlar.get("zor:arama"), Some(&1));
+    }
+
+    #[test]
+    fn satir_sayisi_uyusmazsa_hata() {
+        let sonuc = degerlendir_hesapla(&[String::from("x")], &[], &Ayarlar::default());
+        assert!(sonuc.is_err());
+    }
+}

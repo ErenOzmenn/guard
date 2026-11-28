@@ -1,0 +1,112 @@
+# Ölçümler
+
+Bütün sayılar aşağıdaki komutlarla yeniden üretilebilir. Sentetik veriyle alınmıştır: gerçek trafikteki
+başarımı GÖSTERMEZ (bkz. "Yorum ve sınırlar").
+
+## Ortam
+
+| | |
+|---|---|
+| Tarih | 2026-11-28 |
+| İşlemci | AMD Ryzen 5 7500F, 6 çekirdek / 12 mantıksal |
+| Bellek | 16 GB |
+| Disk | NVMe SSD |
+| İşletim sistemi | Windows 11 Pro 10.0.26200 |
+| Derleyici | rustc 1.100.0, `--release` |
+| Commit | 0.4 commit'i (bkz. `git log`) |
+| Ayarlar | Varsayılanlar (brute force 5/60 sn, 404 eşiği 20/60 sn, tekrar 600 sn) |
+
+## Veri
+
+```powershell
+cargo build --release --features olcum
+target\release\loggen.exe --satir 1000000 --tohum 42   --cikti uretilen\a\access.log
+target\release\loggen.exe --satir 1000000 --tohum 7    --cikti uretilen\s7\access.log
+target\release\loggen.exe --satir 1000000 --tohum 2026 --cikti uretilen\s2026\access.log
+```
+
+Tohum 42: 1 000 000 satır (176.8 MB), normal 991 907 (bunun 7 163'ü "zor normal"), her saldırı türünden
+50 bölüm. Ayrıntı: `docs/gunluk.md` 0.3. Aynı tohumla iki üretimin SHA-256'sı aynı.
+
+## Hız ve bellek (tohum 42, 1 M satır)
+
+```powershell
+target\release\portfoy-guard.exe --benchmark uretilen\a\access.log --ayarlar uretilen\yok.json
+```
+
+| Aşama | Süre (sn) | Satır/sn | ns/satır | Ek tepe heap (MB) | Alarm |
+|---|---:|---:|---:|---:|---:|
+| parse | 0.956 | 1 046 051 | 956 | 0.0 | - |
+| dedektör: brute_force | 0.008 | 132 548 645 | 8 | 0.1 | 75 |
+| dedektör: injection | 0.302 | 3 311 597 | 302 | 0.1 | 860 |
+| dedektör: tarama | 0.413 | 2 422 322 | 413 | 0.0 | 170 |
+| uçtan uca (kanalsız) | 2.672 | 374 256 | 2 672 | 0.2 | 1 105 |
+| uçtan uca + SQLite kayıt | 5.297 | 188 788 | 5 297 | 0.2 | 1 105 |
+
+- Dosyadan okuma (bir kez, satırlar belleğe): 0.367 sn. Hız satırları bu okumayı içermez.
+- Hız satırları 3 tekrarın ortancası; SQLite satırı tek çalıştırma.
+- "Ek tepe heap": aşama başındaki heap kullanımına göre aşama içindeki tepe artış (`--features olcum`
+  ile sayan allocator, `peak_alloc`). İşletim sisteminin gördüğü RSS değil; okunmuş 1 M satırın kendisi
+  (aşamadan önce yüklü) dahil değil.
+- brute_force dedektörü yalnızca 401/403 satırlarına bakar; bu yüzden çok hızlı.
+
+## Tespit doğruluğu (3 tohum, her biri 1 M satır)
+
+```powershell
+target\release\portfoy-guard.exe --degerlendir uretilen\a\access.log uretilen\a\etiketler.csv --ayarlar uretilen\yok.json
+```
+
+Tanımlar:
+- **Precision:** alarmı tetikleyen satır saldırı satırı mı (tür fark etmeksizin).
+- **Recall:** o türden bölümlerin, o türden en az bir alarm alan oranı (bölüm düzeyi).
+- **YP/100k:** 100 000 normal satır başına yanlış pozitif alarm. **YP IP:** yanlış alarm alan farklı IP.
+- **Gecikme:** bölümün ilk satırından o türden ilk alarma kadar (log zamanı, saniye).
+
+### Tohum 42
+
+| Alarm türü | Alarm | Precision | YP | YP/100k | YP IP | Bölüm | Recall | Gecikme ortanca (sn) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| brute_force | 75 | 0.987 | 1 | 0.10 | 1 | 50 | 1.000 | 7 |
+| sql_injection | 559 | 0.830 | 95 | 9.58 | 76 | 50 | 1.000 | 0 |
+| xss | 301 | 1.000 | 0 | 0.00 | 0 | 50 | 1.000 | 0 |
+| tarama | 50 | 1.000 | 0 | 0.00 | 0 | 50 | 1.000 | 0 |
+| cok_404 | 70 | 1.000 | 0 | 0.00 | 0 | 50 | 1.000 | 11 |
+| saldiri_araci | 50 | 1.000 | 0 | 0.00 | 0 | 50 | 1.000 | 0 |
+
+Yanlış pozitif kaynağı: `zor:arama` 95, `zor:unutkan` 1.
+
+### Üç tohumun özeti
+
+| Alarm türü | Precision (42 / 7 / 2026) | YP/100k (42 / 7 / 2026) | Recall (hepsi) |
+|---|---|---|---|
+| brute_force | 0.987 / 1.000 / 1.000 | 0.10 / 0.00 / 0.00 | 1.000 |
+| sql_injection | 0.830 / 0.845 / 0.821 | 9.58 / 8.77 / 10.29 | 1.000 |
+| xss | 1.000 / 1.000 / 1.000 | 0 / 0 / 0 | 1.000 |
+| tarama | 1.000 / 1.000 / 1.000 | 0 / 0 / 0 | 1.000 |
+| cok_404 | 1.000 / 1.000 / 1.000 | 0 / 0 / 0 | 1.000 |
+| saldiri_araci | 1.000 / 1.000 / 1.000 | 0 / 0 / 0 | 1.000 |
+
+Tohum 7 ve 2026'da bütün sql_injection yanlış pozitifleri `zor:arama` satırlarından (87 ve 102).
+
+## Yorum ve sınırlar
+
+- **Recall'un 1.000 çıkması bir başarı iddiası DEĞİL.** Saldırı üreteci dedektörleri bilen kişi tarafından
+  yazıldı (döngüsel değerlendirme). Bölüm düzeyinde ölçüldüğü için bölüm içindeki tek bir yakalanan satır
+  yeterli; bilinçli konan atlatma yükleri (`/**/UNION/**/SELECT`, `AND 1=1`) bölümün diğer satırları
+  yakalandığı için recall'u düşürmüyor. Faz 1'deki dağıtık düşük-yavaş senaryo bu değerlendirmenin asıl
+  zorlu testi olacak.
+- **sql_injection yanlış pozitifleri gerçek bir zayıflık:** `sleep (uyku) fonu` gibi masum bir arama
+  `(sleep|benchmark|pg_sleep)\s*\(` kuralına takılıyor (~9-10 YP / 100k normal satır, 75-85 farklı IP).
+  Doğrulama (tohum 42): logda 95 `q=sleep+(uyku)+fonu` satırı var, YP sayısı da 95; diğer üç zor arama
+  (`union yatirim select fonu` 99, `l'oreal` 132, `ali's portfoy` 103 satır) hiç alarm üretmedi.
+  Zor normal oranı sentetik ve keyfi; gerçek orana dair bir şey söylemez, ama kuralın masum metinle
+  tetiklenebildiğini gösterir.
+- **Alarm yorgunluğu:** injection dedektöründe tekrar bastırma yok; 50 SQLi bölümü ~560 alarm üretiyor
+  (bölüm başına ~11). brute_force ve cok_404 uzun bölümlerde pencere dolunca yeniden alarm veriyor
+  (50 bölüm → 70-75 alarm).
+- **Hız:** uçtan uca kanalsız işlem (2 672 ns/satır), parse + dedektörlerin toplamından (~1 680 ns/satır)
+  ~1 µs/satır daha yavaş. Olası neden: `Isleyici::satir_isle` her satırda `Local::now()` biçimlendirip
+  Mutex altında saklıyor (panel için "son satır zamanı"). Ölçülmedi; profil çıkarılmadan iddia edilmez.
+- **SQLite yazımı pahalı:** 1 105 alarmı kaydetmek ~2.6 sn ekliyor (alarm başına ~2.4 ms; her kayıt ayrı
+  işlem ve diske senkronizasyon). Alarm patlamasında servisin satır işleme hızını düşürür.
+- Bellek ölçümü yalnızca heap; 1 M satırlık ölçümde dedektörlerin kalıcı durumu 0.1-0.2 MB.

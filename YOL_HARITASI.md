@@ -34,7 +34,7 @@
 
 ## İlerleme tablosu
 
-- [ ] **Faz 0 Temel ve ölçüm:** 0.1 güvenlik incelemesi, 0.1b düzeltmeler, 0.2 kalite kapıları, 0.3 sahte log üreteci, 0.4 benchmark ve metrikler
+- [x] **Faz 0 Temel ve ölçüm:** 0.1 güvenlik incelemesi, 0.1b düzeltmeler, 0.2 kalite kapıları, 0.3 sahte log üreteci, 0.4 benchmark ve metrikler
 - [ ] **Faz 1 Başlık özellik:** 1.1 saldırı simülatörü, 1.2 baseline ölçüm, 1.3 tasarım, 1.4 popülasyon dedektörü, 1.5 ayarlar ve entegrasyon, 1.6 kıyas raporu
 - [ ] **Faz 2 Güven:** 2.1 replay, 2.2 explain, 2.3 whitelist
 - [ ] **Faz 3 Derinlik:** 3.1 IPv6 /64, 3.2 oturum ele geçirme, 3.3 IDOR/ID tarama

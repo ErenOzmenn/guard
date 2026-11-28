@@ -17,6 +17,7 @@ test = false
 argon2 = "0.6.0"
 axum = "0.8.9"
 chrono = "0.4.45"
+peak_alloc = { version = "0.3.0", optional = true }
 rand = "0.10.4"
 regex = "1.13.2"
 reqwest = { version = "0.13.5", features = ["json"] }
@@ -26,4 +27,8 @@ serde_json = "1.0.154"
 sha2 = "0.11.2"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
+
+[features]
+# `--benchmark` bellek ölçümü: sayan bir global allocator ekler. Normal derlemede kapalı.
+olcum = ["dep:peak_alloc"]
 # Bağımlılıklar `cargo add <isim>` ile eklenecek (sürüm elle yazılmaz).

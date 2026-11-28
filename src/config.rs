@@ -12,6 +12,8 @@
 //   --site-db YOL  Sitenin veritabanı (ayarlar dosyasındakinin yerine geçer).
 //   --dogrula      Alarm veritabanının hash zincirini doğrula ve çık (bozuksa çıkış kodu 1).
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
+//   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
+//   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
@@ -27,6 +29,9 @@ pub struct Argumanlar {
     pub panel: bool,
     pub dogrula: bool,
     pub sifre_sifirla: bool,
+    pub benchmark: Option<PathBuf>,
+    /// (log, etiketler.csv)
+    pub degerlendir: Option<(PathBuf, PathBuf)>,
 }
 
 impl Argumanlar {
@@ -43,6 +48,8 @@ impl Argumanlar {
             panel: false,
             dogrula: false,
             sifre_sifirla: false,
+            benchmark: None,
+            degerlendir: None,
         };
 
         let mut argumanlar = argumanlar;
@@ -56,6 +63,12 @@ impl Argumanlar {
                 "--db" => a.db_yolu = PathBuf::from(deger(&mut argumanlar, "--db")?),
                 "--site-db" => a.site_db = Some(PathBuf::from(deger(&mut argumanlar, "--site-db")?)),
                 "--ayarlar" => a.ayarlar_yolu = PathBuf::from(deger(&mut argumanlar, "--ayarlar")?),
+                "--benchmark" => a.benchmark = Some(PathBuf::from(deger(&mut argumanlar, "--benchmark")?)),
+                "--degerlendir" => {
+                    let log = PathBuf::from(deger(&mut argumanlar, "--degerlendir")?);
+                    let etiketler = PathBuf::from(deger(&mut argumanlar, "--degerlendir")?);
+                    a.degerlendir = Some((log, etiketler));
+                }
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
@@ -70,6 +83,11 @@ impl Argumanlar {
 
         if a.bastan && !(a.takip || a.panel) {
             return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
+        }
+        if (a.benchmark.is_some() || a.degerlendir.is_some()) && (a.canli() || a.log_yolu.is_some()) {
+            return Err(String::from(
+                "--benchmark / --degerlendir tek başına kullanılır (log yolunu seçeneğin kendisine verin)",
+            ));
         }
         Ok(a)
     }
@@ -139,5 +157,15 @@ mod testler {
         assert!(oku(&["--bilinmeyen"]).is_err());
         assert!(oku(&["a.log", "b.log"]).is_err());
         assert!(oku(&["--bastan"]).is_err());
+        assert!(oku(&["--degerlendir", "a.log"]).is_err(), "etiket dosyası eksik");
+        assert!(oku(&["--benchmark", "a.log", "--panel"]).is_err());
+    }
+
+    #[test]
+    fn olcum_secenekleri() {
+        let a = oku(&["--benchmark", "a.log"]).unwrap();
+        assert_eq!(a.benchmark, Some(PathBuf::from("a.log")));
+        let a = oku(&["--degerlendir", "a.log", "e.csv"]).unwrap();
+        assert_eq!(a.degerlendir, Some((PathBuf::from("a.log"), PathBuf::from("e.csv"))));
     }
 }

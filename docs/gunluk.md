@@ -75,3 +75,24 @@ aynı; guard tek seferlik taramada `1000000 geçerli kayıt, 0 bozuk satır`. Et
 tarama 937, cok_404 3 503, saldiri_araci 919 satır.
 İlk gözlem (ölçüm değil, 0.4'te ölçülecek): injection dedektörü 860 alarm verdi; tekrar bastırması yok,
 her saldırı satırı ayrı alarm.
+
+### 0.4 Benchmark ve tespit metrikleri
+Plan: `src/olcum.rs`; `--benchmark LOG` ve `--degerlendir LOG CSV`; sonuçlar `docs/olcumler.md`.
+Kararlar:
+- **Bellek ölçümü özellik bayrağıyla** (`--features olcum`, `peak_alloc`): sayan global allocator
+  üretim derlemesine girmesin. Ölçülen şey heap tepe artışı, RSS değil (dokümanda açıkça yazıyor).
+  Alternatif (Windows API ile PeakWorkingSet) `unsafe` gerektiriyordu; `forbid(unsafe_code)` korunuyor.
+- **Değerlendirme birimi:** alarm, onu tetikleyen satırın etiketiyle eşlenir (alarm IP'si = satır IP'si).
+  Precision tür fark etmeksizin "kaynak doğru mu"; recall bölüm düzeyinde ve tür eşleşmeli.
+- Ölçüm modları olay veritabanını açmaz, kanallara (konsol, Telegram) bir şey göndermez; SQLite ölçümü
+  geçici dosyada yapılıp silinir.
+- Hız 3 tekrarın ortancası.
+
+Sonuçlar ve beklenmeyenler (`docs/olcumler.md`):
+- Recall her türde 1.000: döngüsel (üreteci dedektörü bilen yazdı); başarı iddiası olarak KULLANILMAYACAK.
+- sql_injection precision 0.82-0.85: bütün YP'ler masum `sleep (uyku) fonu` aramasından (95/95 doğrulandı).
+- Alarm yorgunluğu: 50 SQLi bölümü ~560 alarm. brute_force/cok_404 uzun bölümlerde yeniden alarm.
+- Uçtan uca işlem, parse + dedektör toplamından ~1 µs/satır yavaş (şüphe: her satırda `Local::now()`
+  biçimlendirme; profil çıkarılmadı). SQLite: alarm başına ~2.4 ms.
+- Plan etkisi: yukarıdaki üç bulgu (SQLi `sleep` kuralı, alarm tekrarı, satır başı zaman damgası) Faz 2
+  (explain/whitelist) ve sonrası için aday; Faz 0 kapsamında düzeltilmedi.

@@ -10,6 +10,7 @@ mod config;
 mod detectors;
 mod giris;
 mod isleyici;
+mod olcum;
 mod panel;
 mod parser;
 mod servis;
@@ -67,6 +68,25 @@ async fn main() {
     }
     if let Some(yol) = &arg.site_db {
         ayarlar.kaynaklar.site_db = yol.to_string_lossy().into_owned();
+    }
+
+    // Ölçüm modları olay veritabanına ve kanallara dokunmaz.
+    if arg.benchmark.is_some() || arg.degerlendir.is_some() {
+        let kaynak = if arg.ayarlar_yolu.exists() {
+            arg.ayarlar_yolu.display().to_string()
+        } else {
+            format!("varsayılanlar ({} yok)", arg.ayarlar_yolu.display())
+        };
+        let sonuc = match (&arg.benchmark, &arg.degerlendir) {
+            (Some(log), _) => olcum::benchmark(log, &ayarlar, &kaynak),
+            (_, Some((log, etiketler))) => olcum::degerlendir(log, etiketler, &ayarlar, &kaynak),
+            _ => Ok(()),
+        };
+        if let Err(hata) = sonuc {
+            eprintln!("Hata: {hata}");
+            process::exit(1);
+        }
+        return;
     }
 
     let depo = match OlayDeposu::ac(&arg.db_yolu) {

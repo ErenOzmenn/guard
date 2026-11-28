@@ -58,7 +58,7 @@ pub struct Isleyici {
 }
 
 /// Ayarlarda açık olan dedektörleri kurar.
-fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
+pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
     let mut liste: Vec<Box<dyn Dedektor>> = Vec::new();
     if a.brute_force.aktif {
         liste.push(Box::new(BruteForceDedektoru::new(
