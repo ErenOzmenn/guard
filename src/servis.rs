@@ -5,8 +5,8 @@
 // site veritabanı ya da hesap ayarları değiştiyse hesap izleyici yeniden kurulur.
 
 use crate::ayarlar::Ayarlar;
-use crate::detectors::hesap::HesapRiskAnalizcisi;
 use crate::isleyici::{CalismaDurumu, Isleyici};
+use crate::olay::{Kaynak, SahipliOlay};
 use crate::site_db::SiteVeritabani;
 use crate::takip;
 use chrono::Local;
@@ -17,68 +17,77 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-/// Site veritabanını okuyan ve okuduklarını risk analizcisinden geçiren ikili.
-pub struct HesapIzleyici {
+/// Site veritabanı kaynağı (Faz 4.1): yalnızca okur, olayları işleyiciye verir. Analiz (hesap risk
+/// skoru) işleyicinin içindeki hesap dedektöründe.
+pub struct SiteDbKaynagi {
     site: SiteVeritabani,
-    analizci: HesapRiskAnalizcisi,
     durum: Arc<CalismaDurumu>,
 }
 
-impl HesapIzleyici {
-    /// Ayarlarda hesap analizi açık ve site veritabanı verilmişse kurar.
-    /// `gecmisi_sessiz_ogren`: true ise mevcut geçmiş alarm üretmeden okunur; analizci
-    /// kullanıcıların "normal"ini öğrenir, alarmlar sadece bundan sonraki olaylar için çıkar.
-    pub fn kur(ayarlar: &Ayarlar, durum: &Arc<CalismaDurumu>, gecmisi_sessiz_ogren: bool) -> Option<Self> {
+impl SiteDbKaynagi {
+    /// Ayarlarda hesap analizi açık ve site veritabanı verilmişse kurar; değilse durumu yazıp None.
+    pub fn kur(ayarlar: &Ayarlar, durum: &Arc<CalismaDurumu>) -> Option<Self> {
         let yol = ayarlar.kaynaklar.site_db.trim();
         if !ayarlar.hesap.aktif || yol.is_empty() {
             CalismaDurumu::yaz(&durum.site_db_durumu, "kapalı");
             return None;
         }
-        let site = match SiteVeritabani::ac(Path::new(yol)) {
-            Ok(site) => site,
+        match SiteVeritabani::ac(Path::new(yol)) {
+            Ok(site) => {
+                CalismaDurumu::yaz(&durum.site_db_durumu, "izleniyor");
+                Some(SiteDbKaynagi {
+                    site,
+                    durum: durum.clone(),
+                })
+            }
             Err(hata) => {
                 eprintln!("Uyarı: site veritabanı açılamadı ({yol}): {hata}");
                 CalismaDurumu::yaz(&durum.site_db_durumu, format!("hata: {hata}"));
-                return None;
-            }
-        };
-        let mut izleyici = HesapIzleyici {
-            site,
-            analizci: HesapRiskAnalizcisi::new(ayarlar.hesap.clone()),
-            durum: durum.clone(),
-        };
-        if gecmisi_sessiz_ogren {
-            if let Ok(gecmis) = izleyici.site.yeni_olaylar() {
-                for olay in &gecmis {
-                    let _ = izleyici.analizci.isle(olay);
-                }
+                None
             }
         }
-        CalismaDurumu::yaz(&durum.site_db_durumu, "izleniyor");
-        Some(izleyici)
     }
 
-    /// Yeni olayları okur, alarm çıkanları işleyicinin kanallarına gönderir.
+    /// Kaynağı kurar ve (istenirse) mevcut geçmişi alarm üretmeden işleyiciye öğretir: hesap dedektörü
+    /// kullanıcıların "normal"ini öğrenir, alarmlar yalnızca bundan sonraki olaylar için çıkar.
+    pub fn kur_ve_ogret(ayarlar: &Ayarlar, isleyici: &mut Isleyici, gecmisi_sessiz_ogren: bool) -> Option<Self> {
+        let mut kaynak = SiteDbKaynagi::kur(ayarlar, &isleyici.durum)?;
+        if gecmisi_sessiz_ogren {
+            if let Err(hata) = isleyici.kaynaktan_isle(&mut kaynak, true) {
+                eprintln!("Uyarı: {hata}");
+            }
+        }
+        Some(kaynak)
+    }
+
+    /// Yeni olayları işleyiciden geçirir (alarmlar kanallara gider).
     pub fn kontrol_et(&mut self, isleyici: &mut Isleyici) {
-        match self.site.yeni_olaylar() {
-            Ok(olaylar) => {
-                for olay in &olaylar {
-                    if let Some(alarm) = self.analizci.isle(olay) {
-                        isleyici.hesap_alarmi(&alarm);
-                    }
-                }
-                let zaman = Local::now().format("%H:%M:%S");
-                CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("izleniyor (son kontrol {zaman})"));
-            }
-            // Site o an veritabanını kilitlemiş olabilir: bir sonraki turda yeniden denenir.
-            Err(hata) => {
-                eprintln!("Uyarı: site veritabanı okunamadı: {hata}");
-                CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("hata: {hata}"));
-            }
+        if let Err(hata) = isleyici.kaynaktan_isle(self, false) {
+            eprintln!("Uyarı: {hata}");
         }
     }
 }
 
+impl Kaynak for SiteDbKaynagi {
+    fn ad(&self) -> &'static str {
+        "site_db"
+    }
+
+    fn oku(&mut self) -> Result<Vec<SahipliOlay>, String> {
+        match self.site.yeni_olaylar() {
+            Ok(olaylar) => {
+                let zaman = Local::now().format("%H:%M:%S");
+                CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("izleniyor (son kontrol {zaman})"));
+                Ok(olaylar.into_iter().map(SahipliOlay::Hesap).collect())
+            }
+            // Site o an veritabanını kilitlemiş olabilir: bir sonraki turda yeniden denenir.
+            Err(hata) => {
+                CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("hata: {hata}"));
+                Err(format!("site veritabanı okunamadı: {hata}"))
+            }
+        }
+    }
+}
 type LogGorevi = JoinHandle<io::Result<()>>;
 
 /// Log takibini ayrı bir görevde (task) başlatır; satırlar kanal (channel) üzerinden gelir.
@@ -115,7 +124,7 @@ pub async fn calistir(
     let (mut log_gorevi, mut alici) = log_takibini_baslat(&ayarlar.kaynaklar.log_yolu, bastan, &durum);
     let mut log_acik = true;
 
-    let mut hesap = HesapIzleyici::kur(&ayarlar, &durum, true);
+    let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici, true);
     if hesap.is_some() {
         println!(
             "Site veritabanı: {} (salt-okunur, {} sn'de bir)",
@@ -166,7 +175,10 @@ pub async fn calistir(
                     continue;
                 }
                 let yeni = ayar_alici.borrow_and_update().clone();
-                isleyici.ayarlari_uygula(&yeni);
+                let yenilenen = isleyici.ayarlari_uygula(&yeni);
+                if !yenilenen.is_empty() {
+                    println!("Yeniden kurulan dedektörler (hafızası sıfırlandı): {}", yenilenen.join(", "));
+                }
 
                 if yeni.kaynaklar.log_yolu != ayarlar.kaynaklar.log_yolu || !log_acik {
                     log_gorevi.abort();
@@ -175,7 +187,7 @@ pub async fn calistir(
                     println!("Log takibi: {}", yeni.kaynaklar.log_yolu);
                 }
                 if yeni.kaynaklar.site_db != ayarlar.kaynaklar.site_db || yeni.hesap != ayarlar.hesap {
-                    hesap = HesapIzleyici::kur(&yeni, &durum, true);
+                    hesap = SiteDbKaynagi::kur_ve_ogret(&yeni, isleyici, true);
                 }
                 if yeni.kaynaklar.site_db_kontrol_sn != ayarlar.kaynaklar.site_db_kontrol_sn {
                     zamanlayici = tokio::time::interval(Duration::from_secs(yeni.kaynaklar.site_db_kontrol_sn));

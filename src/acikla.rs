@@ -13,6 +13,7 @@ use crate::ayarlar::Ayarlar;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::hesap::HesapRiskAnalizcisi;
 use crate::isleyici::dedektorleri_kur;
+use crate::olay::Olay;
 use crate::parser::Parser;
 use crate::site_db::SiteVeritabani;
 use chrono::Local;
@@ -28,7 +29,7 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
     for b in baglam {
         if let Ok(k) = parser.parse(b) {
             for d in dedektorler.iter_mut() {
-                let _ = d.isle(&k);
+                let _ = d.isle_olay(&Olay::Log(&k));
             }
         }
     }
@@ -51,9 +52,11 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
     };
     let _ = writeln!(
         m,
-        "Parse: ip={} zaman={} metot={} yol={} durum={} ua={}",
+        "Parse: olay={} (katman {}) ip={} zaman={} metot={} yol={} durum={} ua={}",
+        Olay::Log(&kayit).tur_adi(),
+        Olay::Log(&kayit).katman().ad(),
         kontrol_kacir(&kayit.ip),
-        kayit.zaman.to_rfc3339(),
+        Olay::Log(&kayit).zaman().to_rfc3339(),
         kontrol_kacir(&kayit.metot),
         kontrol_kacir(&kayit.yol),
         kayit.durum,
@@ -73,15 +76,15 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
             let _ = writeln!(m, "Beyaz liste: hiçbir kural eşleşmedi");
         }
     }
-    let adlar: Vec<&str> = dedektorler.iter().map(|d| d.ad()).collect();
+    let adlar: Vec<&str> = dedektorler.iter().map(|d| d.dedektor_adi()).collect();
     let _ = writeln!(m, "Açık dedektörler: {}", adlar.join(", "));
 
     for d in dedektorler.iter_mut() {
-        let _ = writeln!(m, "\n[{}]", d.ad());
-        for s in d.acikla(&kayit) {
+        let _ = writeln!(m, "\n[{}, {}]", d.dedektor_adi(), d.katman().ad());
+        for s in d.acikla_olay(&Olay::Log(&kayit)) {
             let _ = writeln!(m, "  {}", kontrol_kacir(&s));
         }
-        match d.isle(&kayit) {
+        match d.isle_olay(&Olay::Log(&kayit)) {
             Some(a) => {
                 let _ = writeln!(m, "  → ALARM {}: {}", a.tur, kontrol_kacir(&a.aciklama));
                 for k in &a.kanit {

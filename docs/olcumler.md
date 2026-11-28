@@ -173,3 +173,18 @@ Geçici demo örneği (127.0.0.1:3101, boş veritabanı, README'deki `demo` test
 
 Yanlış pozitif (sentetik, 5 tohum × 1 M satır, tohum başına ~50 000 rastgele `/islemler?id=` isteği):
 `id_tarama` 0. Oturum dedektörü için sentetik veride oturum alanı yok; FP ölçümü yapılamadı (sınır).
+
+## Faz 4.1 sonrası hız (tohum 42 Faz 1 verisi, 1 M satır, `--features olcum`, tek ölçüm, 2026-11-29)
+
+| Aşama | Satır/sn | ns/satır |
+|---|---:|---:|
+| dedektör: populasyon | 4 668 190 | 214 |
+| dedektör: tarama | 1 841 817 | 543 |
+| dedektör: oturum | 147 390 452 | 7 |
+| dedektör: id_tarama | 14 426 288 | 69 |
+| uçtan uca (kanalsız, 7 dedektör) | 315 014 | 3 174 |
+| uçtan uca + SQLite kayıt | 170 051 | 5 881 |
+
+Faz 1'de (4 dedektör) uçtan uca 361 760 satır/sn idi: ~%13 yavaşlama. Populasyon (93 → 214 ns) ve tarama
+(413 → 543 ns) artışının büyük kısmı Faz 3.1'deki `ip_anahtari` (her dedektör her satırda IP'yi ayrıştırıp
+metin üretiyor). Gürültü payı ölçülmedi.

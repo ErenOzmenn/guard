@@ -69,6 +69,11 @@ pub trait Dedektor {
     fn acikla(&self, _kayit: &LogKaydi) -> Vec<String> {
         Vec::new()
     }
+
+    /// Tespit edilen katman (varsayılan L7: HTTP/uygulama).
+    fn katman(&self) -> crate::olay::Katman {
+        crate::olay::Katman::L7
+    }
 }
 
 #[cfg(test)]

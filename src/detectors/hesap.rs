@@ -296,6 +296,29 @@ fn etken_kaniti(a: &HesapAyarlari, d: &KullaniciDurumu, skor: u32) -> Vec<String
     v
 }
 
+/// Ortak olay yolu (Faz 4.1): yalnızca site veritabanı olaylarını işler.
+impl crate::olay::OlayDedektoru for HesapRiskAnalizcisi {
+    fn dedektor_adi(&self) -> &'static str {
+        "hesap_riski"
+    }
+
+    fn isle_olay(&mut self, olay: &crate::olay::Olay) -> Option<Alarm> {
+        match olay {
+            crate::olay::Olay::Hesap(h) => self.isle(h),
+            _ => None,
+        }
+    }
+
+    fn acikla_olay(&self, olay: &crate::olay::Olay) -> Vec<String> {
+        match olay {
+            crate::olay::Olay::Hesap(h) => self.kullanici_acikla(h.kullanici(), h.zaman()),
+            _ => vec![String::from(
+                "yalnızca site veritabanı olaylarını işler (bkz. --hesap-acikla)",
+            )],
+        }
+    }
+}
+
 impl HesapRiskAnalizcisi {
     /// `--hesap-acikla`: bir kullanıcı hakkında bilinenler ve skoru oluşturan etkenler.
     /// `simdi`: pencerenin hesaplanacağı an (genelde son olayın zamanı).

@@ -271,3 +271,26 @@ Faz 5.3'ün işi).
 Süreç notu: simülasyon çıktısı `Select-Object -First` ile kesilince alt süreçler borusu kapandığı için
 takıldı; görev durduruldu, 3101'de kalan geçici demo süreci kapatıldı, senaryo çıktı dosyaya yazılarak yeniden
 çalıştırıldı.
+
+### 4.1 Ortak olay tipi ve kaynaklar
+Plan: `docs/tasarim-olay.md` → `src/olay.rs` (`Olay<'a>`, `Katman`, `Kaynak`, `OlayDedektoru` + eski
+`Dedektor`'lar için adaptör) → işleyicide tek giriş (`olay_isle`) → hesap analizcisini işleyiciye taşı,
+site DB izleyicisini `Kaynak` yap.
+Kararlar:
+- **Referans taşıyan olay** (`Olay<'a>`): satır başına kopya yok. Kaynaklar sahipli `SahipliOlay` döner.
+- **`Dedektor` değişmedi**; 6 log dedektörü adaptörle (blanket impl) olay dedektörü. Metot adları farklı
+  (`dedektor_adi`, `isle_olay`) ki iki trait'i uygulayan tiplerde belirsizlik olmasın. `katman()` `Dedektor`'a
+  varsayılan gövdeyle eklendi (oturum L5).
+- **Hesap taşındı:** `HesapRiskAnalizcisi: OlayDedektoru`; `HesapIzleyici` → `SiteDbKaynagi` (yalnızca okur).
+  `hesap_alarmi` kaldırıldı; beyaz liste davranışı aynı (olay yolunda test edildi).
+- **Yan iyileştirme:** `ayarlari_uygula` yalnızca ayar bölümü (JSON anahtarı) değişen dedektörü yeniden kurar;
+  önceden her ayar değişikliği bütün dedektörlerin hafızasını sıfırlıyordu (testli). Hesap anahtarı site DB
+  yolunu da içerir; servis yeniden kurulumda geçmişi sessizce öğretir (eski davranış korundu).
+- Kullanılmayan `Katman::L4/L6` ve `SahipliOlay::Log` eklenmedi (log satırı `satir_isle` yolundan gelir);
+  L6 4.2'de TLS ile gelecek.
+Kabul: eski testler geçiyor (yalnızca `hesap_alarmi`'yi doğrudan çağıran test olay yoluna taşındı); yeni kaynak
+örneği `olay::testler::yeni_kaynak_yalnizca_kaynak_yazarak_eklenir` (SSO denetim kaydı, yalnızca `Kaynak` impl).
+Faz 1 tohum 42 değerlendirmesi: eski bütün sayılar aynı (fark yalnızca Faz 3'te eklenen iki yeni sütun).
+Ölçüm (beklenmeyen): uçtan uca 362 k → 315 k satır/sn. Dedektör başına: populasyon 93 → 214 ns, tarama
+413 → 543 ns; büyük kısmı 3.1'deki `ip_anahtari`'nın (IP ayrıştırma + String) her dedektörde her satırda
+çalışmasından. İyileştirme adayı: anahtarı satır başına bir kez hesaplayıp olaya eklemek. Tek ölçüm.

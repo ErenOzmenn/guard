@@ -98,6 +98,10 @@ impl Dedektor for OturumDedektoru {
         "oturum"
     }
 
+    fn katman(&self) -> crate::olay::Katman {
+        crate::olay::Katman::L5
+    }
+
     fn isle(&mut self, k: &LogKaydi) -> Option<Alarm> {
         let ozet = k.oturum.as_deref()?;
         let simdi = k.zaman;

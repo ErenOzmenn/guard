@@ -9,6 +9,7 @@
 
 use crate::ayarlar::Ayarlar;
 use crate::isleyici::{dedektorleri_kur, Isleyici};
+use crate::olay::Olay;
 use crate::parser::{LogKaydi, Parser};
 use crate::storage::OlayDeposu;
 use chrono::{DateTime, FixedOffset};
@@ -205,7 +206,10 @@ pub fn benchmark(log: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<()
     let kayitlar: Vec<LogKaydi> = satirlar.iter().filter_map(|s| parser.parse(s).ok()).collect();
     let dedektor_sayisi = dedektorleri_kur(ayarlar).len();
     for i in 0..dedektor_sayisi {
-        let ad = dedektorleri_kur(ayarlar).get(i).map(|d| d.ad()).unwrap_or("?");
+        let ad = dedektorleri_kur(ayarlar)
+            .get(i)
+            .map(|d| d.dedektor_adi())
+            .unwrap_or("?");
         let mut alarm = 0usize;
         let o = olc(
             || dedektorleri_kur(ayarlar).into_iter().nth(i),
@@ -213,7 +217,7 @@ pub fn benchmark(log: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<()
                 alarm = 0;
                 if let Some(mut d) = dedektor {
                     for k in &kayitlar {
-                        if d.isle(k).is_some() {
+                        if d.isle_olay(&Olay::Log(k)).is_some() {
                             alarm += 1;
                         }
                     }
@@ -420,7 +424,9 @@ pub fn degerlendir_hesapla(
             b.son_zaman = Some(b.son_zaman.map_or(kayit.zaman, |z| z.max(kayit.zaman)));
         }
         for dedektor in dedektorler.iter_mut() {
-            let Some(alarm) = dedektor.isle(&kayit) else { continue };
+            let Some(alarm) = dedektor.isle_olay(&Olay::Log(&kayit)) else {
+                continue;
+            };
             let t = d.turler.entry(alarm.tur).or_default();
             t.alarm += 1;
             // Tek kaynağı olmayan (dağıtık) alarmı tetikleyen satır kampanyanın değil, o an gelen

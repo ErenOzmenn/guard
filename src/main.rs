@@ -12,6 +12,7 @@ mod config;
 mod detectors;
 mod giris;
 mod isleyici;
+mod olay;
 mod olcum;
 mod panel;
 mod parser;
@@ -34,7 +35,7 @@ use config::Argumanlar;
 use giris::GirisYoneticisi;
 use isleyici::Isleyici;
 use panel::PanelDurumu;
-use servis::HesapIzleyici;
+use servis::SiteDbKaynagi;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
@@ -254,7 +255,7 @@ fn paneli_baslat(
 fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
     let sonuc = tek_seferlik_tara(Path::new(&ayarlar.kaynaklar.log_yolu), isleyici);
     // Tek seferlik taramada geçmişin kendisi incelenmek istenir: sessiz öğrenme yok.
-    if let Some(mut hesap) = HesapIzleyici::kur(ayarlar, &isleyici.durum, false) {
+    if let Some(mut hesap) = SiteDbKaynagi::kur_ve_ogret(ayarlar, isleyici, false) {
         println!("\nHesap alarmları (site veritabanı):");
         hesap.kontrol_et(isleyici);
     }

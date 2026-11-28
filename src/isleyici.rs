@@ -1,18 +1,20 @@
 // Bir log satırının baştan sona yolculuğu:
 // satır -> parser -> her dedektör -> (alarm varsa) her kanal.
 // Hem tek seferlik taramada hem canlı takipte aynı işleyici kullanılır.
-// Site veritabanından gelen hesap alarmları da aynı kanallardan geçer.
+// Site veritabanı olayları (ve ileride başka kaynaklar) aynı yoldan geçer: olay_isle (bkz. olay.rs).
 
 use crate::alert::AlarmKanali;
 use crate::ayarlar::Ayarlar;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::bruteforce::BruteForceDedektoru;
+use crate::detectors::hesap::HesapRiskAnalizcisi;
 use crate::detectors::id_tarama::IdTaramaDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
 use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
-use crate::detectors::{Alarm, Dedektor};
+use crate::detectors::Alarm;
+use crate::olay::{Kaynak, Olay, OlayDedektoru};
 use crate::parser::{LogKaydi, Parser};
 use chrono::{Local, TimeDelta};
 use std::collections::BTreeMap;
@@ -62,9 +64,16 @@ impl CalismaDurumu {
     }
 }
 
+/// Kurulu bir dedektör ve onu kuran ayarların anahtarı (ayar bölümünün JSON'u).
+/// Ayar değişince yalnızca anahtarı değişen dedektör yeniden kurulur; diğerlerinin hafızası korunur.
+pub(crate) struct KuruluDedektor {
+    pub anahtar: String,
+    pub dedektor: Box<dyn OlayDedektoru>,
+}
+
 pub struct Isleyici {
     parser: Parser,
-    dedektorler: Vec<Box<dyn Dedektor>>,
+    dedektorler: Vec<KuruluDedektor>,
     beyaz_liste: BeyazListe,
     kanallar: Vec<Box<dyn AlarmKanali>>,
     pub durum: Arc<CalismaDurumu>,
@@ -78,39 +87,68 @@ fn beyaz_listeyi_kur(a: &Ayarlar) -> BeyazListe {
     })
 }
 
-/// Ayarlarda açık olan dedektörleri kurar.
-pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn Dedektor>> {
-    let mut liste: Vec<Box<dyn Dedektor>> = Vec::new();
+fn anahtar<T: serde::Serialize>(bolum: &T) -> String {
+    serde_json::to_string(bolum).unwrap_or_default()
+}
+
+/// Ayarlarda açık olan dedektörleri, ayar anahtarlarıyla birlikte kurar.
+pub(crate) fn dedektor_listesi(a: &Ayarlar) -> Vec<KuruluDedektor> {
+    let mut liste: Vec<KuruluDedektor> = Vec::new();
+    let mut ekle = |anahtar: String, dedektor: Box<dyn OlayDedektoru>| liste.push(KuruluDedektor { anahtar, dedektor });
     if a.brute_force.aktif {
-        liste.push(Box::new(BruteForceDedektoru::new(
-            a.brute_force.esik,
-            TimeDelta::seconds(a.brute_force.pencere_sn),
-        )));
+        ekle(
+            anahtar(&a.brute_force),
+            Box::new(BruteForceDedektoru::new(
+                a.brute_force.esik,
+                TimeDelta::seconds(a.brute_force.pencere_sn),
+            )),
+        );
     }
     if a.injection.sql || a.injection.xss {
-        liste.push(Box::new(InjectionDedektoru::new(a.injection.sql, a.injection.xss)));
+        ekle(
+            anahtar(&a.injection),
+            Box::new(InjectionDedektoru::new(a.injection.sql, a.injection.xss)),
+        );
     }
     let t = &a.tarama;
     if t.hassas_yol || t.saldiri_araci || t.cok_404 {
-        liste.push(Box::new(TaramaDedektoru::new(t.clone())));
+        ekle(anahtar(t), Box::new(TaramaDedektoru::new(t.clone())));
     }
     if a.populasyon.aktif {
-        liste.push(Box::new(PopulasyonDedektoru::new(a.populasyon.clone())));
+        ekle(
+            anahtar(&a.populasyon),
+            Box::new(PopulasyonDedektoru::new(a.populasyon.clone())),
+        );
     }
     if a.oturum.aktif {
-        liste.push(Box::new(OturumDedektoru::new(a.oturum.clone())));
+        ekle(anahtar(&a.oturum), Box::new(OturumDedektoru::new(a.oturum.clone())));
     }
     if a.id_tarama.aktif {
-        liste.push(Box::new(IdTaramaDedektoru::new(a.id_tarama.clone())));
+        ekle(
+            anahtar(&a.id_tarama),
+            Box::new(IdTaramaDedektoru::new(a.id_tarama.clone())),
+        );
+    }
+    if a.hesap.aktif {
+        // Site DB yolu da anahtarda: başka veritabanına geçilince kullanıcı profilleri sıfırlanır.
+        ekle(
+            format!("{}|{}", anahtar(&a.hesap), a.kaynaklar.site_db.trim()),
+            Box::new(HesapRiskAnalizcisi::new(a.hesap.clone())),
+        );
     }
     liste
+}
+
+/// Yalnızca dedektörler (ölçüm, açıklama gibi işleyicisiz kullanımlar için).
+pub(crate) fn dedektorleri_kur(a: &Ayarlar) -> Vec<Box<dyn OlayDedektoru>> {
+    dedektor_listesi(a).into_iter().map(|k| k.dedektor).collect()
 }
 
 impl Isleyici {
     pub fn new(ayarlar: &Ayarlar, kanallar: Vec<Box<dyn AlarmKanali>>) -> Self {
         Isleyici {
             parser: Parser::new(),
-            dedektorler: dedektorleri_kur(ayarlar),
+            dedektorler: dedektor_listesi(ayarlar),
             beyaz_liste: beyaz_listeyi_kur(ayarlar),
             kanallar,
             durum: Arc::new(CalismaDurumu::default()),
@@ -127,11 +165,66 @@ impl Isleyici {
         self.kanallar.push(kanal);
     }
 
-    /// Yeni ayarlarla dedektörleri yeniden kurar.
-    /// Not: dedektörlerin hafızası (ör. brute force sayaçları) sıfırlanır.
-    pub fn ayarlari_uygula(&mut self, ayarlar: &Ayarlar) {
-        self.dedektorler = dedektorleri_kur(ayarlar);
+    /// Yeni ayarları uygular. Yalnızca ayarı değişen dedektör yeniden kurulur (hafızası sıfırlanır);
+    /// ayarı aynı kalanlar sayaçlarını, pencerelerini ve öğrendiklerini korur.
+    /// Dönüş: yeniden kurulan dedektörlerin adları.
+    pub fn ayarlari_uygula(&mut self, ayarlar: &Ayarlar) -> Vec<&'static str> {
+        let mut eskiler: Vec<KuruluDedektor> = std::mem::take(&mut self.dedektorler);
+        let mut yenilenen = Vec::new();
+        for yeni in dedektor_listesi(ayarlar) {
+            let ad = yeni.dedektor.dedektor_adi();
+            let eski_konum = eskiler
+                .iter()
+                .position(|e| e.dedektor.dedektor_adi() == ad && e.anahtar == yeni.anahtar);
+            match eski_konum {
+                Some(i) => self.dedektorler.push(eskiler.swap_remove(i)),
+                None => {
+                    yenilenen.push(ad);
+                    self.dedektorler.push(yeni);
+                }
+            }
+        }
         self.beyaz_liste = beyaz_listeyi_kur(ayarlar);
+        yenilenen
+    }
+
+    /// Bir olayı bütün dedektörlerden geçirir. Tek giriş noktası (log, site DB, ileride diğerleri).
+    /// `ogren`: true ise dedektörler durumunu günceller ama alarm gönderilmez (geçmişi sessiz öğrenme).
+    pub fn olay_isle(&mut self, olay: &Olay, ogren: bool) {
+        // Beyaz listedeki log satırı hiçbir dedektöre gitmez (sayaçlar, pencereler, baz çizgi etkilenmez);
+        // yalnızca hangi kuralın kaç satırı atladığı sayılır.
+        if let Olay::Log(kayit) = olay {
+            if let Some(kural) = self.beyaz_liste.eslesen(kayit) {
+                self.durum.beyaz_say(kural);
+                return;
+            }
+        }
+        for kurulu in self.dedektorler.iter_mut() {
+            let Some(alarm) = kurulu.dedektor.isle_olay(olay) else {
+                continue;
+            };
+            if ogren {
+                continue;
+            }
+            // Log dışı olaylarda (ör. hesap) satır kuralı yok: alarmın IP'si beyaz listedeyse gönderilmez.
+            if !matches!(olay, Olay::Log(_)) {
+                if let Some(kural) = self.beyaz_liste.ip_eslesen(&alarm.ip) {
+                    self.durum.beyaz_say(format!("{kural} ({})", alarm.tur));
+                    continue;
+                }
+            }
+            self.durum.alarm_say(kurulu.dedektor.dedektor_adi());
+            kanallara_gonder(&mut self.kanallar, &alarm);
+        }
+    }
+
+    /// Bir kaynağın bütün yeni olaylarını işler. Dönüş: işlenen olay sayısı.
+    pub fn kaynaktan_isle(&mut self, kaynak: &mut dyn Kaynak, ogren: bool) -> Result<usize, String> {
+        let olaylar = kaynak.oku().map_err(|h| format!("{}: {h}", kaynak.ad()))?;
+        for o in &olaylar {
+            self.olay_isle(&o.olay(), ogren);
+        }
+        Ok(olaylar.len())
     }
 
     /// Satırı parse edip dedektörlerden geçirir.
@@ -156,33 +249,8 @@ impl Isleyici {
         if let Ok(mut son) = self.durum.son_satir.lock() {
             *son = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
         }
-
-        // Beyaz listedeki satır hiçbir dedektöre gitmez (sayaçlar, pencereler, baz çizgi etkilenmez);
-        // yalnızca hangi kuralın kaç satırı atladığı sayılır.
-        if let Some(kural) = self.beyaz_liste.eslesen(&kayit) {
-            self.durum.beyaz_say(kural);
-            return Some(kayit);
-        }
-
-        for dedektor in self.dedektorler.iter_mut() {
-            if let Some(alarm) = dedektor.isle(&kayit) {
-                self.durum.alarm_say(dedektor.ad());
-                kanallara_gonder(&mut self.kanallar, &alarm);
-            }
-        }
-
+        self.olay_isle(&Olay::Log(&kayit), false);
         Some(kayit)
-    }
-
-    /// Hesap risk analizcisinden gelen alarmı kanallara gönderir.
-    pub fn hesap_alarmi(&mut self, alarm: &Alarm) {
-        // Hesap alarmının IP'si (son giriş IP'si) beyaz listedeyse alarm gönderilmez, sayılır.
-        if let Some(kural) = self.beyaz_liste.ip_eslesen(&alarm.ip) {
-            self.durum.beyaz_say(format!("{kural} (hesap_riski)"));
-            return;
-        }
-        self.durum.alarm_say("hesap_riski");
-        kanallara_gonder(&mut self.kanallar, alarm);
     }
 
     pub fn ozet_yazdir(&self) {
@@ -198,6 +266,7 @@ impl Isleyici {
             "tarama",
             "populasyon",
             "oturum",
+            "id_tarama",
             "hesap_riski",
         ] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
@@ -226,7 +295,7 @@ mod testler {
     use super::*;
 
     fn adlar(i: &Isleyici) -> Vec<&'static str> {
-        i.dedektorler.iter().map(|d| d.ad()).collect()
+        i.dedektorler.iter().map(|d| d.dedektor.dedektor_adi()).collect()
     }
 
     fn brute_satirlari(ip: &str) -> Vec<String> {
@@ -282,26 +351,30 @@ mod testler {
         assert_eq!(brute_alarmi(&i), 1);
     }
 
+    // Hesap alarmının beyaz liste testi olay yoluna taşındı: olay::testler::beyaz_listedeki_ip_icin_...
+
     #[test]
-    fn beyaz_listedeki_ip_icin_hesap_alarmi_gonderilmez() {
+    fn ayar_degisikligi_yalnizca_degisen_dedektoru_sifirlar() {
         let mut ayarlar = Ayarlar::default();
-        ayarlar.beyaz_liste.ipler = vec![String::from("192.0.2.50")];
         let mut i = Isleyici::new(&ayarlar, Vec::new());
-        let alarm = |ip: &str| Alarm {
-            tur: "hesap_riski",
-            ip: ip.into(),
-            zaman: chrono::DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
-            aciklama: String::new(),
-            kanit: Vec::new(),
-        };
-        i.hesap_alarmi(&alarm("192.0.2.50"));
-        i.hesap_alarmi(&alarm("203.0.113.1"));
-        let sayilar = i.durum.alarm_sayilari.lock().unwrap().clone();
-        assert_eq!(sayilar.get("hesap_riski"), Some(&1));
-        assert_eq!(
-            i.durum.beyaz_liste.lock().unwrap().get("ip 192.0.2.50 (hesap_riski)"),
-            Some(&1)
-        );
+        // Brute force sayacı 4 denemede (eşik 5).
+        for s in brute_satirlari("203.0.113.30").iter().take(4) {
+            i.satir_isle(s);
+        }
+        // Yalnızca tarama ayarı değişti: brute force hafızası korunmalı.
+        ayarlar.tarama.esik_404 = 30;
+        let yenilenen = i.ayarlari_uygula(&ayarlar);
+        assert_eq!(yenilenen, vec!["tarama"]);
+        for s in brute_satirlari("203.0.113.30").iter().skip(4) {
+            i.satir_isle(s);
+        }
+        assert_eq!(brute_alarmi(&i), 1, "5. deneme önceki 4'ün üstüne sayılmalı");
+
+        // Brute force ayarı değişince onun hafızası sıfırlanır.
+        ayarlar.brute_force.esik = 6;
+        assert_eq!(i.ayarlari_uygula(&ayarlar), vec!["brute_force"]);
+        // Aynı ayarı tekrar uygulamak hiçbirini sıfırlamaz.
+        assert!(i.ayarlari_uygula(&ayarlar).is_empty());
     }
 
     #[test]
