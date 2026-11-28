@@ -174,6 +174,19 @@ async fn main() {
         let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
         isleyici.kanal_ekle(Box::new(kanal));
         println!("Alarm kanalları: {}", isleyici.kanal_adlari().join(", "));
+        if ayarlar.capa.aktif {
+            println!(
+                "Denetim çapası: {} ({} dk'da bir{})",
+                capa::capa_yolu(&arg.db_yolu, &ayarlar.capa).display(),
+                ayarlar.capa.aralik_dk,
+                if capa::telegram_gonderilmeli(&ayarlar, telegram.token_var()) {
+                    ", Telegram'a da"
+                } else {
+                    ""
+                }
+            );
+        }
+        capa::periyodik_baslat(arg.db_yolu.clone(), ayar_alici.clone(), telegram.clone());
         if arg.panel {
             paneli_baslat(&arg, &ayarlar, ayar_gonderici, yayin, telegram, &isleyici);
         }

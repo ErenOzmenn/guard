@@ -134,6 +134,58 @@ pub fn gerekirse_capa_ekle(depo: &OlayDeposu, yol: &Path) -> Result<Option<Capa>
     Ok(Some(yeni))
 }
 
+/// Telegram'a gidecek çapa mesajı (düz metin; tam hash, elle karşılaştırma için).
+pub fn capa_mesaji(c: &Capa) -> String {
+    format!(
+        "🔗 portfoy-guard denetim çapası\nKayıt #{} (toplam {})\nZaman: {}\nHash: {}\n\
+         Doğrulama: --dogrula çıktısındaki 'Son hash' ya da olaylar.capa ile karşılaştırın.",
+        c.son_id, c.kayit_sayisi, c.zaman, c.son_hash
+    )
+}
+
+/// Çapa Telegram'a da gönderilmeli mi: çapa ve Telegram ayarları açık, sohbet kimliği ve token var.
+pub fn telegram_gonderilmeli(a: &crate::ayarlar::Ayarlar, token_var: bool) -> bool {
+    a.capa.telegram && a.telegram.aktif && !a.telegram.chat_id.trim().is_empty() && token_var
+}
+
+/// Canlı modda periyodik çapa görevi. Ayarlar her turda yeniden okunur (panelden değişiklik uygulanır).
+/// Başlangıçta bir kez, sonra `aralik_dk`'da bir: zincir ilerlediyse dosyaya ekler, istenirse Telegram'a yollar.
+pub fn periyodik_baslat(
+    db: PathBuf,
+    ayarlar: tokio::sync::watch::Receiver<crate::ayarlar::Ayarlar>,
+    telegram: crate::telegram::TelegramIstemci,
+) {
+    tokio::spawn(async move {
+        loop {
+            let a = ayarlar.borrow().clone();
+            if a.capa.aktif {
+                let yol = capa_yolu(&db, &a.capa);
+                let db2 = db.clone();
+                // SQLite ve dosya yazımı bloklayıcı: async iş parçacığını bekletmesin.
+                let sonuc = tokio::task::spawn_blocking(move || {
+                    let depo = OlayDeposu::ac(&db2).map_err(|h| h.to_string())?;
+                    gerekirse_capa_ekle(&depo, &yol)
+                })
+                .await
+                .map_err(|h| h.to_string())
+                .and_then(|s| s);
+                match sonuc {
+                    Ok(Some(c)) => {
+                        if telegram_gonderilmeli(&a, telegram.token_var()) {
+                            if let Err(h) = telegram.mesaj_gonder(a.telegram.chat_id.trim(), &capa_mesaji(&c)).await {
+                                eprintln!("Uyarı: çapa Telegram'a gönderilemedi: {h}");
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(h) => eprintln!("Uyarı: çapa yazılamadı: {h}"),
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(a.capa.aralik_dk.max(1) * 60)).await;
+        }
+    });
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -245,6 +297,29 @@ mod testler {
         assert!(r.sorun.unwrap().contains("hash'i çapadakinden farklı"));
         drop(depo);
         temizle(&db, &capa);
+    }
+
+    #[test]
+    fn telegram_capasi_varsayilanda_kapali_ve_mesaj_bicimi() {
+        let mut a = crate::ayarlar::Ayarlar::default();
+        assert!(!telegram_gonderilmeli(&a, true), "varsayılan kapalı");
+        a.capa.telegram = true;
+        assert!(
+            !telegram_gonderilmeli(&a, true),
+            "Telegram kanalı kapalıyken gönderilmez"
+        );
+        a.telegram.aktif = true;
+        a.telegram.chat_id = "123".into();
+        assert!(telegram_gonderilmeli(&a, true));
+        assert!(!telegram_gonderilmeli(&a, false), "token yoksa gönderilmez");
+        let c = Capa {
+            zaman: "2026-11-29T10:00:00+03:00".into(),
+            kayit_sayisi: 7,
+            son_id: 7,
+            son_hash: "a".repeat(64),
+        };
+        let m = capa_mesaji(&c);
+        assert!(m.contains(&"a".repeat(64)) && m.contains("Kayıt #7"));
     }
 
     #[test]

@@ -331,3 +331,14 @@ yazamadığı yerde koruma sağlar (modül belgesi).
 **YAPILMADI (kullanım limiti):** canlı modda periyodik çapa görevi ve Telegram'a çapa gönderme
 (`CapaAyarlari.aktif/aralik_dk/telegram` alanları tanımlı ama henüz kullanılmıyor). Şimdilik `--capa-yaz`
 zamanlanmış görevle çalıştırılabilir. Kullanıcının olaylar.db'si üzerinde çalıştırılmadı.
+
+### 4.3 Hash çapası (tamamlandı)
+Eklenen: canlı modda (`--takip`, `--panel`) periyodik çapa görevi (`capa::periyodik_baslat`): başlangıçta bir
+kez, sonra `aralik_dk` (60) dakikada bir; zincir ilerlediyse dosyaya ekler (SQLite/dosya `spawn_blocking`'te).
+Ayarlar her turda watch kanalından okunur (panelden değişiklik uygulanır). `capa.telegram` (varsayılan KAPALI)
+ve Telegram kanalı açık + sohbet kimliği + token varsa son hash Telegram'a düz metin gider; bu oturumda hiç
+gönderilmedi. Başlangıçta konsola çapa dosyası ve Telegram durumu yazılır.
+Doğrulama: 166 test (Telegram kararı ve mesaj biçimi testli). Duman testi (geçici klasör, `.env` okunmaz):
+boş veritabanıyla başlangıçta çapa yazılmadı (zincir boş: beklenen), 7 kayıtlı veritabanıyla yeniden başlatınca
+çapa yazıldı, `--dogrula` "Çapalar SAĞLAM: 1 çapa".
+Sınır: kapanışta (Ctrl+C) çapa yazılmıyor; son turdan sonraki kayıtlar bir sonraki başlangıca kadar çapasız.
