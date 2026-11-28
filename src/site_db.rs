@@ -78,67 +78,102 @@ impl SiteVeritabani {
 
     /// Son çağrıdan beri eklenen olaylar, zamana göre sıralı.
     /// İlk çağrı bütün geçmişi döner (analizci kullanıcıların "normal"ini buradan öğrenir).
+    ///
+    /// Hata davranışı (olay kaybı olmasın, tek kötü satır izlemeyi durdurmasın):
+    /// - Değeri okunamayan satır (NULL, yanlış tür, bozuk zaman) uyarıyla ATLANIR, id ilerler.
+    /// - Sorgu düzeyinde hata (kilit, tablo yok) olursa `Err` döner ve HİÇBİR id ilerlemez;
+    ///   bir sonraki turda aynı satırlar yeniden okunur.
     pub fn yeni_olaylar(&mut self) -> rusqlite::Result<Vec<HesapOlayi>> {
         let mut olaylar = Vec::new();
 
-        let mut sorgu = self.baglanti.prepare(
+        let son_giris = tablo_oku(
+            &self.baglanti,
+            "giris_denemeleri",
             "SELECT id, kullanici_adi, ip, basarili, zaman
                FROM giris_denemeleri WHERE id > ?1 ORDER BY id",
+            self.son_giris_id,
+            &mut olaylar,
+            |s| {
+                let kullanici: String = s.get(1)?;
+                let ip: String = s.get(2)?;
+                let basarili: bool = s.get(3)?;
+                Ok(zaman_coz(&s.get::<_, String>(4)?)
+                    .map(|zaman| HesapOlayi::Giris { kullanici, ip, basarili, zaman }))
+            },
         )?;
-        let satirlar = sorgu.query_map(params![self.son_giris_id], |s| {
-            Ok((s.get::<_, i64>(0)?, s.get(1)?, s.get(2)?, s.get(3)?, s.get::<_, String>(4)?))
-        })?;
-        for satir in satirlar {
-            let (id, kullanici, ip, basarili, zaman) = satir?;
-            self.son_giris_id = id;
-            if let Some(zaman) = zaman_coz(&zaman) {
-                olaylar.push(HesapOlayi::Giris { kullanici, ip, basarili, zaman });
-            }
-        }
 
-        let mut sorgu = self.baglanti.prepare(
+        let son_sifre = tablo_oku(
+            &self.baglanti,
+            "sifre_degisiklikleri",
             "SELECT s.id, k.kullanici_adi, s.ip, s.zaman
                FROM sifre_degisiklikleri s JOIN kullanicilar k ON k.id = s.kullanici_id
               WHERE s.id > ?1 ORDER BY s.id",
+            self.son_sifre_id,
+            &mut olaylar,
+            |s| {
+                let kullanici: String = s.get(1)?;
+                let ip: String = s.get(2)?;
+                Ok(zaman_coz(&s.get::<_, String>(3)?)
+                    .map(|zaman| HesapOlayi::SifreDegisikligi { kullanici, ip, zaman }))
+            },
         )?;
-        let satirlar = sorgu.query_map(params![self.son_sifre_id], |s| {
-            Ok((s.get::<_, i64>(0)?, s.get(1)?, s.get(2)?, s.get::<_, String>(3)?))
-        })?;
-        for satir in satirlar {
-            let (id, kullanici, ip, zaman) = satir?;
-            self.son_sifre_id = id;
-            if let Some(zaman) = zaman_coz(&zaman) {
-                olaylar.push(HesapOlayi::SifreDegisikligi { kullanici, ip, zaman });
-            }
-        }
 
-        let mut sorgu = self.baglanti.prepare(
+        let son_islem = tablo_oku(
+            &self.baglanti,
+            "islemler",
             "SELECT i.id, k.kullanici_adi, i.sembol, i.tur, i.adet * i.fiyat, i.zaman
                FROM islemler i JOIN kullanicilar k ON k.id = i.kullanici_id
               WHERE i.id > ?1 ORDER BY i.id",
+            self.son_islem_id,
+            &mut olaylar,
+            |s| {
+                let kullanici: String = s.get(1)?;
+                let sembol: String = s.get(2)?;
+                let tur: String = s.get(3)?;
+                let tutar: f64 = s.get(4)?;
+                Ok(zaman_coz(&s.get::<_, String>(5)?)
+                    .map(|zaman| HesapOlayi::Islem { kullanici, sembol, tur, tutar, zaman }))
+            },
         )?;
-        let satirlar = sorgu.query_map(params![self.son_islem_id], |s| {
-            Ok((
-                s.get::<_, i64>(0)?,
-                s.get(1)?,
-                s.get(2)?,
-                s.get(3)?,
-                s.get(4)?,
-                s.get::<_, String>(5)?,
-            ))
-        })?;
-        for satir in satirlar {
-            let (id, kullanici, sembol, tur, tutar, zaman) = satir?;
-            self.son_islem_id = id;
-            if let Some(zaman) = zaman_coz(&zaman) {
-                olaylar.push(HesapOlayi::Islem { kullanici, sembol, tur, tutar, zaman });
-            }
-        }
+
+        // Üç tablo da başarıyla okunduysa ilerle.
+        self.son_giris_id = son_giris;
+        self.son_sifre_id = son_sifre;
+        self.son_islem_id = son_islem;
 
         // Kararlı sıralama: aynı saniyedeki olaylar giriş -> şifre -> işlem sırasında kalır.
         olaylar.sort_by_key(|o| o.zaman());
         Ok(olaylar)
     }
+}
+
+/// Bir tablonun `son_id`'den sonraki satırlarını okur, olaya çevrilenleri listeye ekler.
+/// Dönüş: okunan son id. `donustur` hata verirse satır uyarıyla atlanır; `Ok(None)` da atlanır.
+/// Sorgunun ilk sütunu `id` olmalı.
+fn tablo_oku<F>(
+    baglanti: &Connection,
+    tablo: &str,
+    sql: &str,
+    son_id: i64,
+    olaylar: &mut Vec<HesapOlayi>,
+    donustur: F,
+) -> rusqlite::Result<i64>
+where
+    F: Fn(&rusqlite::Row) -> rusqlite::Result<Option<HesapOlayi>>,
+{
+    let mut sorgu = baglanti.prepare(sql)?;
+    let mut satirlar = sorgu.query(params![son_id])?;
+    let mut en_son = son_id;
+    while let Some(satir) = satirlar.next()? {
+        let id: i64 = satir.get(0)?;
+        en_son = id;
+        match donustur(satir) {
+            Ok(Some(olay)) => olaylar.push(olay),
+            Ok(None) => {}
+            Err(hata) => eprintln!("Uyarı: site veritabanında okunamayan satır atlandı ({tablo} id={id}): {hata}"),
+        }
+    }
+    Ok(en_son)
 }
 
 /// "2026-11-27T12:00:00Z" -> yerel saatte tarih. Site UTC kaydediyor, loglar yerel saatte;
@@ -196,6 +231,45 @@ mod testler {
             .execute("INSERT INTO islemler VALUES (2, 1, 'ASELS', 'satim', 5, 50.0, '2026-11-27T10:10:00Z')", [])
             .unwrap();
         assert_eq!(site.yeni_olaylar().unwrap().len(), 1);
+
+        drop(site);
+        let _ = std::fs::remove_file(&yol);
+    }
+
+    #[test]
+    fn bozuk_satir_atlanir_digerleri_kaybolmaz() {
+        let yol = ornek_db("bozuk");
+        Connection::open(&yol)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO giris_denemeleri VALUES (2, 'ali', NULL, 0, '2026-11-27T10:06:00Z');
+                 INSERT INTO giris_denemeleri VALUES (3, 'ali', '192.0.2.1', 1, '2026-11-27T10:07:00Z');
+                 INSERT INTO islemler VALUES (2, 1, NULL, 'alim', 1, 1.0, '2026-11-27T10:08:00Z');",
+            )
+            .unwrap();
+        let mut site = SiteVeritabani::ac(&yol).unwrap();
+
+        // NULL ip / NULL sembol içeren satırlar atlanır, geri kalan 4 olay gelir.
+        let olaylar = site.yeni_olaylar().expect("bozuk satır bütün okumayı düşürmemeli");
+        assert_eq!(olaylar.len(), 4);
+        // Bozuk satır bir sonraki turda yeniden hata vermez.
+        assert!(site.yeni_olaylar().unwrap().is_empty());
+
+        drop(site);
+        let _ = std::fs::remove_file(&yol);
+    }
+
+    #[test]
+    fn okuma_hatasinda_olay_kaybolmaz() {
+        let yol = ornek_db("kayip");
+        let mut site = SiteVeritabani::ac(&yol).unwrap();
+        // islemler tablosunu geçici olarak okunamaz yap: giriş/şifre olayları okunmuş olsa da
+        // hata dönerse, bir sonraki başarılı okumada yine gelmeliler.
+        let yazici = Connection::open(&yol).unwrap();
+        yazici.execute_batch("ALTER TABLE islemler RENAME TO islemler_x;").unwrap();
+        assert!(site.yeni_olaylar().is_err());
+        yazici.execute_batch("ALTER TABLE islemler_x RENAME TO islemler;").unwrap();
+        assert_eq!(site.yeni_olaylar().unwrap().len(), 3);
 
         drop(site);
         let _ = std::fs::remove_file(&yol);
