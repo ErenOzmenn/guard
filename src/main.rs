@@ -1,6 +1,8 @@
 // portfoy-guard: nginx loglarını ve sitenin veritabanını izleyip şüpheli davranışta alarm üretir.
 // Kullanım için config.rs'nin başına bak. Servis + panel: `portfoy-guard --panel`
 
+#![forbid(unsafe_code)]
+
 mod alert;
 mod analiz;
 mod ayarlar;
@@ -99,7 +101,14 @@ async fn main() {
         // Telegram sadece canlı modda: tek seferlik taramada geçmiş alarmlar telefona yağmasın.
         let telegram = TelegramIstemci::yukle();
         if telegram.token_var() {
-            println!("Telegram: token bulundu (bildirimler {})", if ayarlar.telegram.aktif { "açık" } else { "kapalı, panelden açılabilir" });
+            println!(
+                "Telegram: token bulundu (bildirimler {})",
+                if ayarlar.telegram.aktif {
+                    "açık"
+                } else {
+                    "kapalı, panelden açılabilir"
+                }
+            );
         }
         let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
         isleyici.kanal_ekle(Box::new(kanal));
@@ -128,7 +137,11 @@ async fn main() {
 fn zinciri_dogrula(depo: &OlayDeposu, arg: &Argumanlar) -> i32 {
     match depo.zinciri_dogrula() {
         Ok(r) if r.saglam => {
-            println!("Denetim zinciri SAĞLAM: {} kayıt ({})", r.kayit_sayisi, arg.db_yolu.display());
+            println!(
+                "Denetim zinciri SAĞLAM: {} kayıt ({})",
+                r.kayit_sayisi,
+                arg.db_yolu.display()
+            );
             println!("Son hash: {}", r.son_hash);
             0
         }

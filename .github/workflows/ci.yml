@@ -1,0 +1,40 @@
+# Henüz push edilmiyor; depo GitHub'a çıktığında çalışmaya hazır.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  kontrol:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cargo test
+
+  bagimliliklar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: araçlar
+        run: cargo install --locked cargo-audit cargo-deny
+      - name: audit
+        # İstisnanın gerekçesi deny.toml'da.
+        run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543
+      - name: deny
+        run: cargo deny check

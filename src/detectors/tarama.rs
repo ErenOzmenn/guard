@@ -16,10 +16,32 @@ use std::collections::{HashMap, VecDeque};
 
 /// Normal bir kullanıcının istemeyeceği, tarayıcıların ilk denediği yollar (küçük harf).
 const HASSAS_YOLLAR: [&str; 26] = [
-    "/.env", "/.git", "/.svn", "/.hg", "/.aws", "/.ssh", "/.htaccess", "/.htpasswd",
-    "/.ds_store", "/.vscode", "/.idea", "/wp-admin", "/wp-login.php", "/wp-config",
-    "/xmlrpc.php", "/phpmyadmin", "/pma", "/admin", "/administrator", "/server-status",
-    "/actuator", "/config.php", "/config.json", "/backup", "/cgi-bin", "/vendor/phpunit",
+    "/.env",
+    "/.git",
+    "/.svn",
+    "/.hg",
+    "/.aws",
+    "/.ssh",
+    "/.htaccess",
+    "/.htpasswd",
+    "/.ds_store",
+    "/.vscode",
+    "/.idea",
+    "/wp-admin",
+    "/wp-login.php",
+    "/wp-config",
+    "/xmlrpc.php",
+    "/phpmyadmin",
+    "/pma",
+    "/admin",
+    "/administrator",
+    "/server-status",
+    "/actuator",
+    "/config.php",
+    "/config.json",
+    "/backup",
+    "/cgi-bin",
+    "/vendor/phpunit",
 ];
 
 /// Yedek / döküm dosyası uzantıları: site.sql, db.bak, www.zip gibi.
@@ -27,9 +49,24 @@ const HASSAS_UZANTILAR: [&str; 8] = [".sql", ".bak", ".old", ".swp", ".zip", ".t
 
 /// Bilinen saldırı / tarama araçları (user-agent içinde, küçük harf).
 const SALDIRI_ARACLARI: [&str; 18] = [
-    "sqlmap", "hydra", "nikto", "nmap", "masscan", "nuclei", "dirbuster", "gobuster",
-    "feroxbuster", "ffuf", "wfuzz", "zgrab", "acunetix", "netsparker", "wpscan", "whatweb",
-    "medusa", "commix",
+    "sqlmap",
+    "hydra",
+    "nikto",
+    "nmap",
+    "masscan",
+    "nuclei",
+    "dirbuster",
+    "gobuster",
+    "feroxbuster",
+    "ffuf",
+    "wfuzz",
+    "zgrab",
+    "acunetix",
+    "netsparker",
+    "wpscan",
+    "whatweb",
+    "medusa",
+    "commix",
 ];
 
 /// Bu kadar istekte bir, artık ilgisiz IP'ler bellekten silinir.
@@ -113,7 +150,7 @@ impl Dedektor for TaramaDedektoru {
     fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
         let simdi = kayit.zaman;
         self.islenen += 1;
-        if self.islenen % TEMIZLIK_ARALIGI == 0 {
+        if self.islenen.is_multiple_of(TEMIZLIK_ARALIGI) {
             self.temizle(simdi);
         }
 
@@ -124,7 +161,10 @@ impl Dedektor for TaramaDedektoru {
                     return Some(Self::alarm(
                         "saldiri_araci",
                         kayit,
-                        format!("saldırı aracı tespit edildi: {arac} | UA: {}", guvenli_ozet(&kayit.user_agent)),
+                        format!(
+                            "saldırı aracı tespit edildi: {arac} | UA: {}",
+                            guvenli_ozet(&kayit.user_agent)
+                        ),
                     ));
                 }
             }
@@ -198,11 +238,21 @@ mod testler {
     #[test]
     fn hassas_yollar_yakalanir() {
         for yol in [
-            "/.env", "/.git/config", "/wp-login.php", "/admin", "/yedek/site.sql",
-            "/%2e%65nv", "/static/../../etc/passwd", "/.ENV",
+            "/.env",
+            "/.git/config",
+            "/wp-login.php",
+            "/admin",
+            "/yedek/site.sql",
+            "/%2e%65nv",
+            "/static/../../etc/passwd",
+            "/.ENV",
         ] {
             let mut d = dedektor();
-            assert_eq!(turler(&mut d, &[kayit("203.0.113.99", 0, yol, 404, "curl/8.4.0")]), vec!["tarama"], "{yol}");
+            assert_eq!(
+                turler(&mut d, &[kayit("203.0.113.99", 0, yol, 404, "curl/8.4.0")]),
+                vec!["tarama"],
+                "{yol}"
+            );
         }
     }
 
@@ -249,9 +299,11 @@ mod testler {
 
     #[test]
     fn kapali_kurallar_calismaz() {
-        let mut ayarlar = TaramaAyarlari::default();
-        ayarlar.hassas_yol = false;
-        ayarlar.saldiri_araci = false;
+        let ayarlar = TaramaAyarlari {
+            hassas_yol: false,
+            saldiri_araci: false,
+            ..Default::default()
+        };
         let mut d = TaramaDedektoru::new(ayarlar);
         assert!(turler(&mut d, &[kayit("203.0.113.1", 0, "/.env", 404, "nikto")]).is_empty());
     }

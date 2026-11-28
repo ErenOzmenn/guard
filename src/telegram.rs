@@ -245,11 +245,7 @@ pub struct TelegramKanali {
 
 impl TelegramKanali {
     /// Gönderim görevini başlatır ve kanalı döner.
-    pub fn baslat(
-        istemci: TelegramIstemci,
-        ayarlar: watch::Receiver<Ayarlar>,
-        durum: Arc<CalismaDurumu>,
-    ) -> Self {
+    pub fn baslat(istemci: TelegramIstemci, ayarlar: watch::Receiver<Ayarlar>, durum: Arc<CalismaDurumu>) -> Self {
         let (kuyruk, mut alici) = mpsc::unbounded_channel::<(String, String)>();
         tokio::spawn(async move {
             while let Some((chat_id, metin)) = alici.recv().await {
@@ -350,11 +346,7 @@ mod testler {
     #[test]
     fn env_dosyasi_okunur() {
         let yol = std::env::temp_dir().join(format!("pg-env-{}", std::process::id()));
-        fs::write(
-            &yol,
-            "# yorum\nBASKA=1\nTELEGRAM_BOT_TOKEN = \"123:abc\"\n",
-        )
-        .unwrap();
+        fs::write(&yol, "# yorum\nBASKA=1\nTELEGRAM_BOT_TOKEN = \"123:abc\"\n").unwrap();
         assert_eq!(env_dosyasindan_oku(&yol, "TELEGRAM_BOT_TOKEN"), Some("123:abc".into()));
         assert_eq!(env_dosyasindan_oku(&yol, "YOK"), None);
         let _ = fs::remove_file(&yol);
@@ -370,13 +362,23 @@ mod testler {
         ]);
         let s = sohbetleri_cikar(&veri);
         assert_eq!(s.len(), 2);
-        assert_eq!(s[0], Sohbet { chat_id: "111".into(), ad: "Eren".into(), tur: "private".into() });
+        assert_eq!(
+            s[0],
+            Sohbet {
+                chat_id: "111".into(),
+                ad: "Eren".into(),
+                tur: "private".into()
+            }
+        );
         assert_eq!(s[1].ad, "Alarmlar");
     }
 
     #[tokio::test]
     async fn token_yoksa_anlasilir_hata() {
-        let istemci = TelegramIstemci { http: reqwest::Client::new(), token: None };
+        let istemci = TelegramIstemci {
+            http: reqwest::Client::new(),
+            token: None,
+        };
         let hata = istemci.mesaj_gonder("123", "test").await.unwrap_err();
         assert!(hata.contains("TELEGRAM_BOT_TOKEN tanımlı değil"));
     }
@@ -386,7 +388,12 @@ mod testler {
         let mut ayarlar = Ayarlar::default();
         let (gonderici, alici) = watch::channel(ayarlar.clone());
         let (kuyruk, mut cikis) = mpsc::unbounded_channel();
-        let mut kanal = TelegramKanali { ayarlar: alici, kuyruk, hiz: HizSiniri::default(), bastirilan: 0 };
+        let mut kanal = TelegramKanali {
+            ayarlar: alici,
+            kuyruk,
+            hiz: HizSiniri::default(),
+            bastirilan: 0,
+        };
 
         // Kapalıyken gönderilmez.
         kanal.gonder(&alarm("a")).unwrap();

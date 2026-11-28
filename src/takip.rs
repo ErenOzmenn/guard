@@ -132,10 +132,7 @@ mod testler {
         let mut satirlar = Vec::new();
         let takip = takip_et(yol, bastan, |s| satirlar.push(s.to_string()));
         // İkisini aynı anda yürüt; takip hiç bitmediği için zaman aşımıyla keseriz.
-        let _ = timeout(Duration::from_millis(1500), async {
-            tokio::join!(takip, yazici)
-        })
-        .await;
+        let _ = timeout(Duration::from_millis(1500), async { tokio::join!(takip, yazici) }).await;
         satirlar
     }
 

@@ -30,3 +30,22 @@ Plan: her Yüksek/Orta bulgu için önce kırmızı test, sonra düzeltme, ayrı
 - O4: kırmızı testte NULL'lanan hash'ler yeniden mühürlenip zincir "sağlam" çıktı. Mühürleme artık
   yalnızca şema göçüyle aynı işlemde. Kullanıcının mevcut olaylar.db'si zaten göç görmüş, etkilenmez.
 - Ertelenen: O6 → 4.3 (plan adımı). D1–D8 Düşük: `docs/guvenlik-inceleme.md`'de gerekçeleriyle.
+
+### 0.2 Kalite kapıları
+Plan: `scripts/kontrol.ps1` (fmt, clippy -D warnings, test, audit, deny), `deny.toml`, `forbid(unsafe_code)`,
+CI dosyası.
+- Kod daha önce hiç rustfmt'ten geçmemişti. `rustfmt.toml` ile `max_width = 120` seçildi (Türkçe uzun
+  tanımlayıcılar; 100'de çok fazla satır bölünüyordu) ve tek seferde biçimlendirildi (16 dosya, yalnızca biçim).
+- Clippy: 4 `manual_is_multiple_of`, 2 test içi `field_reassign_with_default` düzeltildi. `--all-targets` ile
+  testler de kapsamda.
+- `cargo audit`: 226 crate, bilinen açık yok. Tek uyarı RUSTSEC-2026-0543 (chrono bakımsız, düzeltilmiş
+  sürüm yok). **Karar:** `--deny warnings` KULLANILIYOR ama bu kimlik `--ignore` ile ve deny.toml'da gerekçeyle
+  istisna. Böylece yeni bir bakımsız/yanked uyarısı kapıyı kırmızıya çevirir; bilinen tek uyarı görünür kalır.
+  chrono'nun yerine geçecek crate (ör. jiff) ayrı bir iş olarak değerlendirilmeli; şimdilik açık sayılmaz.
+- `cargo deny`: proje crate'i lisanssız olduğu için hata verdi. `publish = false` eklendi (yayımlanmayacak),
+  lisans kararı Faz 6'da kullanıcıya sorulacak. Kullanılmayan `BSD-2-Clause` izni çıkarıldı.
+  Kalan uyarılar: `core-foundation` ve `syn` iki sürüm (reqwest/rustls ve derive zinciri); `multiple-versions = "warn"`.
+- Kodda `unsafe` yok → `#![forbid(unsafe_code)]`.
+- `.github/workflows/ci.yml` hazır (Linux + Windows; push yapılmadı).
+- Not: Windows PowerShell 5.1 BOM'suz UTF-8 betikteki Türkçe karakterleri bozuyor; `kontrol.ps1` BOM'lu.
+- Araç: cargo-audit ve cargo-deny 0.22.2 `cargo install --locked` ile kuruldu.

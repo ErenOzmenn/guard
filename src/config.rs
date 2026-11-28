@@ -113,7 +113,15 @@ mod testler {
     #[test]
     fn tum_secenekler() {
         let a = oku(&[
-            "--panel", "--bastan", "--db", "x.db", "--site-db", "site.db", "--ayarlar", "a.json", "access.log",
+            "--panel",
+            "--bastan",
+            "--db",
+            "x.db",
+            "--site-db",
+            "site.db",
+            "--ayarlar",
+            "a.json",
+            "access.log",
         ])
         .unwrap();
         assert_eq!(a.log_yolu, Some(PathBuf::from("access.log")));

@@ -60,9 +60,18 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
     let uygulama = Router::new()
         .route("/", get(|| async { dosya(HTML, "text/html; charset=utf-8") }))
         .route("/panel.css", get(|| async { dosya(CSS, "text/css; charset=utf-8") }))
-        .route("/panel.js", get(|| async { dosya(JS, "text/javascript; charset=utf-8") }))
-        .route("/giris", get(|| async { dosya(GIRIS_HTML, "text/html; charset=utf-8") }))
-        .route("/giris.js", get(|| async { dosya(GIRIS_JS, "text/javascript; charset=utf-8") }))
+        .route(
+            "/panel.js",
+            get(|| async { dosya(JS, "text/javascript; charset=utf-8") }),
+        )
+        .route(
+            "/giris",
+            get(|| async { dosya(GIRIS_HTML, "text/html; charset=utf-8") }),
+        )
+        .route(
+            "/giris.js",
+            get(|| async { dosya(GIRIS_JS, "text/javascript; charset=utf-8") }),
+        )
         .route("/api/giris", post(api_giris))
         .route("/api/cikis", post(api_cikis))
         .route("/api/sifre", post(api_sifre))
@@ -163,7 +172,11 @@ async fn api_cikis(State(d): State<Arc<PanelDurumu>>, basliklar: HeaderMap) -> R
     if let Some(anahtar) = istek_anahtari(&basliklar) {
         d.giris.cikis(&anahtar);
     }
-    ([(header::SET_COOKIE, giris::cerez_sil())], Json(json!({ "tamam": true }))).into_response()
+    (
+        [(header::SET_COOKIE, giris::cerez_sil())],
+        Json(json!({ "tamam": true })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -172,7 +185,11 @@ struct SifreIstegi {
     yeni: String,
 }
 
-async fn api_sifre(State(d): State<Arc<PanelDurumu>>, basliklar: HeaderMap, Json(istek): Json<SifreIstegi>) -> Response {
+async fn api_sifre(
+    State(d): State<Arc<PanelDurumu>>,
+    basliklar: HeaderMap,
+    Json(istek): Json<SifreIstegi>,
+) -> Response {
     let anahtar = istek_anahtari(&basliklar).unwrap_or_default();
     match d.giris.sifre_degistir(istek.eski, istek.yeni, &anahtar).await {
         Ok(()) => Json(json!({ "tamam": true })).into_response(),
@@ -232,7 +249,11 @@ fn telegram_durumu(d: &PanelDurumu, ayarlar: &Ayarlar) -> String {
         return String::from("kapalı");
     }
     let son = CalismaDurumu::oku(&d.calisma.telegram_durumu);
-    if son.is_empty() { String::from("izleniyor (henüz gönderim yok)") } else { son }
+    if son.is_empty() {
+        String::from("izleniyor (henüz gönderim yok)")
+    } else {
+        son
+    }
 }
 
 #[derive(Deserialize)]

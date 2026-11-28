@@ -94,7 +94,11 @@ impl GirisYoneticisi {
             .acquire()
             .await
             .map_err(|_| GirisHatasi::Sunucu("doğrulama kapalı".into()))?;
-        let hash = self.sifre_hash.lock().map_err(|_| GirisHatasi::Sunucu("kilit".into()))?.clone();
+        let hash = self
+            .sifre_hash
+            .lock()
+            .map_err(|_| GirisHatasi::Sunucu("kilit".into()))?
+            .clone();
         // Argon2 bilerek yavaştır; async iş parçacığını bloklamamak için ayrı thread'de.
         let dogru = tokio::task::spawn_blocking(move || sifre_dogru_mu(&sifre, &hash))
             .await
@@ -110,7 +114,10 @@ impl GirisYoneticisi {
     /// Kilitli değilse bu denemeyi (henüz sonucu belli olmadan) kaydeder.
     /// Kontrol ve kayıt aynı kilit altında: arada başka bir istek araya giremez.
     fn deneme_ayir(&self) -> Result<(), GirisHatasi> {
-        let mut b = self.basarisizlar.lock().map_err(|_| GirisHatasi::Sunucu("kilit".into()))?;
+        let mut b = self
+            .basarisizlar
+            .lock()
+            .map_err(|_| GirisHatasi::Sunucu("kilit".into()))?;
         let simdi = Instant::now();
         while b.front().is_some_and(|t| simdi.duration_since(*t) > KILIT_PENCERESI) {
             b.pop_front();
@@ -118,7 +125,9 @@ impl GirisYoneticisi {
         if b.len() >= KILIT_DENEME {
             let gecen = b.front().map(|ilk| simdi.duration_since(*ilk)).unwrap_or_default();
             let kalan = KILIT_PENCERESI.saturating_sub(gecen);
-            return Err(GirisHatasi::Kilitli { kalan_sn: kalan.as_secs() + 1 });
+            return Err(GirisHatasi::Kilitli {
+                kalan_sn: kalan.as_secs() + 1,
+            });
         }
         b.push_back(simdi);
         Ok(())
@@ -186,7 +195,7 @@ fn rastgele_sifre() -> String {
     let baytlar: [u8; 20] = rand::random();
     let mut sifre = String::new();
     for (i, b) in baytlar.iter().enumerate() {
-        if i > 0 && i % 4 == 0 {
+        if i > 0 && i.is_multiple_of(4) {
             sifre.push('-');
         }
         sifre.push(SIFRE_ALFABESI[(*b % 32) as usize] as char);
@@ -281,7 +290,10 @@ mod testler {
             assert_eq!(g.giris_yap("yanlis".into()).await, Err(GirisHatasi::YanlisSifre));
         }
         // Doğru şifre bile kilit süresince reddedilir.
-        assert!(matches!(g.giris_yap(sifre.unwrap()).await, Err(GirisHatasi::Kilitli { .. })));
+        assert!(matches!(
+            g.giris_yap(sifre.unwrap()).await,
+            Err(GirisHatasi::Kilitli { .. })
+        ));
         let _ = fs::remove_file(&yol);
     }
 
@@ -313,10 +325,16 @@ mod testler {
         let sifre = sifre.unwrap();
         let a = g.giris_yap(sifre.clone()).await.unwrap();
         for _ in 0..KILIT_DENEME {
-            assert!(g.sifre_degistir("yanlis".into(), "yeni-uzun-sifre".into(), &a).await.is_err());
+            assert!(g
+                .sifre_degistir("yanlis".into(), "yeni-uzun-sifre".into(), &a)
+                .await
+                .is_err());
         }
         // Doğru mevcut şifre bile kilit süresince kabul edilmez; şifre değişmemiş olmalı.
-        assert!(g.sifre_degistir(sifre.clone(), "yeni-uzun-sifre".into(), &a).await.is_err());
+        assert!(g
+            .sifre_degistir(sifre.clone(), "yeni-uzun-sifre".into(), &a)
+            .await
+            .is_err());
         assert!(matches!(g.giris_yap(sifre).await, Err(GirisHatasi::Kilitli { .. })));
         let _ = fs::remove_file(&yol);
     }
@@ -330,8 +348,13 @@ mod testler {
         let b = g.giris_yap(sifre.clone()).await.unwrap();
 
         assert!(g.sifre_degistir(sifre.clone(), "kisa".into(), &a).await.is_err());
-        assert!(g.sifre_degistir("yanlis".into(), "yeni-uzun-sifre".into(), &a).await.is_err());
-        g.sifre_degistir(sifre.clone(), "yeni-uzun-sifre".into(), &a).await.unwrap();
+        assert!(g
+            .sifre_degistir("yanlis".into(), "yeni-uzun-sifre".into(), &a)
+            .await
+            .is_err());
+        g.sifre_degistir(sifre.clone(), "yeni-uzun-sifre".into(), &a)
+            .await
+            .unwrap();
 
         assert!(g.oturum_gecerli(&a));
         assert!(!g.oturum_gecerli(&b));
@@ -343,7 +366,10 @@ mod testler {
     #[test]
     fn cerez_okuma() {
         let anahtar = rastgele_anahtar();
-        assert_eq!(cerezden_anahtar(&format!("tema=koyu; {CEREZ_ADI}={anahtar}")), Some(anahtar));
+        assert_eq!(
+            cerezden_anahtar(&format!("tema=koyu; {CEREZ_ADI}={anahtar}")),
+            Some(anahtar)
+        );
         assert_eq!(cerezden_anahtar(&format!("{CEREZ_ADI}=' OR 1=1")), None);
     }
 }

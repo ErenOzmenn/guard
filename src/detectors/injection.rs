@@ -28,12 +28,24 @@ impl InjectionDedektoru {
         let tanimlar: [(&'static str, &'static str, &str); 9] = [
             ("sql_injection", "tirnak + OR karsilastirmasi", r"'\s*or\s*'?\w*'?\s*="),
             ("sql_injection", "UNION SELECT", r"union(\s+all)?\s+select"),
-            ("sql_injection", "zincirleme komut", r";\s*(drop|delete|insert|update|truncate)\s"),
-            ("sql_injection", "zaman tabanli (sleep/benchmark)", r"(sleep|benchmark|pg_sleep)\s*\("),
+            (
+                "sql_injection",
+                "zincirleme komut",
+                r";\s*(drop|delete|insert|update|truncate)\s",
+            ),
+            (
+                "sql_injection",
+                "zaman tabanli (sleep/benchmark)",
+                r"(sleep|benchmark|pg_sleep)\s*\(",
+            ),
             ("sql_injection", "sema kesfi", r"information_schema"),
             ("xss", "script etiketi", r"<\s*script"),
             ("xss", "javascript: adresi", r"javascript\s*:"),
-            ("xss", "olay ozelligi (onerror vb.)", r"\bon(error|load|click|mouseover|focus)\s*="),
+            (
+                "xss",
+                "olay ozelligi (onerror vb.)",
+                r"\bon(error|load|click|mouseover|focus)\s*=",
+            ),
             ("xss", "iframe etiketi", r"<\s*iframe"),
         ];
 
@@ -67,12 +79,7 @@ impl Dedektor for InjectionDedektoru {
                     tur: kural.tur,
                     ip: kayit.ip.clone(),
                     zaman: kayit.zaman,
-                    aciklama: format!(
-                        "{} | {} {}",
-                        kural.ad,
-                        kayit.metot,
-                        guvenli_ozet(&cozulmus)
-                    ),
+                    aciklama: format!("{} | {} {}", kural.ad, kayit.metot, guvenli_ozet(&cozulmus)),
                 });
             }
         }
@@ -171,7 +178,10 @@ mod testler {
 
     #[test]
     fn union_select_yakalanir() {
-        assert_eq!(tur("/islemler?id=1+UNION+SELECT+password+FROM+users"), Some("sql_injection"));
+        assert_eq!(
+            tur("/islemler?id=1+UNION+SELECT+password+FROM+users"),
+            Some("sql_injection")
+        );
     }
 
     #[test]

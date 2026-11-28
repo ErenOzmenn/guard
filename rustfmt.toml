@@ -1,0 +1,2 @@
+# Kod Türkçe ve tanımlayıcılar uzun; 100 sütunda çok fazla satır bölünüyordu.
+max_width = 120

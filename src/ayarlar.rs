@@ -117,7 +117,11 @@ pub struct BruteForceAyarlari {
 
 impl Default for BruteForceAyarlari {
     fn default() -> Self {
-        BruteForceAyarlari { aktif: true, esik: 5, pencere_sn: 60 }
+        BruteForceAyarlari {
+            aktif: true,
+            esik: 5,
+            pencere_sn: 60,
+        }
     }
 }
 
@@ -301,7 +305,11 @@ impl Ayarlar {
             h.push("Panel portu 1024-65535 olmalı.".to_string());
         }
 
-        if h.is_empty() { Ok(()) } else { Err(h) }
+        if h.is_empty() {
+            Ok(())
+        } else {
+            Err(h)
+        }
     }
 }
 

@@ -61,10 +61,8 @@ pub struct SiteVeritabani {
 
 impl SiteVeritabani {
     pub fn ac(yol: &Path) -> rusqlite::Result<Self> {
-        let baglanti = Connection::open_with_flags(
-            yol,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        let baglanti =
+            Connection::open_with_flags(yol, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         // Site o an yazıyorsa hemen hata verme, en fazla 2 sn bekle.
         baglanti.busy_timeout(Duration::from_secs(2))?;
         baglanti.pragma_update(None, "query_only", true)?;
@@ -97,8 +95,12 @@ impl SiteVeritabani {
                 let kullanici: String = s.get(1)?;
                 let ip: String = s.get(2)?;
                 let basarili: bool = s.get(3)?;
-                Ok(zaman_coz(&s.get::<_, String>(4)?)
-                    .map(|zaman| HesapOlayi::Giris { kullanici, ip, basarili, zaman }))
+                Ok(zaman_coz(&s.get::<_, String>(4)?).map(|zaman| HesapOlayi::Giris {
+                    kullanici,
+                    ip,
+                    basarili,
+                    zaman,
+                }))
             },
         )?;
 
@@ -113,8 +115,13 @@ impl SiteVeritabani {
             |s| {
                 let kullanici: String = s.get(1)?;
                 let ip: String = s.get(2)?;
-                Ok(zaman_coz(&s.get::<_, String>(3)?)
-                    .map(|zaman| HesapOlayi::SifreDegisikligi { kullanici, ip, zaman }))
+                Ok(
+                    zaman_coz(&s.get::<_, String>(3)?).map(|zaman| HesapOlayi::SifreDegisikligi {
+                        kullanici,
+                        ip,
+                        zaman,
+                    }),
+                )
             },
         )?;
 
@@ -131,8 +138,13 @@ impl SiteVeritabani {
                 let sembol: String = s.get(2)?;
                 let tur: String = s.get(3)?;
                 let tutar: f64 = s.get(4)?;
-                Ok(zaman_coz(&s.get::<_, String>(5)?)
-                    .map(|zaman| HesapOlayi::Islem { kullanici, sembol, tur, tutar, zaman }))
+                Ok(zaman_coz(&s.get::<_, String>(5)?).map(|zaman| HesapOlayi::Islem {
+                    kullanici,
+                    sembol,
+                    tur,
+                    tutar,
+                    zaman,
+                }))
             },
         )?;
 
@@ -228,7 +240,10 @@ mod testler {
         assert!(site.yeni_olaylar().unwrap().is_empty());
         Connection::open(&yol)
             .unwrap()
-            .execute("INSERT INTO islemler VALUES (2, 1, 'ASELS', 'satim', 5, 50.0, '2026-11-27T10:10:00Z')", [])
+            .execute(
+                "INSERT INTO islemler VALUES (2, 1, 'ASELS', 'satim', 5, 50.0, '2026-11-27T10:10:00Z')",
+                [],
+            )
             .unwrap();
         assert_eq!(site.yeni_olaylar().unwrap().len(), 1);
 
@@ -266,9 +281,13 @@ mod testler {
         // islemler tablosunu geçici olarak okunamaz yap: giriş/şifre olayları okunmuş olsa da
         // hata dönerse, bir sonraki başarılı okumada yine gelmeliler.
         let yazici = Connection::open(&yol).unwrap();
-        yazici.execute_batch("ALTER TABLE islemler RENAME TO islemler_x;").unwrap();
+        yazici
+            .execute_batch("ALTER TABLE islemler RENAME TO islemler_x;")
+            .unwrap();
         assert!(site.yeni_olaylar().is_err());
-        yazici.execute_batch("ALTER TABLE islemler_x RENAME TO islemler;").unwrap();
+        yazici
+            .execute_batch("ALTER TABLE islemler_x RENAME TO islemler;")
+            .unwrap();
         assert_eq!(site.yeni_olaylar().unwrap().len(), 3);
 
         drop(site);

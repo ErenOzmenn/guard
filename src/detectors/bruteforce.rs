@@ -64,7 +64,7 @@ impl Dedektor for BruteForceDedektoru {
 
         let simdi = kayit.zaman;
         self.islenen += 1;
-        if self.islenen % TEMIZLIK_ARALIGI == 0 {
+        if self.islenen.is_multiple_of(TEMIZLIK_ARALIGI) {
             self.temizle(simdi);
         }
 

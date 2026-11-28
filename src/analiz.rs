@@ -19,10 +19,7 @@ pub fn en_cok_reddedilen_ipler(kayitlar: &[LogKaydi], n: usize) -> Vec<(String, 
         }
     }
 
-    let mut liste: Vec<(String, usize)> = sayaclar
-        .into_iter()
-        .map(|(ip, adet)| (ip.to_string(), adet))
-        .collect();
+    let mut liste: Vec<(String, usize)> = sayaclar.into_iter().map(|(ip, adet)| (ip.to_string(), adet)).collect();
 
     liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     liste.truncate(n);
@@ -69,10 +66,7 @@ mod testler {
         let sonuc = en_cok_reddedilen_ipler(&kayitlar, 2);
         assert_eq!(
             sonuc,
-            vec![
-                (String::from("192.0.2.3"), 3),
-                (String::from("192.0.2.2"), 2),
-            ]
+            vec![(String::from("192.0.2.3"), 3), (String::from("192.0.2.2"), 2),]
         );
     }
 

@@ -1,0 +1,45 @@
+# cargo-deny yapılandırması (cargo deny check). Gerekçeler: docs/gunluk.md (0.2).
+
+[graph]
+all-features = false
+no-default-features = false
+
+[advisories]
+# Bilinen güvenlik açığı her zaman hata. Bakımsız crate uyarısı da hata; bilinen ve
+# gerekçelendirilmiş olanlar burada tek tek yok sayılır.
+ignore = [
+    # chrono bakımsız ilan edildi (2026-09-14), düzeltilmiş sürüm yok. Bilinen bir açık değil.
+    # Bütün zaman alanları chrono'ya bağlı; değiştirmek ayrı bir iş. Takipte.
+    { id = "RUSTSEC-2026-0543", reason = "chrono bakımsız; açık değil, alternatif henüz değerlendirilmedi" },
+]
+
+[licenses]
+# Bağımlılık ağacında görülen izin verici lisanslar.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+# Projenin kendisi henüz lisanslanmadı (Faz 6'da kullanıcıya sorulacak).
+ignore = true
+
+[bans]
+# Aynı crate'in birden fazla sürümü: uyarı (ekosistemde yaygın, kendi başına risk değil).
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+# Yalnızca crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
