@@ -6,6 +6,7 @@
 use crate::detectors::{Alarm, Dedektor};
 use crate::parser::LogKaydi;
 use crate::site_db::HesapOlayi;
+use crate::tls::TlsGozlemi;
 use chrono::{DateTime, FixedOffset};
 
 /// Olayın geldiği OSI katmanı (raporlama ve tespit kataloğu için).
@@ -13,6 +14,8 @@ use chrono::{DateTime, FixedOffset};
 pub enum Katman {
     /// Oturum (ör. oturum ele geçirme; sinyal HTTP logundan okunur).
     L5,
+    /// Sunum (TLS, sertifikalar).
+    L6,
     /// Uygulama (HTTP, site olayları).
     L7,
 }
@@ -21,6 +24,7 @@ impl Katman {
     pub fn ad(&self) -> &'static str {
         match self {
             Katman::L5 => "L5",
+            Katman::L6 => "L6",
             Katman::L7 => "L7",
         }
     }
@@ -33,12 +37,15 @@ pub enum Olay<'a> {
     Log(&'a LogKaydi),
     /// Site veritabanından uygulama olayı (giriş, şifre değişikliği, işlem).
     Hesap(&'a HesapOlayi),
+    /// TLS el sıkışması ve sertifika gözlemi (Faz 4.2).
+    Tls(&'a TlsGozlemi),
 }
 
 impl Olay<'_> {
     pub fn katman(&self) -> Katman {
         match self {
             Olay::Log(_) | Olay::Hesap(_) => Katman::L7,
+            Olay::Tls(_) => Katman::L6,
         }
     }
 
@@ -46,6 +53,7 @@ impl Olay<'_> {
         match self {
             Olay::Log(k) => k.zaman,
             Olay::Hesap(h) => h.zaman(),
+            Olay::Tls(g) => g.zaman,
         }
     }
 
@@ -53,6 +61,7 @@ impl Olay<'_> {
         match self {
             Olay::Log(_) => "log",
             Olay::Hesap(_) => "hesap",
+            Olay::Tls(_) => "tls",
         }
     }
 }
@@ -62,12 +71,14 @@ impl Olay<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SahipliOlay {
     Hesap(HesapOlayi),
+    Tls(TlsGozlemi),
 }
 
 impl SahipliOlay {
     pub fn olay(&self) -> Olay<'_> {
         match self {
             SahipliOlay::Hesap(h) => Olay::Hesap(h),
+            SahipliOlay::Tls(g) => Olay::Tls(g),
         }
     }
 }

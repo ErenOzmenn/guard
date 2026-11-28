@@ -18,6 +18,7 @@
 //   --ozet DOSYA              --tekrar-oynat sonucunu JSON olarak da yaz.
 //   --acikla SATIR|DOSYA:N    Bir log satırının neden alarm verdiğini/vermediğini açıkla.
 //   --hesap-acikla KULLANICI  Site DB'sinden kullanıcının risk etkenlerini ve skorunu göster.
+//   --tls-denetle H:P[,H:P]   Kendi sunucularının sertifika bitişi, adı, protokolü (yalnızca kendi hedeflerin).
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
@@ -40,6 +41,7 @@ pub struct Argumanlar {
     pub ozet: Option<PathBuf>,
     pub acikla: Option<String>,
     pub hesap_acikla: Option<String>,
+    pub tls_denetle: Option<String>,
 }
 
 impl Argumanlar {
@@ -62,6 +64,7 @@ impl Argumanlar {
             ozet: None,
             acikla: None,
             hesap_acikla: None,
+            tls_denetle: None,
         };
 
         let mut argumanlar = argumanlar;
@@ -85,6 +88,7 @@ impl Argumanlar {
                 "--ozet" => a.ozet = Some(PathBuf::from(deger(&mut argumanlar, "--ozet")?)),
                 "--acikla" => a.acikla = Some(deger(&mut argumanlar, "--acikla")?),
                 "--hesap-acikla" => a.hesap_acikla = Some(deger(&mut argumanlar, "--hesap-acikla")?),
+                "--tls-denetle" => a.tls_denetle = Some(deger(&mut argumanlar, "--tls-denetle")?),
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
@@ -106,6 +110,7 @@ impl Argumanlar {
             a.tekrar_oynat.is_some(),
             a.acikla.is_some(),
             a.hesap_acikla.is_some(),
+            a.tls_denetle.is_some(),
         ];
         if cevrimdisi.iter().filter(|x| **x).count() > 1 {
             return Err(String::from(
@@ -130,6 +135,7 @@ impl Argumanlar {
             || self.tekrar_oynat.is_some()
             || self.acikla.is_some()
             || self.hesap_acikla.is_some()
+            || self.tls_denetle.is_some()
     }
 
     /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.

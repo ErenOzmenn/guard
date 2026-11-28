@@ -16,6 +16,7 @@ use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::Alarm;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
 use crate::parser::{LogKaydi, Parser};
+use crate::tls::TlsDedektoru;
 use chrono::{Local, TimeDelta};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -136,6 +137,8 @@ pub(crate) fn dedektor_listesi(a: &Ayarlar) -> Vec<KuruluDedektor> {
             Box::new(HesapRiskAnalizcisi::new(a.hesap.clone())),
         );
     }
+    // TLS gözlemleri yalnızca TLS kaynağından gelir (--tls-denetle); diğer olaylarda maliyeti yok.
+    ekle(anahtar(&a.tls), Box::new(TlsDedektoru::new(a.tls.uyari_gun)));
     liste
 }
 

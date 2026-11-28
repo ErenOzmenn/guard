@@ -19,6 +19,7 @@ pub struct Ayarlar {
     pub beyaz_liste: BeyazListeAyarlari,
     pub oturum: OturumAyarlari,
     pub id_tarama: IdTaramaAyarlari,
+    pub tls: TlsAyarlari,
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
@@ -144,6 +145,25 @@ impl Default for OturumAyarlari {
                 String::from("/api/logout"),
             ],
             tekrar_dk: 30,
+        }
+    }
+}
+
+/// TLS / sertifika denetçisi (`--tls-denetle`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TlsAyarlari {
+    /// Sertifikanın bitmesine bu kadar gün (ya da daha az) kalınca alarm.
+    pub uyari_gun: i64,
+    /// Bağlantı ve el sıkışma için zaman aşımı.
+    pub zaman_asimi_sn: u64,
+}
+
+impl Default for TlsAyarlari {
+    fn default() -> Self {
+        TlsAyarlari {
+            uyari_gun: 14,
+            zaman_asimi_sn: 10,
         }
     }
 }
@@ -400,6 +420,10 @@ impl Ayarlar {
 
         if let Err(hatalar) = crate::beyaz_liste::BeyazListe::kur(&self.beyaz_liste) {
             h.extend(hatalar);
+        }
+
+        if !(0..=365).contains(&self.tls.uyari_gun) || !(1..=120).contains(&self.tls.zaman_asimi_sn) {
+            h.push("TLS uyarı süresi 0-365 gün, zaman aşımı 1-120 sn olmalı.".to_string());
         }
 
         let i = &self.id_tarama;

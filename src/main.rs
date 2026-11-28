@@ -22,6 +22,7 @@ mod storage;
 mod takip;
 mod tekrar;
 mod telegram;
+mod tls;
 // Sahte log üretecinin çekirdeği; burada yalnızca testleri (parser ile uyum) derlenir.
 #[cfg(test)]
 mod uretec;
@@ -92,6 +93,8 @@ async fn main() {
             acikla::calistir(hedef, &ayarlar)
         } else if let Some(kullanici) = &arg.hesap_acikla {
             acikla::hesap_calistir(kullanici, &ayarlar)
+        } else if let Some(hedefler) = &arg.tls_denetle {
+            tls::calistir(hedefler, &ayarlar).await
         } else {
             Ok(())
         };

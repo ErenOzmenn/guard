@@ -294,3 +294,28 @@ Faz 1 tohum 42 değerlendirmesi: eski bütün sayılar aynı (fark yalnızca Faz
 Ölçüm (beklenmeyen): uçtan uca 362 k → 315 k satır/sn. Dedektör başına: populasyon 93 → 214 ns, tarama
 413 → 543 ns; büyük kısmı 3.1'deki `ip_anahtari`'nın (IP ayrıştırma + String) her dedektörde her satırda
 çalışmasından. İyileştirme adayı: anahtarı satır başına bir kez hesaplayıp olaya eklemek. Tek ölçüm.
+
+### 4.2 TLS / sertifika denetçisi
+Plan: `src/tls.rs`; `--tls-denetle HOST:PORT[,...]`; gözlem → `TlsKaynagi` (Kaynak) → işleyici →
+`TlsDedektoru` (L6). Test yalnızca yerel (127.0.0.1) kendinden imzalı sertifikayla. **Hiçbir dış hedefe
+bağlanılmadı.**
+Kararlar ve doğrulamalar:
+- Crate'ler: rustls 0.23.46 ve tokio-rustls 0.26.6 (projede zaten reqwest üzerinden vardı, aws-lc-rs
+  sağlayıcısı derleniyordu) doğrudan bağımlılık oldu; `x509-parser 0.18.1` (sertifika ayrıştırma);
+  `rcgen 0.14.10` yalnızca dev (test sertifikası). API imzaları (`ServerCertVerifier`,
+  `verify_tls12/13_signature`, `ClientConfig::builder_with_provider`, `ASN1Time::timestamp`,
+  `subject_alternative_name`, `CertificateParams::not_after`) crate kaynağından doğrulandı.
+  cargo-deny (lisans/kaynak) ve cargo-audit yeşil.
+- Doğrulayıcı her sertifikayı **kabul eder** (süresi dolmuş/kendinden imzalıyı da inceleyebilmek için),
+  el sıkışma imzalarını sağlayıcıyla doğrular; bağlantıdan veri alınmaz/gönderilmez. Sağlayıcı açıkça
+  `aws_lc_rs::default_provider()` (iki sağlayıcı birden etkin olursa `builder()` paniklemesin).
+- Bulgular: süresi dolmuş, `uyari_gun` (14) içinde doluyor, ad uyuşmuyor (SAN; tam ya da tek etiket joker),
+  el sıkışma/bağlantı hatası. Alarm türü `tls_sertifika`; yalnızca CLI'de, konsola (DB/Telegram yok).
+- **Sınırlar (belgelendi):** zayıf şifre takımı yalnızca dolaylı (rustls zayıf takım ve TLS<1.2 desteklemez:
+  yalnızca bunları sunan sunucu "el sıkışma başarısız" olarak görünür; güçlü takımların yanında zayıf takım
+  sunulup sunulmadığı görülemez); zincirin güvenilir köke bağlanması denetlenmiyor.
+- 4.1'in tasarım iddiası burada sınandı: yeni kaynak + yeni olay türü için `Olay::Tls` varyantı ve
+  `Katman::L6` eklendi (derleyici bütün `match`'leri gösterdi), işleyici/beyaz liste/kanallar değişmedi.
+Doğrulama: 5 test (geçerli: TLSv1_3, kalan 88-90 gün, ad uyuyor, alarm yok; 5 gün kala ve 3 gün önce dolmuş →
+alarm; ad uyuşmazlığı → alarm; kapalı port ve geçersiz hedefler → panik yok). CLI: kapalı yerel port →
+hata raporu + alarm; "kotu hedef" → reddedildi.
