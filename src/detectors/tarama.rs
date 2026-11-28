@@ -8,7 +8,7 @@
 // Aynı IP için aynı türde alarm `tekrar_sn` boyunca tekrarlanmaz (alarm yağmuru olmasın).
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{Alarm, Dedektor};
+use super::{zaman_listesi, Alarm, Dedektor};
 use crate::ayarlar::TaramaAyarlari;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
@@ -113,12 +113,17 @@ impl TaramaDedektoru {
         self.son_alarm.retain(|_, z| simdi - *z < tekrar);
     }
 
-    fn alarm(tur: &'static str, kayit: &LogKaydi, aciklama: String) -> Alarm {
+    fn alarm(&self, tur: &'static str, kayit: &LogKaydi, aciklama: String, mut kanit: Vec<String>) -> Alarm {
+        kanit.push(format!(
+            "tekrar bastırma: aynı IP için aynı türde alarm {} sn içinde bir kez",
+            self.ayarlar.tekrar_sn
+        ));
         Alarm {
             tur,
             ip: kayit.ip.clone(),
             zaman: kayit.zaman,
             aciklama,
+            kanit,
         }
     }
 }
@@ -129,12 +134,19 @@ fn sade_yol(yol: &str) -> String {
     url_coz(&url_coz(sorgusuz)).to_lowercase()
 }
 
-fn hassas_mi(yol: &str) -> bool {
-    HASSAS_YOLLAR.iter().any(|h| yol.starts_with(h))
-        || HASSAS_UZANTILAR.iter().any(|u| yol.ends_with(u))
-        // Dizin atlama (path traversal): /../../etc/passwd
-        || yol.contains("../")
-        || yol.contains("/etc/passwd")
+/// Yol hassas mı; öyleyse hangi kalıba uyduğu (kanıt için).
+fn hassas_kalip(yol: &str) -> Option<String> {
+    if let Some(h) = HASSAS_YOLLAR.iter().find(|h| yol.starts_with(**h)) {
+        return Some(format!("hassas yol öneki `{h}`"));
+    }
+    if let Some(u) = HASSAS_UZANTILAR.iter().find(|u| yol.ends_with(**u)) {
+        return Some(format!("yedek/döküm uzantısı `{u}`"));
+    }
+    // Dizin atlama (path traversal): /../../etc/passwd
+    if yol.contains("../") {
+        return Some(String::from("dizin atlama `../`"));
+    }
+    yol.contains("/etc/passwd").then(|| String::from("`/etc/passwd`"))
 }
 
 fn saldiri_araci(user_agent: &str) -> Option<&'static str> {
@@ -158,13 +170,17 @@ impl Dedektor for TaramaDedektoru {
         if self.ayarlar.saldiri_araci {
             if let Some(arac) = saldiri_araci(&kayit.user_agent) {
                 if self.alarm_verilebilir("saldiri_araci", &kayit.ip, simdi) {
-                    return Some(Self::alarm(
+                    return Some(self.alarm(
                         "saldiri_araci",
                         kayit,
                         format!(
                             "saldırı aracı tespit edildi: {arac} | UA: {}",
                             guvenli_ozet(&kayit.user_agent)
                         ),
+                        vec![
+                            format!("kural: user-agent bilinen bir saldırı aracı adı içeriyor (`{arac}`)"),
+                            format!("user-agent: {}", guvenli_ozet(&kayit.user_agent)),
+                        ],
                     ));
                 }
             }
@@ -173,17 +189,24 @@ impl Dedektor for TaramaDedektoru {
         // 2) Hassas yol denemesi.
         if self.ayarlar.hassas_yol {
             let yol = sade_yol(&kayit.yol);
-            if hassas_mi(&yol) && self.alarm_verilebilir("tarama", &kayit.ip, simdi) {
-                return Some(Self::alarm(
-                    "tarama",
-                    kayit,
-                    format!(
-                        "hassas yol denemesi: {} {} -> {}",
-                        kayit.metot,
-                        guvenli_ozet(&yol),
-                        kayit.durum
-                    ),
-                ));
+            if let Some(kalip) = hassas_kalip(&yol) {
+                if self.alarm_verilebilir("tarama", &kayit.ip, simdi) {
+                    return Some(self.alarm(
+                        "tarama",
+                        kayit,
+                        format!(
+                            "hassas yol denemesi: {} {} -> {}",
+                            kayit.metot,
+                            guvenli_ozet(&yol),
+                            kayit.durum
+                        ),
+                        vec![
+                            format!("kural: {kalip}"),
+                            format!("sorgusuz, iki kez URL-çözülmüş yol: {}", guvenli_ozet(&yol)),
+                            format!("sunucu cevabı: {}", kayit.durum),
+                        ],
+                    ));
+                }
             }
         }
 
@@ -196,19 +219,57 @@ impl Dedektor for TaramaDedektoru {
                 kuyruk.pop_front();
             }
             let adet = kuyruk.len();
+            let zamanlar = zaman_listesi(kuyruk.iter());
             if adet >= self.ayarlar.esik_404 && self.alarm_verilebilir("cok_404", &kayit.ip, simdi) {
-                return Some(Self::alarm(
+                return Some(self.alarm(
                     "cok_404",
                     kayit,
                     format!(
                         "{} saniye içinde {adet} adet 404 (dizin/dosya tahmini)",
                         self.ayarlar.pencere_404_sn
                     ),
+                    vec![
+                        format!(
+                            "kural: aynı IP'den {} sn içinde en az {} adet 404",
+                            self.ayarlar.pencere_404_sn, self.ayarlar.esik_404
+                        ),
+                        format!("penceredeki 404'ler ({adet}, son 10): {zamanlar}"),
+                    ],
                 ));
             }
         }
 
         None
+    }
+
+    fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
+        let mut v = Vec::new();
+        let arac = saldiri_araci(&kayit.user_agent);
+        v.push(match (self.ayarlar.saldiri_araci, arac) {
+            (false, _) => String::from("saldırı aracı kuralı kapalı"),
+            (true, Some(a)) => format!("user-agent saldırı aracı içeriyor: `{a}`"),
+            (true, None) => String::from("user-agent bilinen saldırı araçlarından birini içermiyor"),
+        });
+        let yol = sade_yol(&kayit.yol);
+        v.push(match (self.ayarlar.hassas_yol, hassas_kalip(&yol)) {
+            (false, _) => String::from("hassas yol kuralı kapalı"),
+            (true, Some(k)) => format!("hassas yol: {k}"),
+            (true, None) => format!("yol hassas değil: {}", guvenli_ozet(&yol)),
+        });
+        if self.ayarlar.cok_404 && kayit.durum == 404 {
+            let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
+            let onceki = self
+                .hatalar_404
+                .get(&kayit.ip)
+                .map_or(0, |q| q.iter().filter(|t| kayit.zaman - **t <= pencere).count());
+            v.push(format!(
+                "404: bu IP'nin son {} sn'deki 404 sayısı {onceki}, bu satırla {}; eşik {}",
+                self.ayarlar.pencere_404_sn,
+                onceki + 1,
+                self.ayarlar.esik_404
+            ));
+        }
+        v
     }
 }
 

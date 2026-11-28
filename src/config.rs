@@ -16,6 +16,8 @@
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
 //   --tekrar-oynat LOG        Eski logu dedektörlerden geçir; Telegram'a ve denetim kaydına YAZMAZ.
 //   --ozet DOSYA              --tekrar-oynat sonucunu JSON olarak da yaz.
+//   --acikla SATIR|DOSYA:N    Bir log satırının neden alarm verdiğini/vermediğini açıkla.
+//   --hesap-acikla KULLANICI  Site DB'sinden kullanıcının risk etkenlerini ve skorunu göster.
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
 
 use std::path::PathBuf;
@@ -36,6 +38,8 @@ pub struct Argumanlar {
     pub degerlendir: Option<(PathBuf, PathBuf)>,
     pub tekrar_oynat: Option<PathBuf>,
     pub ozet: Option<PathBuf>,
+    pub acikla: Option<String>,
+    pub hesap_acikla: Option<String>,
 }
 
 impl Argumanlar {
@@ -56,6 +60,8 @@ impl Argumanlar {
             degerlendir: None,
             tekrar_oynat: None,
             ozet: None,
+            acikla: None,
+            hesap_acikla: None,
         };
 
         let mut argumanlar = argumanlar;
@@ -77,6 +83,8 @@ impl Argumanlar {
                 }
                 "--tekrar-oynat" => a.tekrar_oynat = Some(PathBuf::from(deger(&mut argumanlar, "--tekrar-oynat")?)),
                 "--ozet" => a.ozet = Some(PathBuf::from(deger(&mut argumanlar, "--ozet")?)),
+                "--acikla" => a.acikla = Some(deger(&mut argumanlar, "--acikla")?),
+                "--hesap-acikla" => a.hesap_acikla = Some(deger(&mut argumanlar, "--hesap-acikla")?),
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
@@ -92,7 +100,13 @@ impl Argumanlar {
         if a.bastan && !(a.takip || a.panel) {
             return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
         }
-        let cevrimdisi = [a.benchmark.is_some(), a.degerlendir.is_some(), a.tekrar_oynat.is_some()];
+        let cevrimdisi = [
+            a.benchmark.is_some(),
+            a.degerlendir.is_some(),
+            a.tekrar_oynat.is_some(),
+            a.acikla.is_some(),
+            a.hesap_acikla.is_some(),
+        ];
         if cevrimdisi.iter().filter(|x| **x).count() > 1 {
             return Err(String::from(
                 "--benchmark, --degerlendir ve --tekrar-oynat aynı anda kullanılamaz",
@@ -111,7 +125,11 @@ impl Argumanlar {
 
     /// Olay veritabanını ve alarm kanallarını hiç açmayan modlardan biri mi?
     pub fn cevrimdisi_mod(&self) -> bool {
-        self.benchmark.is_some() || self.degerlendir.is_some() || self.tekrar_oynat.is_some()
+        self.benchmark.is_some()
+            || self.degerlendir.is_some()
+            || self.tekrar_oynat.is_some()
+            || self.acikla.is_some()
+            || self.hesap_acikla.is_some()
     }
 
     /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.

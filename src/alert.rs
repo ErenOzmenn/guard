@@ -69,6 +69,7 @@ mod testler {
             ip: String::from("203.0.113.5\x1b[2J"),
             zaman: DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
             aciklama: String::from("kullanıcı=ali\r\n[2026-11-28 10:00:00] sahte satır\x07"),
+            kanit: Vec::new(),
         };
         let satir = konsol_satiri(&alarm);
         assert!(!satir.chars().any(|c| c.is_control()), "{satir:?}");
@@ -83,6 +84,8 @@ pub struct PanelAlarmi {
     pub ip: String,
     pub zaman: String,
     pub aciklama: String,
+    /// "Neden bu alarm" (yalnızca canlı akışta; denetim kaydında yok).
+    pub kanit: Vec<String>,
 }
 
 /// Alarmları panele yayınlayan kanal. `broadcast`: aynı alarm, paneli açık olan
@@ -102,6 +105,7 @@ impl AlarmKanali for PanelKanali {
             ip: alarm.ip.clone(),
             zaman: alarm.zaman.format("%Y-%m-%d %H:%M:%S").to_string(),
             aciklama: alarm.aciklama.clone(),
+            kanit: alarm.kanit.clone(),
         });
         Ok(())
     }

@@ -181,3 +181,21 @@ Kararlar:
 - Hesap (site_db) analizi replay'e dahil değil; yalnızca log.
 Doğrulama: `test-data/sample.log` iki kez → özet SHA-256 aynı, yeni `.db` oluşmadı; 7 alarm.
 Not: varsayılan tek seferlik tarama (seçeneksiz) hâlâ `olaylar.db`'ye yazar; geçmiş incelemek için replay kullanılmalı.
+
+### 2.2 Explain modu
+Plan: `Alarm`'a `kanit: Vec<String>`; `Dedektor` trait'ine varsayılan gövdeli `acikla(&self, &LogKaydi)`
+(mevcut imza bozulmadı); `--acikla SATIR|DOSYA:N`, `--hesap-acikla KULLANICI`.
+Kararlar:
+- **Kanıt kalıcı değil:** denetim kaydına yazılmıyor (hash zincirinin kayıt biçimi değişmesin, eski
+  kayıtlar doğrulanabilir kalsın). Replay çıktısında, JSON özetinde, `--acikla`'da ve panelin canlı akışında
+  ("Neden?" açılır listesi, yalnızca textContent) gösteriliyor. Panelin alarm listesinde (DB'den) yok.
+- **Bağlamlı açıklama:** `DOSYA:N` ilk N-1 satırı dedektörlerden geçirir; durum gerçek (sayaçlar, pencere,
+  baz çizgi). `acikla()` satır işlenmeden ÖNCEKİ durumu, kanıt SONRAKİ durumu gösterir.
+- Popülasyon kanıtı koşulları ✓/✗ ile listeler (eşik, IP, yeni oranı, başarı, baz çizgi/ısınma).
+- Hesap riski: alarm kanıtı etken listesi (+puan, neden, zaman); `--hesap-acikla` site DB'sini salt-okunur
+  baştan işleyip kullanıcının skorunu, bilinen IP sayısını, işlem medyanını, penceredeki etkenleri yazar.
+- Bütün çıktılar `kontrol_kacir`'dan geçer (saldırgan metni terminali bozamaz; testli).
+Kabul: 7 alarm türünün her biri için "→ ALARM" + "kanıt: kural:" satırı testte doğrulanıyor
+(`acikla::testler`, `hesap::testler::hesap_alarmi_etkenleri...`).
+Örnek: Faz 0'daki SQLi yanlış pozitifi (`f1-42` satır 8719) açıklandı: eşleşen parça `"sleep ("`,
+desen `(sleep|benchmark|pg_sleep)\s*\(`.

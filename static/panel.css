@@ -145,6 +145,10 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 .zaman { color: var(--soluk); font-variant-numeric: tabular-nums; }
 .ip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
 .metin-acik { overflow-wrap: anywhere; }
+.kanit { margin-top: 4px; font-size: 13px; color: var(--soluk); }
+.kanit summary { cursor: pointer; width: max-content; }
+.kanit ul { margin: 4px 0 0; padding-left: 18px; }
+.kanit li { border: 0; padding: 1px 0; display: list-item; }
 
 /* Alarmlar */
 .filtre { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }

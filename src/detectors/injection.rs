@@ -74,16 +74,41 @@ impl Dedektor for InjectionDedektoru {
         let cozulmus = url_coz(&url_coz(&kayit.yol)).to_lowercase();
 
         for kural in &self.kurallar {
-            if kural.desen.is_match(&cozulmus) {
+            if let Some(eslesen) = kural.desen.find(&cozulmus) {
                 return Some(Alarm {
                     tur: kural.tur,
                     ip: kayit.ip.clone(),
                     zaman: kayit.zaman,
                     aciklama: format!("{} | {} {}", kural.ad, kayit.metot, guvenli_ozet(&cozulmus)),
+                    kanit: vec![
+                        format!("kural: {} (desen `{}`)", kural.ad, kural.desen.as_str()),
+                        format!("eşleşen parça: \"{}\"", guvenli_ozet(eslesen.as_str())),
+                        format!(
+                            "yol iki kez URL-çözülüp küçük harfe çevrildi: {}",
+                            guvenli_ozet(&cozulmus)
+                        ),
+                    ],
                 });
             }
         }
         None
+    }
+
+    fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
+        let cozulmus = url_coz(&url_coz(&kayit.yol)).to_lowercase();
+        let mut v = vec![format!("çözülmüş yol: {}", guvenli_ozet(&cozulmus))];
+        let eslesenler: Vec<&str> = self
+            .kurallar
+            .iter()
+            .filter(|k| k.desen.is_match(&cozulmus))
+            .map(|k| k.ad)
+            .collect();
+        if eslesenler.is_empty() {
+            v.push(format!("{} kuralın hiçbiri eşleşmedi", self.kurallar.len()));
+        } else {
+            v.push(format!("eşleşen kurallar: {} (ilki alarm olur)", eslesenler.join(", ")));
+        }
+        v
     }
 }
 

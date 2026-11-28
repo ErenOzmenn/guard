@@ -6,7 +6,7 @@
 //! ekrana ve istenirse bir özet dosyasına (JSON) yazılır. Aynı log + aynı ayarlar her zaman aynı
 //! özeti üretir (çalıştırma zamanı gibi değişken alanlar yok).
 
-use crate::alert::{konsol_satiri, AlarmKanali};
+use crate::alert::{konsol_satiri, kontrol_kacir, AlarmKanali};
 use crate::ayarlar::Ayarlar;
 use crate::detectors::Alarm;
 use crate::isleyici::Isleyici;
@@ -61,7 +61,9 @@ impl TekrarSonucu {
         let alarmlar: Vec<_> = self
             .alarmlar
             .iter()
-            .map(|a| json!({ "tur": a.tur, "ip": a.ip, "zaman": a.zaman.to_rfc3339(), "aciklama": a.aciklama }))
+            .map(|a| {
+                json!({ "tur": a.tur, "ip": a.ip, "zaman": a.zaman.to_rfc3339(), "aciklama": a.aciklama, "kanit": a.kanit })
+            })
             .collect();
         let ozet = json!({
             "kaynak": kaynak,
@@ -112,6 +114,9 @@ pub fn calistir(log: &Path, ozet_yolu: Option<&Path>, ayarlar: &Ayarlar, ayar_ka
     println!("Telegram'a gönderilmedi, denetim kaydına yazılmadı.\n");
     for a in &sonuc.alarmlar {
         println!("{}", konsol_satiri(a));
+        for k in &a.kanit {
+            println!("      kanıt: {}", kontrol_kacir(k));
+        }
     }
     println!(
         "\n{} satır ({} geçerli, {} bozuk), {} alarm",

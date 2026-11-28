@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+mod acikla;
 mod alert;
 mod analiz;
 mod ayarlar;
@@ -85,6 +86,10 @@ async fn main() {
             olcum::degerlendir(log, etiketler, &ayarlar, &kaynak)
         } else if let Some(log) = &arg.tekrar_oynat {
             tekrar::calistir(log, arg.ozet.as_deref(), &ayarlar, &kaynak)
+        } else if let Some(hedef) = &arg.acikla {
+            acikla::calistir(hedef, &ayarlar)
+        } else if let Some(kullanici) = &arg.hesap_acikla {
+            acikla::hesap_calistir(kullanici, &ayarlar)
         } else {
             Ok(())
         };

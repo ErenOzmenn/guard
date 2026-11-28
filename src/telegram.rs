@@ -306,6 +306,7 @@ mod testler {
             ip: String::from("203.0.113.66"),
             zaman: DateTime::parse_from_rfc3339("2026-11-27T17:06:51+03:00").unwrap(),
             aciklama: aciklama.to_string(),
+            kanit: Vec::new(),
         }
     }
 

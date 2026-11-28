@@ -278,7 +278,70 @@ fn skor_degerlendir(a: &HesapAyarlari, d: &mut KullaniciDurumu, kullanici: &str,
             guvenli_ozet(kullanici),
             nedenler.join("; ")
         ),
+        kanit: etken_kaniti(a, d, skor),
     })
+}
+
+/// Skoru oluşturan etkenler, puanları ve zamanları; eşik ve pencere.
+fn etken_kaniti(a: &HesapAyarlari, d: &KullaniciDurumu, skor: u32) -> Vec<String> {
+    let mut v = vec![format!(
+        "kural: son {} dk'daki etken puanlarının toplamı ≥ {} (şu an {skor})",
+        a.pencere_dk, a.esik
+    )];
+    v.extend(
+        d.etkenler
+            .iter()
+            .map(|e| format!("+{:<3} {}  ({})", e.puan, e.neden, e.zaman.format("%Y-%m-%d %H:%M:%S"))),
+    );
+    v
+}
+
+impl HesapRiskAnalizcisi {
+    /// `--hesap-acikla`: bir kullanıcı hakkında bilinenler ve skoru oluşturan etkenler.
+    /// `simdi`: pencerenin hesaplanacağı an (genelde son olayın zamanı).
+    pub fn kullanici_acikla(&self, kullanici: &str, simdi: Zaman) -> Vec<String> {
+        let Some(d) = self.kullanicilar.get(kullanici) else {
+            return vec![String::from("bu kullanıcıya ait olay yok")];
+        };
+        let a = &self.ayarlar;
+        let pencere = TimeDelta::minutes(a.pencere_dk);
+        let gecerli: Vec<&Etken> = d.etkenler.iter().filter(|e| simdi - e.zaman <= pencere).collect();
+        let skor: u32 = gecerli.iter().map(|e| e.puan).sum();
+        let mut v = vec![
+            format!(
+                "skor: {skor} (eşik {}, pencere {} dk, an {})",
+                a.esik,
+                a.pencere_dk,
+                simdi.format("%Y-%m-%d %H:%M:%S")
+            ),
+            format!(
+                "bilinen IP sayısı: {} (en fazla {MAKS_BILINEN_IP} hatırlanır)",
+                d.bilinen_ipler.len()
+            ),
+            format!(
+                "işlem geçmişi: {} işlem, medyan tutar {}",
+                d.islem_tutarlari.len(),
+                medyan(&d.islem_tutarlari).map_or(String::from("-"), |m| format!("{m:.0} TL"))
+            ),
+        ];
+        if let Some((t, s)) = d.son_alarm {
+            v.push(format!("son alarm: {} (skor {s})", t.format("%Y-%m-%d %H:%M:%S")));
+        }
+        if gecerli.is_empty() {
+            v.push(String::from("penceredeki etken: yok"));
+        } else {
+            v.push(String::from("penceredeki etkenler:"));
+            v.extend(gecerli.iter().map(|e| {
+                format!(
+                    "  +{:<3} {}  ({})",
+                    e.puan,
+                    e.neden,
+                    e.zaman.format("%Y-%m-%d %H:%M:%S")
+                )
+            }));
+        }
+        v
+    }
 }
 
 fn medyan(degerler: &VecDeque<f64>) -> Option<f64> {
@@ -390,6 +453,30 @@ mod testler {
         assert_eq!(alarmlar[0].ip, "203.0.113.77");
         assert!(alarmlar[0].aciklama.contains("skor=120"));
         assert!(alarmlar[0].aciklama.contains("şifre değişikliğinden 2 dk sonra"));
+    }
+
+    #[test]
+    fn hesap_alarmi_etkenleri_kanit_olarak_tasir_ve_aciklanir() {
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        let alarmlar: Vec<Alarm> = ele_gecirme().iter().filter_map(|o| a.isle(o)).collect();
+        let kanit = alarmlar[0].kanit.join("\n");
+        assert!(
+            kanit.starts_with("kural: son 60 dk'daki etken puanlarının toplamı ≥ 60 (şu an 120)"),
+            "{kanit}"
+        );
+        assert!(
+            kanit.contains("+40  şifre değişikliğinden 2 dk sonra büyük işlem"),
+            "{kanit}"
+        );
+
+        let aciklama = a.kullanici_acikla("ayse", z(106)).join("\n");
+        assert!(aciklama.contains("skor: 120 (eşik 60"), "{aciklama}");
+        assert!(aciklama.contains("bilinen IP sayısı: 2"), "{aciklama}");
+        assert!(
+            aciklama.contains("+15  daha önce görülmemiş IP'den giriş (203.0.113.77)"),
+            "{aciklama}"
+        );
+        assert!(a.kullanici_acikla("yok", z(106))[0].contains("olay yok"));
     }
 
     #[test]

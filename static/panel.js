@@ -131,12 +131,17 @@ function canliAlarmEkle(a) {
   const liste = $("#canli-liste");
   liste.querySelector(".bos")?.remove();
   const li = ogeYap("li", "yeni");
-  li.append(
-    ogeYap("span", "zaman", a.zaman),
-    turEtiketi(a.tur),
-    ogeYap("span", "ip", a.ip),
-    ogeYap("span", "metin-acik", a.aciklama),
-  );
+  const metin = ogeYap("span", "metin-acik", a.aciklama);
+  // "Neden bu alarm": dedektörün kanıtı (kural, sayılar, eşikler). Yine yalnızca textContent.
+  if (Array.isArray(a.kanit) && a.kanit.length) {
+    const ayrinti = ogeYap("details", "kanit");
+    ayrinti.append(ogeYap("summary", "", "Neden?"));
+    const ul = ogeYap("ul");
+    for (const k of a.kanit) ul.append(ogeYap("li", "", String(k)));
+    ayrinti.append(ul);
+    metin.append(ayrinti);
+  }
+  li.append(ogeYap("span", "zaman", a.zaman), turEtiketi(a.tur), ogeYap("span", "ip", a.ip), metin);
   liste.prepend(li);
   while (liste.children.length > 30) liste.lastElementChild.remove();
 }

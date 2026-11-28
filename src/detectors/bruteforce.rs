@@ -4,7 +4,7 @@
 // bir kuyrukta tutarız. Yeni deneme gelince pencereden taşanları baştan atarız.
 // Kuyrukta `esik` kadar deneme kalırsa alarm veririz.
 
-use super::{Alarm, Dedektor};
+use super::{zaman_listesi, Alarm, Dedektor};
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -102,7 +102,49 @@ impl Dedektor for BruteForceDedektoru {
                 self.pencere.num_seconds(),
                 adet
             ),
+            kanit: vec![
+                format!(
+                    "kural: aynı IP'den {} sn içinde en az {} adet 401/403",
+                    self.pencere.num_seconds(),
+                    self.esik
+                ),
+                format!(
+                    "bu IP'nin penceredeki denemeleri ({adet}): {}",
+                    zaman_listesi(kuyruk.iter())
+                ),
+                format!(
+                    "tekrar bastırma: aynı IP için {} sn boyunca yeni alarm yok",
+                    self.pencere.num_seconds()
+                ),
+            ],
         })
+    }
+
+    fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
+        if kayit.durum != 401 && kayit.durum != 403 {
+            return vec![format!("durum {} (401/403 değil): sayılmaz", kayit.durum)];
+        }
+        let onceki = self
+            .denemeler
+            .get(&kayit.ip)
+            .map_or(0, |q| q.iter().filter(|t| kayit.zaman - **t <= self.pencere).count());
+        let mut v = vec![format!(
+            "başarısız deneme: bu IP'nin son {} sn'deki denemesi {onceki}, bu satırla {}; eşik {}",
+            self.pencere.num_seconds(),
+            onceki + 1,
+            self.esik
+        )];
+        if let Some(t) = self
+            .son_alarm
+            .get(&kayit.ip)
+            .filter(|t| kayit.zaman - **t <= self.pencere)
+        {
+            v.push(format!(
+                "bu IP için {} tarihinde alarm verildi: tekrar bastırılıyor",
+                t.format("%H:%M:%S")
+            ));
+        }
+        v
     }
 }
 

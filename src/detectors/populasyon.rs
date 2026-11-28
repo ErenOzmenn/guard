@@ -8,7 +8,7 @@
 //! Tasarım ve gerekçeler: docs/tasarim-populasyon.md. Bütün yapılar bellek sınırlıdır.
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{Alarm, Dedektor};
+use super::{zaman_listesi, Alarm, Dedektor};
 use crate::ayarlar::PopulasyonAyarlari;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
@@ -295,6 +295,7 @@ impl PopulasyonDedektoru {
         }
         let adet = q.len();
         let yayilma = q.front().map(|ilk| simdi - *ilk).unwrap_or_default();
+        let q_zamanlari: Vec<Zaman> = q.iter().copied().collect();
         if adet < self.a.yavas_esik || yayilma < YAVAS_EN_AZ_YAYILMA {
             return None;
         }
@@ -320,6 +321,19 @@ impl PopulasyonDedektoru {
                 self.a.yavas_pencere_dk,
                 yayilma.num_minutes()
             ),
+            kanit: vec![
+                format!(
+                    "kural: bir IP {} dk içinde en az {} başarısız giriş, en az {} dk'ya yayılmış, başarılı girişi yok",
+                    self.a.yavas_pencere_dk,
+                    self.a.yavas_esik,
+                    YAVAS_EN_AZ_YAYILMA.num_minutes()
+                ),
+                format!(
+                    "bu IP'nin denemeleri ({adet}, son 10): {}",
+                    zaman_listesi(q_zamanlari.iter())
+                ),
+                format!("tekrar bastırma: aynı IP için {} dk", self.a.tekrar_dk),
+            ],
         })
     }
 
@@ -426,7 +440,63 @@ impl PopulasyonDedektoru {
                 guvenli_ozet(ua),
                 ilk_ipler.join(", ")
             ),
+            kanit: {
+                let mut k = vec![format!(
+                    "kural: {} dk'lık pencerede aşağıdaki koşulların hepsi (✓) sağlandı",
+                    self.a.pencere_dk
+                )];
+                k.extend(self.pencere_durumu());
+                k
+            },
         })
+    }
+
+    /// Pencerenin anlık durumu: kuralın baktığı bütün sayılar (kanıt ve --acikla için).
+    fn pencere_durumu(&self) -> Vec<String> {
+        let f = self.katkili_toplam;
+        let d = self.ip_sayac.len();
+        let w = self.a.pencere_dk as f64;
+        let sapma = (w.sqrt() * self.baz.varyans.sqrt()).max(1.0);
+        let ust = w * self.baz.ortalama + self.a.sapma_k * sapma;
+        let isindi = self.baz.ogrenilen_dk >= ISINMA_DK;
+        let yeni_oran = if d == 0 { 0.0 } else { self.yeni_ip as f64 / d as f64 };
+        let isaret = |tamam: bool| if tamam { "✓" } else { "✗" };
+        vec![
+            format!(
+                "{} başarısız giriş (IP başına en çok {IP_KATKI}): {f} (ham {}) ≥ {}",
+                isaret(f >= self.a.min_basarisiz),
+                self.pencere.len(),
+                self.a.min_basarisiz
+            ),
+            format!("{} farklı IP: {d} ≥ {}", isaret(d >= self.a.min_ip), self.a.min_ip),
+            format!(
+                "{} yeni IP oranı: %{:.0} ≥ %{:.0} ({} / {d})",
+                isaret(yeni_oran >= self.a.min_yeni_ip_orani),
+                yeni_oran * 100.0,
+                self.a.min_yeni_ip_orani * 100.0,
+                self.yeni_ip
+            ),
+            format!(
+                "{} yeni IP'lerin başarı oranı: %{:.0} ≤ %{:.0}",
+                isaret(self.yeni_basari_orani() <= self.a.en_fazla_basari_orani),
+                self.yeni_basari_orani() * 100.0,
+                self.a.en_fazla_basari_orani * 100.0
+            ),
+            if isindi {
+                format!(
+                    "{} baz çizgi: {f} > {ust:.1} (ortalama {:.2}/dk, sapma {:.2}, k = {})",
+                    isaret(f as f64 > ust),
+                    self.baz.ortalama,
+                    self.baz.varyans.sqrt(),
+                    self.a.sapma_k
+                )
+            } else {
+                format!(
+                    "· baz çizgi ısınıyor ({}/{ISINMA_DK} dk): yalnızca mutlak eşikler",
+                    self.baz.ogrenilen_dk
+                )
+            },
+        ]
     }
 
     #[cfg(test)]
@@ -452,6 +522,53 @@ fn azalt(sayac: &mut HashMap<String, u32>, anahtar: &str) {
 impl Dedektor for PopulasyonDedektoru {
     fn ad(&self) -> &'static str {
         "populasyon"
+    }
+
+    fn acikla(&self, k: &LogKaydi) -> Vec<String> {
+        if !self.giris_istegi_mi(k) {
+            return vec![format!(
+                "giriş isteği değil (POST ve yol {:?} olmalı): yalnızca IP'nin 'görüldü' bilgisi güncellenir",
+                self.a.giris_yollari
+            )];
+        }
+        let mut v = vec![format!(
+            "giriş isteği, durum {} ({}); IP {}",
+            k.durum,
+            match k.durum {
+                401 | 403 => "başarısız",
+                200 | 302 | 303 => "başarılı",
+                _ => "sayılmaz",
+            },
+            if self.yeni_mi(&k.ip, k.zaman) {
+                "yeni (10 dk'dan önce görülmemiş)"
+            } else {
+                "bilinen"
+            }
+        )];
+        v.push(format!(
+            "dağıtık kural, bu satırdan önceki {} dk'lık pencere:",
+            self.a.pencere_dk
+        ));
+        v.extend(self.pencere_durumu().into_iter().map(|s| format!("  {s}")));
+        if let Some(s) = self
+            .son_alarm
+            .filter(|s| k.zaman - s.zaman < TimeDelta::minutes(self.a.tekrar_dk))
+        {
+            v.push(format!(
+                "  son dağıtık alarm {}: tekrar bastırma süresi içinde",
+                s.zaman.format("%H:%M:%S")
+            ));
+        }
+        let yavas = self.yavas.get(&k.ip).map_or(0, |q| {
+            q.iter()
+                .filter(|t| k.zaman - **t <= TimeDelta::minutes(self.a.yavas_pencere_dk))
+                .count()
+        });
+        v.push(format!(
+            "yavaş tek-IP kuralı: bu IP'nin son {} dk'daki başarısız denemesi {yavas}; eşik {}",
+            self.a.yavas_pencere_dk, self.a.yavas_esik
+        ));
+        v
     }
 
     fn isle(&mut self, k: &LogKaydi) -> Option<Alarm> {
