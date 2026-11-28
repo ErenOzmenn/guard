@@ -372,4 +372,4 @@ testleri (9 durum). Davranış korundu: Faz 1 tohum 42 değerlendirme çıktıs�
   açıkça yazıldı. Demo GIF'i yok (ekran kaydı bu ortamda alınamadı).
 - **Özgeçmiş maddesi** (`docs/ozgecmis-maddesi.md`): yalnızca ölçülmüş rakamlar (90/100, 0 YP / 10 M, ~315 k
   satır/sn) ve her birinin kaynağı; mülakatta söylenmesi gereken çekinceler.
-- **Lisans seçilmedi**: kullanıcıya soruldu (karar bekliyor); `LICENSE` eklenmedi.
+- **Lisans:** kullanıcı MIT'i seçti; `LICENSE` (telif sahibi git yazar adı), `Cargo.toml` `license = "MIT"`, README.

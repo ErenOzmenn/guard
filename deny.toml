@@ -28,7 +28,7 @@ allow = [
 confidence-threshold = 0.8
 
 [licenses.private]
-# Projenin kendisi henüz lisanslanmadı (Faz 6'da kullanıcıya sorulacak).
+# Projenin kendisi MIT (LICENSE); yayımlanmadığı için (publish = false) private sayılır.
 ignore = true
 
 [bans]

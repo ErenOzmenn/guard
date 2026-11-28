@@ -213,4 +213,4 @@ scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo 
 ## Güvenlik ve lisans
 
 - Açık bildirme: [SECURITY.md](SECURITY.md).
-- Lisans: **henüz seçilmedi** (karar depo sahibinde).
+- Lisans: [MIT](LICENSE).
