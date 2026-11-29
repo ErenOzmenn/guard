@@ -9,9 +9,10 @@ Telegram'a gider.
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
-> synthetic labelled data (5 seeds × 1M lines) the population-level detector caught **50/50 credential
-> stuffing and 40/50 password spraying episodes that per-IP rules missed entirely (0/100)**, with **0 false
-> positives in 10M lines**, at **~315k log lines/s** end-to-end (single run, Ryzen 5 7500F). Synthetic
+> synthetic labelled data (5 seeds × 1M lines) the distributed-login detector raised a correctly typed,
+> campaign-matched alarm for **50/50 credential stuffing episodes (population-level rule) and 38/50 password
+> spraying episodes (36 of them via its slow single-source rule)**, which the per-IP brute-force rule missed
+> entirely (0/100), with **0 false positives in 10M lines**, at **~315k log lines/s** end-to-end (single run, Ryzen 5 7500F). Synthetic
 > results; real-traffic performance is unmeasured.
 
 ## Neden
@@ -144,10 +145,14 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 
 | | Sonuç |
 |---|---|
-| Credential stuffing (5 tohum, 50 bölüm) | per-IP kurallar **0/50**, + popülasyon dedektörü **50/50** |
-| Password spraying (50 bölüm) | per-IP **0/50**, + popülasyon **40/50** |
+| Credential stuffing (5 tohum, 50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **50/50** (hepsi popülasyon kuralıyla) |
+| Password spraying (50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **38/50** (36'sı yavaş tek-IP kuralıyla, 5'i popülasyon kuralıyla; herhangi bir alarmla fark edilen 40/50) |
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
-| İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-27 dk |
+| İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
+
+Yakalama, "tür ve kampanya uyumlu" ölçüdür: alarm türü bölümün türüne uyar ve dağıtık bir alarm en çok bir
+saldırı bölümüne sayılır. Daha gevşek "fark edildi" ölçüsü (herhangi bir alarm, zamanı örtüşen her bölüme)
+ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 | Hız (uçtan uca, 7 dedektör, kanalsız) | ~315 000 satır/sn (tek ölçüm, Ryzen 5 7500F) |
 | Hız (+ SQLite denetim kaydı) | ~170 000 satır/sn |
 | SQLi precision | 0.82-0.85 (masum `sleep (...)` aramaları; bilinen zayıflık) |

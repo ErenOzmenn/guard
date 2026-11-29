@@ -139,11 +139,11 @@ eşikler). Başarılı giriş (302) olmadı: demo şifreleri listede yok.
 
 Ayrıntı ve tekrarlama komutları: [kiyas.md](kiyas.md), [kiyas.csv](kiyas.csv).
 
-| | Per-IP | + popülasyon |
-|---|---:|---:|
-| Stuffing (50 bölüm) | 0 | 50 |
-| Spray (50 bölüm) | 0 | 40 |
-| `dagitik_giris` YP, 10 M satır | - | 0 |
+| | Per-IP | + `dagitik_giris` (fark edildi) | + `dagitik_giris` (tür ve kampanya uyumlu, Faz 7.4) |
+|---|---:|---:|---:|
+| Stuffing (50 bölüm) | 0 | 50 | 50 (popülasyon kuralı 50) |
+| Spray (50 bölüm) | 0 | 40 | 38 (yavaş tek-IP 36, popülasyon 5) |
+| `dagitik_giris` YP, 10 M satır | - | 0 | 0 |
 
 ### Hız ve bellek (popülasyon dedektörü eklenmiş, tohum 42 Faz 1 verisi, 1 M satır)
 
@@ -204,3 +204,25 @@ geçiyor. Kontrol: aynı veride (yukarıdaki Faz 1 verisi, `uretilen\f1-<tohum>`
 yeniden üretildi). Beklenen sonuç: varsayılan ayarda beyaz liste boş, ayrılan tek davranış beyaz liste süzmesiydi.
 Not: betik sabit sütun indeksi kullanıyordu ve Faz 3'te eklenen iki alarm sütunu yüzünden yanlış sütunu
 okuyordu (yakalanan = 0); sütun artık başlık adından ("Herhangi") bulunuyor.
+
+## Faz 7.4: "fark edildi" ve "tür/kampanya uyumlu" ölçüler (5 tohum, 2026-11-29)
+
+Aynı veri (`uretilen\f1-<tohum>`), 7.4 sonrası release ikilisi, varsayılan ayar ve `populasyon-kapali.json`.
+Tanımlar: [kiyas.md](kiyas.md) "Tanımlar". Mevcut tablolar (alarm sayıları, "fark edildi" precision/recall,
+matris) 7.2 çıktısıyla aynı; `kiyas.csv`'nin ilk 10 sütunu öncekiyle birebir aynı, 5 sütun eklendi.
+
+| Tohum | Stuffing fark edildi | Stuffing tür uyumlu | Spray fark edildi | Spray tür uyumlu | Spray: popülasyon kuralı | Spray: yavaş tek-IP | Spray tür uyumlu gecikme (sn) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 42 | 10 | 10 | 6 | 5 | 0 | 5 | 1 478 |
+| 7 | 10 | 10 | 8 | 8 | 0 | 8 | 1 047 |
+| 2026 | 10 | 10 | 10 | 10 | 2 | 9 | 1 299 |
+| 11 | 10 | 10 | 7 | 7 | 1 | 6 | 1 342 |
+| 99 | 10 | 10 | 9 | 8 | 2 | 8 | 1 219 |
+| **Toplam** | **50** | **50** | **40** | **38** | **5** | **36** | |
+
+- Stuffing'de iki ölçü aynı; yakalamaların hepsi popülasyon kuralından.
+- Spray'de 2 bölüm (tohum 42 ve 99) yalnızca, kampanya eşleşmesinde başka bir bölüme yazılan popülasyon alarmıyla
+  "fark edilmişti". Spray'i yakalayan asıl kural kaynak başına çalışan yavaş tek-IP kuralı.
+- `dagitik_giris` tür uyumlu precision her tohumda 1.000 (her dağıtık alarm tür uyumlu bir kampanyaya eşlendi).
+- Rakam düştüğü için README, kiyas.md (+ kiyas.svg), tespit-katalogu.md ve ozgecmis-maddesi.md düzeltildi
+  (90/100 → 88/100, spray 40/50 → 38/50, spray gecikmesi 17-27 → 17-25 dk).

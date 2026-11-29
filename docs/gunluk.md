@@ -432,3 +432,20 @@ Kararlar:
 Kabul: 4 test (uçtan uca: açıklama, kanıt, Telegram mesajı, panel canlı akışı, panel API JSON'u; tarama + XSS +
 ID tarama + `--acikla` çıktısında yol bölümü ve sorgudaki token yok, alarmlar yine üretiliyor; yol/parça/satır
 maskeleme kuralları). Kontrol karakteri ve uzunluk testleri (`guvenli_ozet`) aynen geçiyor.
+
+### 7.4 Doğruluk ölçütü: fark edildi ve tür/kampanya uyumlu
+Plan: mevcut ölçüyü "fark edildi" diye adlandır; yanına tür uyumlu (tek kaynaklı alarm) ve kampanya eşleşmeli
+(dağıtık alarm en çok bir bölüme) ölçü ekle; `dagitik_giris` yakalamalarını kurala göre ayır; 5 tohumu yeniden koştur.
+Kararlar:
+- Tür uyumu: alarm türü = bölüm türü; stuffing ve spray için `dagitik_giris`. Spray'de brute force alarmını uyumlu
+  saymadım (bölüm türü tek kaynaklı kuralın değil dağıtık kuralın hedefi); veride spray'de brute force alarmı 0.
+- Kampanya eşleşmesi: zamanı örtüşen ([ilk, son + 10 dk]) tür uyumlu bölümlerden başlangıcı alarma en yakın (en
+  son başlayan); eşitlikte küçük bölüm numarası. Uyumlu bölüm yoksa alarm tür uyumlu sayılmaz (precision'a girer).
+- Kural etiketi: popülasyon alarmı `ip = "dağıtık"`, yavaş tek-IP alarmı IP'li; ayrım buradan, metin aramadan.
+- Mevcut tablolar korunarak başlık adı netleştirildi ("Precision (fark edildi)") ve sona sütun eklendi, böylece
+  kıyas betiği ve eski çıktılarla karşılaştırma bozulmadı; yeni tablo ayrı.
+- Ölçüm sonucu planı değiştirdi: spray 40/50 → 38/50 ve "popülasyon dedektörü yakaladı" ifadesi spray için yanlış
+  (36/38 yavaş tek-IP kuralı). README/kiyas/katalog/özgeçmiş düzeltildi; özgeçmişte 88/100.
+Kabul: 2 yeni test (eşzamanlı üç bölüm: eski ölçüde üçü de fark edildi, yeni ölçüde yalnızca başlangıcı en yakın
+tür uyumlu bölüm; tür uyumsuz tek kaynaklı alarm yalnızca "fark edildi"). Önce derlenmiyordu (alanlar yoktu).
+5 tohum yeniden koşturuldu (olcumler.md "Faz 7.4"); ilk 10 CSV sütunu birebir aynı.

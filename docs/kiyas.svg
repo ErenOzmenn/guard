@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="baslik aciklama" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
   <title id="baslik">Dağıtık giriş saldırılarında tespit oranı</title>
-  <desc id="aciklama">Beş tohum, her senaryoda 50 bölüm. Per-IP kurallar: stuffing 0/50, spray 0/50. Popülasyon dedektörü eklenince: stuffing 50/50, spray 40/50. Yanlış pozitif 0 (10 milyon satır).</desc>
+  <desc id="aciklama">Beş tohum, her senaryoda 50 bölüm. Per-IP kurallar: stuffing 0/50, spray 0/50. dagitik_giris dedektörü eklenince (tür ve kampanya uyumlu yakalama): stuffing 50/50 (popülasyon kuralı), spray 38/50 (36 bölüm yavaş tek-IP kuralıyla). Yanlış pozitif 0 (10 milyon satır).</desc>
   <style>
     .yuzey { fill: #fcfcfb; }
     .metin { fill: #0b0b0b; }
@@ -27,7 +27,7 @@
   <rect class="baz" x="24" y="72" width="12" height="12" rx="2"/>
   <text class="metin" x="42" y="82.5" font-size="12.5">Per-IP kurallar (brute force)</text>
   <rect class="yeni" x="230" y="72" width="12" height="12" rx="2"/>
-  <text class="metin" x="248" y="82.5" font-size="12.5">+ popülasyon dedektörü</text>
+  <text class="metin" x="248" y="82.5" font-size="12.5">+ dagitik_giris (tür/kampanya uyumlu)</text>
 
   <!-- Izgara: çizim alanı y=110 (100%) .. y=310 (0%) -->
   <g>
@@ -53,13 +53,13 @@
     <text class="soluk" x="234" y="348" font-size="11.5" text-anchor="middle">ilk alarm ortanca 137–181 sn</text>
   </g>
 
-  <!-- Spray: baz 0/50, yeni 40/50 = %80 -> y = 310 - 160 = 150 -->
+  <!-- Spray: baz 0/50, yeni 38/50 = %76 -> y = 310 - 152 = 158 -->
   <g>
     <rect class="baz" x="400" y="308" width="72" height="2"/>
     <text class="metin" x="436" y="300" font-size="12.5" text-anchor="middle">0/50</text>
-    <path class="yeni" d="M476 310 V154 a4 4 0 0 1 4 -4 H544 a4 4 0 0 1 4 4 V310 Z"/>
-    <text class="metin" x="512" y="142" font-size="12.5" text-anchor="middle" font-weight="600">40/50</text>
+    <path class="yeni" d="M476 310 V162 a4 4 0 0 1 4 -4 H544 a4 4 0 0 1 4 4 V310 Z"/>
+    <text class="metin" x="512" y="150" font-size="12.5" text-anchor="middle" font-weight="600">38/50</text>
     <text class="metin" x="474" y="332" font-size="13" text-anchor="middle">Password spraying</text>
-    <text class="soluk" x="474" y="348" font-size="11.5" text-anchor="middle">ilk alarm ortanca 17–27 dk</text>
+    <text class="soluk" x="474" y="348" font-size="11.5" text-anchor="middle">ilk alarm ortanca 17–25 dk · çoğu yavaş tek-IP kuralı</text>
   </g>
 </svg>

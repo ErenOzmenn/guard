@@ -14,7 +14,7 @@ use crate::olay::Olay;
 use crate::parser::{LogKaydi, Parser};
 use crate::storage::OlayDeposu;
 use chrono::{DateTime, FixedOffset};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
@@ -337,16 +337,55 @@ struct Bolum {
     tur: String,
     ilk_zaman: Option<DateTime<FixedOffset>>,
     son_zaman: Option<DateTime<FixedOffset>>,
-    /// Alarm türü -> o türden ilk alarmın zamanı.
+    /// Alarm türü -> o türden ilk alarmın zamanı ("fark edildi" ölçüsü; dağıtık alarm örtüşen her bölüme).
     ilk_alarmlar: BTreeMap<&'static str, DateTime<FixedOffset>>,
+    /// Tür uyumlu ve kampanya eşleşmeli alarmlar: kural etiketi -> ilk alarm zamanı.
+    uyumlu_alarmlar: BTreeMap<&'static str, DateTime<FixedOffset>>,
+}
+
+/// Alarm türü bölüm türüyle uyumlu mu: aynı ad, ya da dağıtık giriş senaryolarında `dagitik_giris`.
+fn tur_uyumlu(alarm_turu: &str, bolum_turu: &str) -> bool {
+    alarm_turu == bolum_turu || (alarm_turu == "dagitik_giris" && matches!(bolum_turu, "stuffing" | "spray"))
+}
+
+/// Alarmı üreten kuralın rapordaki etiketi: `dagitik_giris` iki ayrı kuraldan gelir.
+fn kural_etiketi(alarm_turu: &'static str, dagitik: bool) -> &'static str {
+    match (alarm_turu, dagitik) {
+        ("dagitik_giris", true) => "dagitik_giris (popülasyon)",
+        ("dagitik_giris", false) => "dagitik_giris (yavaş tek-IP)",
+        (t, _) => t,
+    }
+}
+
+/// Bölüm türü başına "fark edildi" ve "tür/kampanya uyumlu" yakalama.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct KampanyaSonucu {
+    pub bolum: u64,
+    /// Herhangi bir alarmla fark edilen bölüm (dağıtık alarm örtüşen her bölüme yazılır).
+    pub fark_edildi: u64,
+    /// Tür uyumlu alarmla yakalanan bölüm (dağıtık alarm en çok bir bölüme yazılır).
+    pub uyumlu_yakalanan: u64,
+    /// Kural etiketi -> o kuralın tür uyumlu alarmıyla yakalanan bölüm sayısı.
+    pub kurala_gore: BTreeMap<&'static str, u64>,
+    /// Tür uyumlu yakalanan bölümlerde başlangıçtan ilk uyumlu alarma kadar geçen süreler, sıralı.
+    pub gecikmeler_sn: Vec<i64>,
+}
+
+impl KampanyaSonucu {
+    pub fn gecikme_ortanca(&self) -> Option<i64> {
+        self.gecikmeler_sn.get(self.gecikmeler_sn.len() / 2).copied()
+    }
 }
 
 /// Bir alarm türünün sayaçları.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TurSonucu {
     pub alarm: u64,
-    /// Saldırı satırının tetiklediği alarmlar (kaynak doğru).
+    /// "Fark edildi": saldırı satırının tetiklediği alarmlar (tür fark etmeksizin); dağıtık alarmda
+    /// zamanı herhangi bir bölüme düşenler.
     pub dogru_kaynak: u64,
+    /// Tür uyumlu: alarm türü bölüm türüyle eşleşiyor; dağıtık alarmda kampanya eşleşmesi bulundu.
+    pub tur_uyumlu: u64,
     /// Normal satırın tetiklediği alarmlar.
     pub yanlis_pozitif: u64,
     pub yp_ipler: usize,
@@ -371,6 +410,8 @@ pub struct Degerlendirme {
     /// Bölüm türü -> o türden bölüm sayısı ve her alarm türünün yakaladığı bölüm sayısı.
     /// Alarm türüyle aynı adı taşımayan senaryolar (spray, stuffing) için "kim neyi yakaladı" tablosu.
     pub matris: BTreeMap<String, BolumMatrisi>,
+    /// Bölüm türü -> fark edildi / tür ve kampanya uyumlu yakalama (7.4).
+    pub kampanya: BTreeMap<String, KampanyaSonucu>,
     /// Üretilen bütün alarmlar, üretim sırasıyla (replay ile karşılaştırma ve inceleme için).
     pub alarmlar: Vec<crate::detectors::Alarm>,
 }
@@ -443,6 +484,12 @@ pub fn degerlendir_hesapla(
                 t.dogru_kaynak += 1;
                 if let Some(b) = bolumler.get_mut(&etiket.bolum) {
                     b.ilk_alarmlar.entry(alarm.tur).or_insert(alarm.zaman);
+                    if tur_uyumlu(alarm.tur, &b.tur) {
+                        t.tur_uyumlu += 1;
+                        b.uyumlu_alarmlar
+                            .entry(kural_etiketi(alarm.tur, false))
+                            .or_insert(alarm.zaman);
+                    }
                 }
             } else {
                 t.yanlis_pozitif += 1;
@@ -454,17 +501,33 @@ pub fn degerlendir_hesapla(
     }
 
     // Dağıtık alarmlar: zamanı bir saldırı bölümünün [ilk, son + ZAMAN_TOLERANSI] aralığındaysa doğru.
-    // Aynı anda süren birden çok bölüm varsa alarm hepsini kapsar (o an süren saldırıyı bildirir):
-    // her biri yakalanmış sayılır; precision için alarm yine bir kez sayılır.
+    // "Fark edildi" ölçüsü: aynı anda süren birden çok bölüm varsa alarm hepsini kapsar (o an süren
+    // saldırıyı bildirir); precision için alarm yine bir kez sayılır.
+    // "Kampanya eşleşmesi": alarm en çok BİR bölüme yazılır: zamanı örtüşen, tür uyumlu bölümlerden
+    // başlangıcı alarma en yakın olan (en son başlayan). Eşitlikte küçük bölüm numarası (tekrarlanabilir).
     for (tur, zaman) in ertelenen {
         let mut eslesti = false;
-        for b in bolumler.values_mut().filter(|b| {
+        let mut kampanya: Option<(DateTime<FixedOffset>, u32)> = None;
+        for (no, b) in bolumler.iter_mut().filter(|(_, b)| {
             b.ilk_zaman.is_some_and(|ilk| ilk <= zaman) && b.son_zaman.is_some_and(|son| zaman <= son + ZAMAN_TOLERANSI)
         }) {
             b.ilk_alarmlar.entry(tur).or_insert(zaman);
             eslesti = true;
+            if let Some(ilk) = b.ilk_zaman.filter(|_| tur_uyumlu(tur, &b.tur)) {
+                let daha_yakin = match kampanya {
+                    None => true,
+                    Some((en_iyi, en_iyi_no)) => ilk > en_iyi || (ilk == en_iyi && *no < en_iyi_no),
+                };
+                if daha_yakin {
+                    kampanya = Some((ilk, *no));
+                }
+            }
         }
         let t = d.turler.entry(tur).or_default();
+        if let Some(b) = kampanya.and_then(|(_, no)| bolumler.get_mut(&no)) {
+            t.tur_uyumlu += 1;
+            b.uyumlu_alarmlar.entry(kural_etiketi(tur, true)).or_insert(zaman);
+        }
         match eslesti {
             true => t.dogru_kaynak += 1,
             false => {
@@ -493,6 +556,24 @@ pub fn degerlendir_hesapla(
     }
     for m in d.matris.values_mut() {
         m.gecikmeler_sn.sort();
+    }
+
+    for b in bolumler.values() {
+        let k = d.kampanya.entry(b.tur.clone()).or_default();
+        k.bolum += 1;
+        if !b.ilk_alarmlar.is_empty() {
+            k.fark_edildi += 1;
+        }
+        for kural in b.uyumlu_alarmlar.keys() {
+            *k.kurala_gore.entry(kural).or_insert(0) += 1;
+        }
+        if let (Some(ilk), Some(alarm)) = (b.ilk_zaman, b.uyumlu_alarmlar.values().min()) {
+            k.uyumlu_yakalanan += 1;
+            k.gecikmeler_sn.push((*alarm - ilk).num_seconds());
+        }
+    }
+    for k in d.kampanya.values_mut() {
+        k.gecikmeler_sn.sort();
     }
 
     for tur in LOG_ALARM_TURLERI {
@@ -534,12 +615,16 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
     println!();
     println!("- Satır: {} (normal {}, bozuk {})", d.satir, d.normal_satir, d.bozuk);
     println!("- Ayarlar: {ayar_kaynagi}");
-    println!("- Precision: alarmı tetikleyen satırın saldırı satırı olma oranı (tür fark etmeksizin).");
+    println!("- Precision (fark edildi): alarmı tetikleyen satırın saldırı satırı olma oranı (tür fark etmeksizin;");
+    println!("  dağıtık alarmda zamanı herhangi bir bölüme düşme). \"Şüpheli trafik fark edildi mi?\" ölçüsü.");
+    println!(
+        "- Precision (tür uyumlu): alarm türünün bölüm türüyle eşleşme oranı (dağıtık alarmda kampanya eşleşmesi)."
+    );
     println!("- Recall: o türden bölümlerin, o türden en az bir alarm alan oranı. \"Herhangi\": her tür alarm.");
     println!("- YP/100k: 100 000 normal satır başına yanlış pozitif alarm.");
     println!();
-    println!("| Alarm türü | Alarm | Precision | YP | YP/100k | YP IP | Bölüm | Recall | Recall (herhangi) | Gecikme ortanca (sn) |");
-    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!("| Alarm türü | Alarm | Precision (fark edildi) | YP | YP/100k | YP IP | Bölüm | Recall | Recall (herhangi) | Gecikme ortanca (sn) | Precision (tür uyumlu) |");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     for tur in LOG_ALARM_TURLERI {
         let Some(t) = d.turler.get(tur) else { continue };
         let yp_100k = if d.normal_satir > 0 {
@@ -548,7 +633,7 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
             String::from("-")
         };
         println!(
-            "| {tur} | {} | {} | {} | {yp_100k} | {} | {} | {} | {} | {} |",
+            "| {tur} | {} | {} | {} | {yp_100k} | {} | {} | {} | {} | {} | {} |",
             t.alarm,
             oran(t.dogru_kaynak, t.alarm),
             t.yanlis_pozitif,
@@ -559,6 +644,7 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
             t.gecikme_ortanca_sn
                 .map(|g| g.to_string())
                 .unwrap_or_else(|| String::from("-")),
+            oran(t.tur_uyumlu, t.alarm),
         );
     }
     println!();
@@ -583,6 +669,45 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
             m.bolum,
             hucreler.join(" | "),
             m.herhangi
+        );
+    }
+    println!();
+    println!("Fark edildi ve tür/kampanya uyumlu yakalama (bölüm türü başına):");
+    println!();
+    println!("- Fark edildi: bölüm herhangi bir alarm aldı (yukarıdaki \"Herhangi\"; dağıtık alarm zamanı örtüşen");
+    println!("  her bölüme yazılır).");
+    println!("- Tür uyumlu: alarm türü bölüm türüyle aynı (stuffing/spray için dagitik_giris); dağıtık alarm en çok");
+    println!(
+        "  BİR bölüme yazılır: zamanı örtüşen tür uyumlu bölümlerden başlangıcı en yakın olana (kampanya eşleşmesi)."
+    );
+    println!("- Kural sütunları: o kuralın tür uyumlu alarmıyla yakalanan bölüm sayısı (bir bölüm iki kuralla da yakalanabilir).");
+    println!();
+    let kurallar: BTreeSet<&'static str> = d
+        .kampanya
+        .values()
+        .flat_map(|k| k.kurala_gore.keys().copied())
+        .collect();
+    let kurallar: Vec<&'static str> = kurallar.into_iter().collect();
+    println!(
+        "| Bölüm türü | Bölüm | Fark edildi | Tür uyumlu | {} | Tür uyumlu gecikme ortanca (sn) |",
+        kurallar.join(" | ")
+    );
+    println!("|---|---:|---:|---:|{}---:|", "---:|".repeat(kurallar.len()));
+    for (tur, k) in &d.kampanya {
+        let hucreler: Vec<String> = kurallar
+            .iter()
+            .map(|r| k.kurala_gore.get(r).copied().unwrap_or(0).to_string())
+            .collect();
+        let gecikme = k
+            .gecikme_ortanca()
+            .map(|g| g.to_string())
+            .unwrap_or_else(|| String::from("-"));
+        println!(
+            "| {tur} | {} | {} | {} | {} | {gecikme} |",
+            k.bolum,
+            k.fark_edildi,
+            k.uyumlu_yakalanan,
+            hucreler.join(" | ")
         );
     }
     if !d.yp_notlar.is_empty() {
@@ -740,6 +865,66 @@ mod testler {
         let mut ayarlar = Ayarlar::default();
         ayarlar.beyaz_liste.ipler = vec![String::from("203.0.113.0/24")];
         assert_eq!(tekrar_ve_degerlendirme_karsilastir(&ayarlar), 2);
+    }
+
+    /// Eşzamanlı bölümler: bir dağıtık alarm "fark edildi" ölçüsünde zamanı örtüşen her bölüme yazılır,
+    /// kampanya eşleşmesinde yalnızca BİR bölüme (tür uyumlu ve başlangıcı en yakın olana).
+    #[test]
+    fn dagitik_alarm_kampanya_eslesmesinde_tek_bolume_yazilir() {
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.populasyon.min_basarisiz = 4;
+        ayarlar.populasyon.min_ip = 4;
+        let giris = |ip: &str, sn: u32| {
+            format!("{ip} - - [27/Nov/2026:10:00:{sn:02} +0300] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\"")
+        };
+        // Bölüm 1 brute force (sn 0), bölüm 2 stuffing (sn 1-2), bölüm 3 spray (sn 3-4): üçü de alarm anında sürüyor.
+        let satirlar = vec![
+            giris("198.51.100.1", 0),
+            giris("2001:db8:1:1::1", 1),
+            giris("2001:db8:1:2::1", 2),
+            giris("2001:db8:1:3::1", 3),
+            giris("2001:db8:1:4::1", 4),
+        ];
+        let etiketler = vec![
+            etiket(true, "brute_force", 1, ""),
+            etiket(true, "stuffing", 2, ""),
+            etiket(true, "stuffing", 2, ""),
+            etiket(true, "spray", 3, ""),
+            etiket(true, "spray", 3, ""),
+        ];
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &ayarlar).unwrap();
+        let t = &d.turler["dagitik_giris"];
+        assert_eq!((t.alarm, t.dogru_kaynak, t.tur_uyumlu), (1, 1, 1));
+        // Eski ölçü: üç bölüm de "fark edildi".
+        assert_eq!(d.matris["brute_force"].herhangi, 1);
+        assert_eq!(d.matris["stuffing"].herhangi, 1);
+        assert_eq!(d.matris["spray"].herhangi, 1);
+        // Yeni ölçü: yalnızca başlangıcı en yakın tür uyumlu bölüm (spray); brute force tür uyumsuz.
+        assert_eq!(d.kampanya["spray"].uyumlu_yakalanan, 1);
+        assert_eq!(
+            d.kampanya["spray"].kurala_gore.get("dagitik_giris (popülasyon)"),
+            Some(&1)
+        );
+        assert_eq!(d.kampanya["stuffing"].uyumlu_yakalanan, 0);
+        assert_eq!(d.kampanya["brute_force"].uyumlu_yakalanan, 0);
+        assert_eq!(d.kampanya["stuffing"].fark_edildi, 1);
+    }
+
+    #[test]
+    fn tek_kaynakli_alarm_tur_uyumsuzsa_yalnizca_fark_edildi_sayilir() {
+        // Tarama bölümündeki 404'ler (25 > eşik 20) cok_404 alarmı üretir: fark edildi ama tür farklı.
+        let mut satirlar = Vec::new();
+        for i in 0..25 {
+            satirlar.push(satir("203.0.113.4", i, &format!("/yok-{i}"), 404));
+        }
+        let etiketler: Vec<EtiketSatiri> = satirlar.iter().map(|_| etiket(true, "tarama", 1, "")).collect();
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
+        let t = &d.turler["cok_404"];
+        assert!(t.alarm >= 1);
+        assert_eq!(t.dogru_kaynak, t.alarm);
+        assert_eq!(t.tur_uyumlu, 0);
+        assert_eq!(d.kampanya["tarama"].fark_edildi, 1);
+        assert_eq!(d.kampanya["tarama"].uyumlu_yakalanan, 0);
     }
 
     #[test]
