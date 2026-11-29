@@ -754,3 +754,10 @@ yapmaz, joker referans karşılaştırması, örnek kurallar yüklenir, dedektö
 doğrulaması, değerlendirme raporu, CLI (`--sigma-kontrol` ret nedeni ve çıkış kodu). 5 tohum ölçümü olcumler.md'de.
 Yan iş: PowerShell `Set-Content` bir kaynak dosyada Türkçe karakterleri bozdu ve BOM ekledi; `iconv` ile geri
 alındı, testler bozulmayı göremiyordu (dizgiler de bozuktu). Bundan sonra düzenleme yalnızca Edit/sed ile.
+
+### 2026-11-30 SOC yol haritası (plan)
+Kullanıcı guard'ı SOC / blue team yönünde geliştirmek istedi. Araştırma: NIST SP 800-61 Rev. 3 (Nisan 2025, CSF 2.0
+profili), MITRE 11 Strategies (2022), CIS Controls v8.1 (8 ve 13), OWASP Logging / Logging Vocabulary, ECS/OCSF,
+SOC metrikleri. Boşluk analizi ve Faz 8-14 planı `docs/soc-yol-haritasi.md`'de. Karar: SIEM kopyası değil, SOC iş
+akışını küçük ama doğru kuran, ölçülebilir bir başlangıç aracı. Başlangıç önerisi Faz 8 (ortak şema, zengin
+alarm, ham olay deposu, kaynak sağlığı) ve 9.1 (Linux auth.log). Uygulama kullanıcı onayı bekliyor.
