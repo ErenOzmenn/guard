@@ -3,6 +3,7 @@
 // - Şifrenin kendisi saklanmaz; Argon2id hash'i `panel-sifre.hash` dosyasında durur.
 // - Dosya yoksa ilk açılışta rastgele güçlü bir şifre üretilir ve SADECE bir kez terminale yazılır.
 // - Oturumlar bellekte tutulur (guard yeniden başlarsa tekrar giriş gerekir), 12 saat geçerli.
+//   Açık canlı akışlar (SSE) oturuma bağlıdır: oturum kapanınca ya da süresi dolunca biter (`oturum_izi`).
 // - Kaba kuvvete karşı: 5 dakikada 5 yanlış denemeden sonra giriş geçici olarak kilitlenir.
 
 use argon2::password_hash::phc::PasswordHash;
@@ -35,17 +36,32 @@ pub enum GirisHatasi {
 pub struct GirisYoneticisi {
     sifre_yolu: PathBuf,
     sifre_hash: Mutex<String>,
-    /// Oturum anahtarı -> bitiş zamanı
-    oturumlar: Mutex<HashMap<String, Instant>>,
+    /// Oturum anahtarı -> bitiş zamanı + iptal sinyali
+    oturumlar: Mutex<HashMap<String, Oturum>>,
     /// Son KILIT_PENCERESI içindeki şifre denemeleri. Deneme, şifre doğrulanmadan ÖNCE buraya
     /// yazılır (başarılı olursa silinir); böylece paralel istekler kilidi aşamaz.
     basarisizlar: Mutex<VecDeque<Instant>>,
     /// Aynı anda çalışan Argon2 doğrulaması sınırı (her biri ~19 MiB bellek ve CPU harcar).
     dogrulama: tokio::sync::Semaphore,
+    /// Oturum süresi (üretimde OTURUM_SURESI; testte kısaltılabilir).
+    oturum_suresi: Mutex<Duration>,
 }
 
 /// Aynı anda en fazla bu kadar şifre doğrulaması.
 const ESZAMANLI_DOGRULAMA: usize = 2;
+
+/// Bir oturum. `iptal` hiçbir zaman değer göndermez: oturum haritadan çıkınca (çıkış, şifre değişimi,
+/// süresi dolanların temizliği) Sender düşer ve bu oturuma bağlı açık akışlar `changed()` hatasıyla biter.
+struct Oturum {
+    bitis: Instant,
+    iptal: tokio::sync::watch::Sender<()>,
+}
+
+/// Açık bir akışın bağlı olduğu oturum: iptal sinyali ve bitiş anı (süre dolunca da akış biter).
+pub struct OturumIzi {
+    pub iptal: tokio::sync::watch::Receiver<()>,
+    pub bitis: Instant,
+}
 
 impl GirisYoneticisi {
     /// Hash dosyasını okur; yoksa yeni şifre üretir. İkinci değer: yeni üretilen şifre (varsa).
@@ -66,6 +82,7 @@ impl GirisYoneticisi {
                 oturumlar: Mutex::new(HashMap::new()),
                 basarisizlar: Mutex::new(VecDeque::new()),
                 dogrulama: tokio::sync::Semaphore::new(ESZAMANLI_DOGRULAMA),
+                oturum_suresi: Mutex::new(OTURUM_SURESI),
             },
             yeni,
         ))
@@ -79,8 +96,16 @@ impl GirisYoneticisi {
         let anahtar = rastgele_anahtar();
         if let Ok(mut o) = self.oturumlar.lock() {
             let simdi = Instant::now();
-            o.retain(|_, bitis| *bitis > simdi);
-            o.insert(anahtar.clone(), simdi + OTURUM_SURESI);
+            o.retain(|_, ot| ot.bitis > simdi);
+            let sure = self.oturum_suresi.lock().map(|s| *s).unwrap_or(OTURUM_SURESI);
+            let (iptal, _) = tokio::sync::watch::channel(());
+            o.insert(
+                anahtar.clone(),
+                Oturum {
+                    bitis: simdi + sure,
+                    iptal,
+                },
+            );
         }
         Ok(anahtar)
     }
@@ -133,11 +158,30 @@ impl GirisYoneticisi {
         Ok(())
     }
 
+    /// Testler için: yeni oturumların süresini kısaltır.
+    #[cfg(test)]
+    pub fn oturum_suresi_ayarla(&self, sure: Duration) {
+        if let Ok(mut s) = self.oturum_suresi.lock() {
+            *s = sure;
+        }
+    }
+
     pub fn oturum_gecerli(&self, anahtar: &str) -> bool {
         self.oturumlar
             .lock()
-            .map(|o| o.get(anahtar).is_some_and(|bitis| *bitis > Instant::now()))
+            .map(|o| o.get(anahtar).is_some_and(|ot| ot.bitis > Instant::now()))
             .unwrap_or(false)
+    }
+
+    /// Geçerli oturumun izi: açık akışlar (SSE) buna bağlanır; oturum kapanınca ya da süresi
+    /// dolunca akış biter. Oturum geçersizse None.
+    pub fn oturum_izi(&self, anahtar: &str) -> Option<OturumIzi> {
+        let o = self.oturumlar.lock().ok()?;
+        let ot = o.get(anahtar).filter(|ot| ot.bitis > Instant::now())?;
+        Some(OturumIzi {
+            iptal: ot.iptal.subscribe(),
+            bitis: ot.bitis,
+        })
     }
 
     pub fn cikis(&self, anahtar: &str) {

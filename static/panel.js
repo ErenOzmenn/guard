@@ -163,9 +163,11 @@ function canliBaglan() {
     metin.textContent = "Canlı";
   });
   kaynak.addEventListener("error", () => {
-    // EventSource kendisi yeniden bağlanmayı dener.
+    // EventSource kendisi yeniden bağlanmayı dener. Sunucu akışı oturum kapandığı için bitirdiyse
+    // yeniden bağlanma 401 alır ve EventSource tamamen kapanır: durum isteği giriş sayfasına yönlendirir.
     durum.className = "baglanti kopuk";
     metin.textContent = "Bağlantı yok";
+    if (kaynak.readyState === EventSource.CLOSED) durumuYenile();
   });
   kaynak.addEventListener("alarm", (olay) => {
     let a;

@@ -21,9 +21,9 @@ bir yerel süreç (paneli 127.0.0.1 üzerinden görebilir); (c) dosya sistemine 
 | O5 | Orta | Şifre değiştirme ucunda mevcut şifre denemesi sınırsız: çalınmış oturumla panel şifresi kaba kuvvetle bulunabilir | `src/giris.rs:123-142` | Kapandı (53f0dd2) |
 | O6 | Orta | Dış çapa olmadan hash zinciri, kurcalanan kayıttan sona kadar yeniden hesaplanırsa fark edilmez (sondan silme dahil) | `src/storage.rs` (tasarım) | Ertelendi → plan 4.3 |
 | D1 | Düşük | Log satırı kanalı sınırsız (`unbounded_channel`): işleyici yavaşlarsa satırlar bellekte birikir | `src/servis.rs:91` | Ertelendi (0.4'te ölçülecek) |
-| D2 | Düşük | Çıkış / oturum süresi dolması / şifre değişimi açık SSE akışlarını kapatmıyor | `src/panel.rs:344-351` | Ertelendi |
+| D2 | Düşük | Çıkış / oturum süresi dolması / şifre değişimi açık SSE akışlarını kapatmıyor | `src/panel.rs:344-351` | Kapatıldı (Faz 7.7) |
 | D3 | Düşük | Giriş kilidi global: yerel bir süreç 5 yanlış denemeyle sahibini 5 dk dışarıda bırakabilir | `src/giris.rs:95-107` | Ertelendi (bilinçli ödünleşim) |
-| D4 | Düşük | `UNIQUE(tur, ip, zaman)` aynı saniyedeki aynı türden farklı alarmları sessizce atar (denetim kaydında kanıt kaybı) | `src/storage.rs:98,294` | Ertelendi |
+| D4 | Düşük | `UNIQUE(tur, ip, zaman)` aynı saniyedeki aynı türden farklı alarmları sessizce atar (denetim kaydında kanıt kaybı) | `src/storage.rs:98,294` | Kapatıldı (Faz 7.5) |
 | D5 | Düşük | Ayar değişince hesap izleyici "sessiz öğren" ile yeniden kuruluyor; son kontrolden beri gelen olaylar alarmsız geçer | `src/servis.rs:177-179` | Ertelendi |
 | D6 | Düşük | Medyan işlem tutarı 0 ise her işlem "büyük işlem" sayılır (`tutar / 0 = inf`, panik yok) | `src/detectors/hesap.rs:145-153` | Ertelendi |
 | D7 | Düşük | Site DB'sinin ilk okumasında bütün geçmiş tek seferde belleğe alınıyor | `src/site_db.rs:81` | Ertelendi |
@@ -49,7 +49,7 @@ bir yerel süreç (paneli 127.0.0.1 üzerinden görebilir); (c) dosya sistemine 
   karakter değilse yok sayılıyor (`cerezden_anahtar`).
 - **Oturum süresi: sorun yok.** 12 saat, sunucu tarafında `Instant` ile kontrol; girişte yeni anahtar
   (oturum sabitleme yok), çıkışta sunucudan silinir, şifre değişince diğer oturumlar kapanır.
-  Kalan sorun: açık SSE akışları (D2).
+  Kalan sorun: açık SSE akışları (D2), Faz 7.7'de kapatıldı.
 
 ### Panel ağ yüzeyi
 - **Yalnızca 127.0.0.1: sorun yok.** `TcpListener::bind(("127.0.0.1", port))` (`panel.rs:81`).

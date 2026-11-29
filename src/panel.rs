@@ -26,7 +26,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::{broadcast, watch};
 use tokio_stream::wrappers::BroadcastStream;
-use tokio_stream::{Stream, StreamExt};
+use tokio_stream::StreamExt;
 
 const HTML: &str = include_str!("../static/panel.html");
 const CSS: &str = include_str!("../static/panel.css");
@@ -57,7 +57,15 @@ pub struct PanelDurumu {
 
 pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
     let port = durum.port;
-    let uygulama = Router::new()
+    let uygulama = yonlendirici(durum);
+    // Sadece bu bilgisayardan erişilebilir.
+    let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    axum::serve(dinleyici, uygulama).await
+}
+
+/// Bütün yollar ve güvenlik katmanı (testler gerçek dinleyiciyle rastgele portta kurar).
+fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
+    Router::new()
         .route("/", get(|| async { dosya(HTML, "text/html; charset=utf-8") }))
         .route("/panel.css", get(|| async { dosya(CSS, "text/css; charset=utf-8") }))
         .route(
@@ -88,11 +96,7 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
         .route("/api/telegram/test", post(api_telegram_test))
         .route("/api/telegram/sohbetler", post(api_telegram_sohbetler))
         .layer(middleware::from_fn_with_state(durum.clone(), guvenlik))
-        .with_state(durum);
-
-    // Sadece bu bilgisayardan erişilebilir.
-    let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    axum::serve(dinleyici, uygulama).await
+        .with_state(durum)
 }
 
 fn dosya(icerik: &'static str, tur: &'static str) -> Response {
@@ -367,11 +371,186 @@ async fn api_ayarlari_kaydet(State(d): State<Arc<PanelDurumu>>, Json(yeni): Json
 
 /// Canlı alarm akışı. Tarayıcı `EventSource` ile bağlanır, bağlantı açık kalır;
 /// her yeni alarm anında "alarm" olayı olarak gönderilir.
-async fn api_canli(State(d): State<Arc<PanelDurumu>>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let akis = BroadcastStream::new(d.yayin.subscribe()).filter_map(|sonuc| match sonuc {
-        Ok(alarm) => Event::default().event("alarm").json_data(&alarm).ok().map(Ok),
+///
+/// Akış, açıldığı oturuma bağlıdır (7.7): çıkış, şifre değişimi (diğer oturumlar) ya da oturum süresinin
+/// dolması akışı bitirir. Yetki yalnızca açılışta denetlenseydi kapatılan oturum alarm almaya devam ederdi.
+async fn api_canli(State(d): State<Arc<PanelDurumu>>, basliklar: HeaderMap) -> Response {
+    let Some(iz) = istek_anahtari(&basliklar).and_then(|a| d.giris.oturum_izi(&a)) else {
+        return hata(StatusCode::UNAUTHORIZED, "Giriş gerekli.");
+    };
+    let alarmlar = BroadcastStream::new(d.yayin.subscribe()).filter_map(|sonuc| match sonuc {
+        Ok(alarm) => Event::default().event("alarm").json_data(&alarm).ok().map(Some),
         // Tarayıcı çok yavaş kaldıysa kaçırılan alarmlar atlanır; liste zaten DB'den yenilenir.
         Err(_) => None,
     });
-    Sse::new(akis).keep_alive(KeepAlive::default())
+    let (bitir, bitis_alici) = tokio::sync::mpsc::channel::<()>(1);
+    tokio::spawn(oturum_bitince_haber_ver(iz, bitir));
+    // Alarm olayları `Some`, bitiş işareti `None`; ilk `None`'da akış (ve HTTP cevabı) biter.
+    let akis = alarmlar
+        .merge(tokio_stream::wrappers::ReceiverStream::new(bitis_alici).map(|()| None))
+        .take_while(Option::is_some)
+        .filter_map(|olay| olay.map(Ok::<Event, Infallible>));
+    Sse::new(akis).keep_alive(KeepAlive::default()).into_response()
+}
+
+/// Oturum kapanınca (iptal sinyali düşer) ya da süresi dolunca bitiş işaretini gönderir.
+/// İstemci bağlantıyı kendisi kapatırsa (alıcı düşer) görev de biter; arkada görev birikmez.
+async fn oturum_bitince_haber_ver(mut iz: giris::OturumIzi, bitir: tokio::sync::mpsc::Sender<()>) {
+    tokio::select! {
+        _ = async { while iz.iptal.changed().await.is_ok() {} } => {}
+        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(iz.bitis)) => {}
+        _ = bitir.closed() => return,
+    }
+    let _ = bitir.send(()).await;
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+    use std::time::Duration;
+
+    /// Geçici dizinde gerçek bir panel sunucusu (rastgele port). Dönüş: (adres, durum, şifre).
+    async fn sunucu(ad: &str) -> (String, Arc<PanelDurumu>, String) {
+        let dizin = std::env::temp_dir().join(format!("pg-panel-{}-{ad}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        let (giris, sifre) = GirisYoneticisi::yukle_ya_da_olustur(&dizin.join("panel-sifre.hash")).unwrap();
+        let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = dinleyici.local_addr().unwrap().port();
+        let durum = Arc::new(PanelDurumu {
+            db_yolu: dizin.join("olaylar.db"),
+            ayarlar_yolu: dizin.join("ayarlar.json"),
+            ayarlar: watch::channel(Ayarlar::default()).0,
+            yayin: broadcast::channel(16).0,
+            calisma: Arc::new(CalismaDurumu::default()),
+            telegram: TelegramIstemci::tokensiz(),
+            giris,
+            baslangic: Local::now(),
+            port,
+        });
+        let uygulama = yonlendirici(durum.clone());
+        tokio::spawn(async move { axum::serve(dinleyici, uygulama).await });
+        (format!("http://127.0.0.1:{port}"), durum, sifre.unwrap())
+    }
+
+    fn istemci() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    /// Giriş yapar, oturum çerezini ("guard_oturum=...") döner.
+    async fn giris_yap(adres: &str, sifre: &str) -> String {
+        let c = istemci()
+            .post(format!("{adres}/api/giris"))
+            .header(ISTEK_BASLIGI, "1")
+            .json(&json!({ "sifre": sifre }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+        let cerez = c.headers()[header::SET_COOKIE].to_str().unwrap();
+        cerez.split(';').next().unwrap().to_string()
+    }
+
+    async fn akis_ac(adres: &str, cerez: &str) -> reqwest::Response {
+        let c = istemci()
+            .get(format!("{adres}/api/canli"))
+            .header(header::COOKIE, cerez)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+        c
+    }
+
+    /// Akış 3 sn içinde kapanırsa true (sunucu bağlantıyı bitirdi).
+    async fn kapandi(akis: &mut reqwest::Response) -> bool {
+        let sinir = tokio::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            match tokio::time::timeout_at(sinir, akis.chunk()).await {
+                Ok(Ok(None)) | Ok(Err(_)) => return true,
+                Ok(Ok(Some(_))) => continue,
+                Err(_) => return false,
+            }
+        }
+    }
+
+    /// Akış hâlâ açık ve yeni alarmı alıyor mu.
+    async fn alarm_aliyor(durum: &PanelDurumu, akis: &mut reqwest::Response) -> bool {
+        let _ = durum.yayin.send(PanelAlarmi {
+            tur: String::from("xss"),
+            ip: String::from("192.0.2.1"),
+            zaman: String::from("2026-11-29 10:00:00"),
+            aciklama: String::from("deneme"),
+            kanit: Vec::new(),
+        });
+        let sinir = tokio::time::Instant::now() + Duration::from_secs(3);
+        while let Ok(Ok(Some(parca))) = tokio::time::timeout_at(sinir, akis.chunk()).await {
+            if String::from_utf8_lossy(&parca).contains("deneme") {
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn cikis(adres: &str, cerez: &str) {
+        let c = istemci()
+            .post(format!("{adres}/api/cikis"))
+            .header(ISTEK_BASLIGI, "1")
+            .header(header::COOKIE, cerez)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn cikista_yalnizca_o_oturumun_akisi_kapanir() {
+        let (adres, durum, sifre) = sunucu("cikis").await;
+        let a = giris_yap(&adres, &sifre).await;
+        let b = giris_yap(&adres, &sifre).await;
+        let mut akis_a = akis_ac(&adres, &a).await;
+        let mut akis_b = akis_ac(&adres, &b).await;
+        cikis(&adres, &a).await;
+        assert!(kapandi(&mut akis_a).await, "çıkış yapan oturumun akışı açık kaldı");
+        assert!(
+            alarm_aliyor(&durum, &mut akis_b).await,
+            "diğer oturumun akışı etkilendi"
+        );
+    }
+
+    #[tokio::test]
+    async fn sifre_degisince_diger_oturumlarin_akisi_kapanir() {
+        let (adres, durum, sifre) = sunucu("sifre").await;
+        let a = giris_yap(&adres, &sifre).await;
+        let b = giris_yap(&adres, &sifre).await;
+        let mut akis_a = akis_ac(&adres, &a).await;
+        let mut akis_b = akis_ac(&adres, &b).await;
+        let c = istemci()
+            .post(format!("{adres}/api/sifre"))
+            .header(ISTEK_BASLIGI, "1")
+            .header(header::COOKIE, &a)
+            .json(&json!({ "eski": sifre, "yeni": "yeni-uzun-sifre-123" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c.status(), 200);
+        assert!(kapandi(&mut akis_b).await, "diğer oturumun akışı açık kaldı");
+        assert!(
+            alarm_aliyor(&durum, &mut akis_a).await,
+            "şifreyi değiştiren oturumun akışı kapandı"
+        );
+    }
+
+    #[tokio::test]
+    async fn suresi_dolan_oturumun_akisi_kapanir() {
+        let (adres, _durum, sifre) = sunucu("sure").await;
+        durum_suresi(&_durum, Duration::from_secs(1));
+        let a = giris_yap(&adres, &sifre).await;
+        let mut akis = akis_ac(&adres, &a).await;
+        assert!(kapandi(&mut akis).await, "süresi dolan oturumun akışı açık kaldı");
+    }
+
+    fn durum_suresi(d: &PanelDurumu, sure: Duration) {
+        d.giris.oturum_suresi_ayarla(sure);
+    }
 }

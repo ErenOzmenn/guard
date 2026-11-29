@@ -483,3 +483,22 @@ Kabul: testler: eşik = 512 kabul, 513 ret ve açıklayıcı hata, 1 ret; sını
 alan için elle yazılı min/max yok ve uç nokta kullanılıyor (önce derlenmiyordu: sabit özeldi). Mevcut bellek sınırı
 testleri geçiyor. Elle (geçici dizinde ayrı ayarlar/DB/şifre dosyasıyla açılan panel, port 8099): giriş yapmadan
 uç 401; formda alan min 2, max 512 ve yardım metni; 513 ile PUT → 400 ve aynı hata metni.
+
+### 7.7 Açık canlı akışlar oturuma bağlı
+Plan: yetki yalnızca akış açılırken denetleniyordu (güvenlik incelemesi D2). Akışı kendi oturumunun yaşamına bağla.
+Kararlar:
+- Seçim: oturum başına iptal sinyali (periyodik `oturum_gecerli` denetimi değil). Her oturum bir
+  `watch::Sender<()>` taşır; oturum haritadan çıkınca (çıkış, şifre değişiminde diğerleri, süresi dolanların
+  temizliği) Sender düşer, bağlı akışlar `changed()` hatasıyla anında biter. Periyodik denetim gecikmeli olurdu
+  ve her akış için zamanlayıcı gerektirirdi. Süre dolması için ayrıca oturumun bitiş anına `sleep_until`
+  (süresi dolan oturum haritadan ancak bir sonraki girişte temizleniyor).
+- Akış = alarm olayları + bitiş işareti (`merge` + `take_while`); bitiş görevi istemci kapanınca da biter.
+- Akış ucu oturumu kendisi de denetler (katman zaten denetliyor; iz alınamazsa 401).
+- Panel: sunucu akışı bitirince EventSource yeniden bağlanır, 401 alır ve kapanır; o anda durum isteği
+  giriş sayfasına yönlendirir.
+- Test için: router `yonlendirici()` olarak ayrıldı (gerçek dinleyici rastgele portta), oturum süresi testte
+  kısaltılabilir, Telegram istemcisi testte token'sız kurulur (`.env` okunmaz).
+Kabul: 3 test, gerçek sunucu + akış istemcisiyle (reqwest): (a)+(b) iki oturumdan çıkış yapanın akışı kapanır,
+diğeri alarm almaya devam eder; (c) şifre değişince diğer oturumun akışı kapanır, değiştirenin akışı alarm alır;
+(d) süresi dolan oturumun akışı kapanır. Önce üçü de "akış açık kaldı" ile kırmızıydı. Güvenlik incelemesinde
+D2 kapatıldı.

@@ -55,6 +55,15 @@ impl TelegramIstemci {
         TelegramIstemci { http, token }
     }
 
+    /// Testler için: token'sız istemci (`.env` okunmaz, hiçbir şey gönderilemez).
+    #[cfg(test)]
+    pub fn tokensiz() -> Self {
+        TelegramIstemci {
+            http: reqwest::Client::new(),
+            token: None,
+        }
+    }
+
     pub fn token_var(&self) -> bool {
         self.token.is_some()
     }
