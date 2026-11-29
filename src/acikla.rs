@@ -41,7 +41,7 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
     }
 
     let mut m = String::new();
-    let _ = writeln!(m, "Satır: {}", kontrol_kacir(satir));
+    let _ = writeln!(m, "Satır: {}", kontrol_kacir(&crate::maske::satir_maskele(satir)));
     if !baglam.is_empty() {
         let _ = writeln!(m, "Bağlam: önceki {} satır işlendi", baglam.len());
     }
@@ -64,7 +64,7 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         kontrol_kacir(&kayit.ip),
         Olay::Log(&kayit).zaman().to_rfc3339(),
         kontrol_kacir(&kayit.metot),
-        kontrol_kacir(&kayit.yol),
+        crate::maske::yol_ozeti(&kayit.yol),
         kayit.durum,
         kontrol_kacir(&kayit.user_agent)
     );

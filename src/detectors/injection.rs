@@ -4,6 +4,7 @@
 // Bu yüzden önce yolu çözer, küçük harfe çevirir, sonra kuralları uygularız.
 
 use super::{Alarm, Dedektor};
+use crate::maske::{parca_maskele, yol_ozeti};
 use crate::parser::LogKaydi;
 use regex::Regex;
 
@@ -75,17 +76,25 @@ impl Dedektor for InjectionDedektoru {
 
         for kural in &self.kurallar {
             if let Some(eslesen) = kural.desen.find(&cozulmus) {
+                // Tespit özgün (çözülmüş) yolda; metne yalnızca maskelenmiş yol ve kısa eşleşen parça girer.
+                // Sorgu değerleri maskelendiği için saldırı kalıbı açıklamada eşleşen parçayla görünür.
+                let parca = guvenli_ozet(&parca_maskele(eslesen.as_str()));
                 return Some(Alarm {
                     tur: kural.tur,
                     ip: kayit.ip.clone(),
                     zaman: kayit.zaman,
-                    aciklama: format!("{} | {} {}", kural.ad, kayit.metot, guvenli_ozet(&cozulmus)),
+                    aciklama: format!(
+                        "{} | {} {} | eşleşen: \"{parca}\"",
+                        kural.ad,
+                        kayit.metot,
+                        yol_ozeti(&cozulmus)
+                    ),
                     kanit: vec![
                         format!("kural: {} (desen `{}`)", kural.ad, kural.desen.as_str()),
-                        format!("eşleşen parça: \"{}\"", guvenli_ozet(eslesen.as_str())),
+                        format!("eşleşen parça: \"{parca}\""),
                         format!(
-                            "yol iki kez URL-çözülüp küçük harfe çevrildi: {}",
-                            guvenli_ozet(&cozulmus)
+                            "yol iki kez URL-çözülüp küçük harfe çevrildi (değerler maskeli): {}",
+                            yol_ozeti(&cozulmus)
                         ),
                     ],
                 });
@@ -96,7 +105,7 @@ impl Dedektor for InjectionDedektoru {
 
     fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
         let cozulmus = url_coz(&url_coz(&kayit.yol)).to_lowercase();
-        let mut v = vec![format!("çözülmüş yol: {}", guvenli_ozet(&cozulmus))];
+        let mut v = vec![format!("çözülmüş yol: {}", yol_ozeti(&cozulmus))];
         let eslesenler: Vec<&str> = self
             .kurallar
             .iter()

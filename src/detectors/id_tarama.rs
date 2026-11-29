@@ -125,7 +125,7 @@ impl IdTaramaDedektoru {
                 self.a.esik_farkli_id,
                 o.istek,
                 self.a.pencere_sn,
-                guvenli_ozet(&o.uc)
+                crate::maske::yol_ozeti(&o.uc)
             ),
             format!(
                 "{} 401/403/404 oranı: %{:.0} ≥ %{:.0}",
@@ -216,7 +216,7 @@ impl Dedektor for IdTaramaDedektoru {
                     ""
                 },
                 o.hata_orani * 100.0,
-                guvenli_ozet(&o.uc)
+                crate::maske::yol_ozeti(&o.uc)
             ),
             kanit,
         })
@@ -232,7 +232,7 @@ impl Dedektor for IdTaramaDedektoru {
         let kaynak = Self::kaynak(k);
         let mut v = vec![format!(
             "ID {id} ({}), kaynak {}",
-            guvenli_ozet(&uc),
+            crate::maske::yol_ozeti(&uc),
             guvenli_ozet(&kaynak)
         )];
         match self.kaynaklar.get(&kaynak).and_then(|d| Self::ozetle(&d.istekler)) {

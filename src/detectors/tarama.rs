@@ -151,12 +151,12 @@ impl Dedektor for TaramaDedektoru {
                         format!(
                             "hassas yol denemesi: {} {} -> {}",
                             kayit.metot,
-                            guvenli_ozet(&yol),
+                            crate::maske::yol_ozeti(&yol),
                             kayit.durum
                         ),
                         vec![
                             format!("kural: {kalip}"),
-                            format!("sorgusuz, iki kez URL-çözülmüş yol: {}", guvenli_ozet(&yol)),
+                            format!("sorgusuz, iki kez URL-çözülmüş yol: {}", crate::maske::yol_ozeti(&yol)),
                             format!("sunucu cevabı: {}", kayit.durum),
                         ],
                     ));
@@ -208,7 +208,7 @@ impl Dedektor for TaramaDedektoru {
         v.push(match (self.ayarlar.hassas_yol, self.hassas_kalip(&yol)) {
             (false, _) => String::from("hassas yol kuralı kapalı"),
             (true, Some(k)) => format!("hassas yol: {k}"),
-            (true, None) => format!("yol hassas değil: {}", guvenli_ozet(&yol)),
+            (true, None) => format!("yol hassas değil: {}", crate::maske::yol_ozeti(&yol)),
         });
         if self.ayarlar.cok_404 && kayit.durum == 404 {
             let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);

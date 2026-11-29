@@ -410,3 +410,25 @@ Kabul: replay = değerlendirme testi (beyaz listesiz 3 alarm, beyaz listeli 2; d
 kırmızıydı: değerlendirme brute force alarmını fazladan üretiyordu). 5 tohum × 2 ayar: 7.2 öncesi/sonrası
 çıktılar bayt bayt aynı; `kiyas.csv` birebir yeniden üretildi (ayrıntı: olcumler.md "Faz 7.2"). Yan bulgu:
 `kiyas-tablosu.ps1` Faz 3'ten beri yanlış sütun okuyordu; düzeltildi (yayımlanmış CSV doğruydu, Faz 1'de üretilmişti).
+
+### 7.3 Alarm metninde URL değerleri maskeli
+Plan: tespit çözülmüş özgün yolda kalsın; alarm metnine giren her yol tek bir yardımcıdan (`maske::yol_ozeti`)
+geçsin. Uçtan uca test önce kırmızıydı: `?token=abc123gizliXYZ` açıklamada küçük harfle görünüyordu.
+Kararlar:
+- Gösterilebilir olanlar (izin listesi): yol bölümleri, sorgu parametre ADLARI, kural adı, kuralın kısa eşleşen
+  parçası (en çok 40 karakter, token benzeri kelimeleri maskeli). Sorgu DEĞERLERİ her zaman `***`; değersiz
+  parametre de `***` (adı yerine değer taşıyabilir); `#parça` atılır.
+- Token benzeri yol bölümü: ≥ 20 karakter, yalnızca `[A-Za-z0-9-_=+.~%]`, en az bir rakam. Rakam şartı uzun okunur
+  adları (slug) korumak için; rakamlı uzun bir slug da maskelenebilir (gizlilik okunabilirlikten önce).
+- Sorgu değerleri maskelenince injection açıklamasında saldırı kalıbı kaybolacaktı: açıklamaya
+  `| eşleşen: "' or 1="` eklendi. Böylece kalıcı kayıtta (yalnızca açıklama saklanıyor) kalıp görünür.
+- Uygulanan yerler: injection (açıklama, kanıt, açıklama modu), tarama (hassas yol; zaten sorgusuz, token bölümü
+  maskeli), oturum (yeniden kullanılan oturumun isteği), ID tarama (uç nokta zaten `yol?ad=`, bölüm maskeli),
+  `--acikla` (ham satır yankısı `satir_maskele` ile: her `=` sonrası değer ve token kelimeleri; `yol=` alanı).
+  `--tekrar-oynat --ozet` JSON'u alarm metinlerinden üretildiği için kaynakta maskeli. Popülasyon ve brute force
+  yol yazmıyor; hesap kullanıcı adını yazıyor (URL değil, kapsam dışı).
+- Mevcut kayıtlara dokunulmadı: zincir içeriği değişirse doğrulama bozulur (tasarım gereği). Tehdit modeline
+  satır eklendi.
+Kabul: 4 test (uçtan uca: açıklama, kanıt, Telegram mesajı, panel canlı akışı, panel API JSON'u; tarama + XSS +
+ID tarama + `--acikla` çıktısında yol bölümü ve sorgudaki token yok, alarmlar yine üretiliyor; yol/parça/satır
+maskeleme kuralları). Kontrol karakteri ve uzunluk testleri (`guvenli_ozet`) aynen geçiyor.

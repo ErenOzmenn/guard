@@ -15,6 +15,7 @@ mod detectors;
 mod giris;
 mod isleyici;
 mod kurallar;
+mod maske;
 mod olay;
 mod olcum;
 mod panel;

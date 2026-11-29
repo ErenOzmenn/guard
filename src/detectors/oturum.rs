@@ -144,7 +144,7 @@ impl Dedektor for OturumDedektoru {
                             "çıkış yapılmış oturum ({}…) {dk} dk sonra yeniden kullanıldı: {} {}",
                             kisa(ozet),
                             k.metot,
-                            guvenli_ozet(&k.yol)
+                            crate::maske::yol_ozeti(&k.yol)
                         ),
                         kanit: vec![
                             String::from("kural: çıkış yoluna giden oturum sonradan yeniden görüldü"),

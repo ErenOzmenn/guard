@@ -215,7 +215,7 @@ impl HizSiniri {
 }
 
 /// Alarmdan Telegram mesajı (düz metin).
-fn mesaj_metni(alarm: &Alarm, bastirilan: u32) -> String {
+pub(crate) fn mesaj_metni(alarm: &Alarm, bastirilan: u32) -> String {
     let mut aciklama: String = alarm.aciklama.chars().take(ACIKLAMA_SINIRI).collect();
     if alarm.aciklama.chars().count() > ACIKLAMA_SINIRI {
         aciklama.push('…');
