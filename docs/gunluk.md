@@ -579,3 +579,16 @@ Kararlar:
 Kabul: kırmızı test önce: 1 milyon istekte kuyruk 1 milyona büyüyordu; şimdi ≤ 10 000 ve pencere içinde tek alarm.
 Eşik = sınır kabul, +1 ret ve açıklayıcı hata; panel.js'de elle sınır yok. Mevcut brute force testleri geçiyor;
 5 tohum değerlendirme çıktısı 7.4 çıktısıyla bayt bayt aynı.
+
+### 7.12 Tek seferlik tarama sayacı okurken tutar
+Plan: `tek_seferlik_tara` her geçerli kaydı `Vec`'e koyup sonda en çok 401/403 alan IP'leri hesaplıyordu.
+Kararlar:
+- `analiz::RedSayaci` (IP → adet) okurken güncellenir; sıralama aynı (adet çoktan aza, eşitlikte IP alfabetik).
+  Eski fonksiyon yalnızca testte, başvuru uygulaması olarak kaldı.
+- Tarama döngüsü test edilebilir `satirlari_tara(okuyucu, isleyici) -> RedSayaci` oldu.
+- Bellek artık kayıt sayısıyla değil, farklı reddedilen IP sayısıyla büyüyor (çevrimdışı mod; sınırsız sayıda
+  sahte IP'li bir log bu haritayı büyütebilir, kabul edilen sınır).
+Kabul: davranış değişikliği yok (yapısal iş), bu yüzden "önce kırmızı" derleme düzeyindeydi. Testler: 600 kayıt,
+12 IP, çok eşitlikli veride sayaç eski yöntemle n = 1, 3, 10, 50 için aynı; 100 000 satır / 3 IP'de sayaç 3 kayıt.
+Elle: tohum 42 (1 M satır) tek seferlik çıktısı 7.12 öncesi ikiliyle bayt bayt aynı (yalnızca veritabanı yolu
+satırı farklı; üçlü eşitlik sırası dahil).

@@ -264,17 +264,25 @@ fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
 
 /// Dosyayı baştan sona bir kez okur, sonunda en çok 401/403 alan IP'leri yazdırır.
 fn tek_seferlik_tara(yol: &Path, isleyici: &mut Isleyici) -> io::Result<()> {
-    let mut okuyucu = BufReader::new(File::open(yol)?);
-    let mut okuma = satir::SatirOkuyucu::default();
-    let mut kayitlar = Vec::new();
-
     println!("Alarmlar:");
+    let sayac = satirlari_tara(BufReader::new(File::open(yol)?), isleyici)?;
+    println!("\nEn çok 401/403 alan IP'ler:");
+    for (sira, (ip, adet)) in sayac.en_cok(10).iter().enumerate() {
+        println!("{:>2}. {:<16} {}", sira + 1, ip, adet);
+    }
+    Ok(())
+}
+
+/// Satırları tek geçişte işler; 401/403 sayacını OKURKEN tutar (7.12: kayıtlar biriktirilmez).
+fn satirlari_tara(mut okuyucu: impl io::BufRead, isleyici: &mut Isleyici) -> io::Result<analiz::RedSayaci> {
+    let mut okuma = satir::SatirOkuyucu::default();
+    let mut sayac = analiz::RedSayaci::default();
     // Bayt bayt, satır sınırlı okuma: geçersiz UTF-8 taramayı durdurmaz, dev satır belleğe alınmaz (7.10).
     while let Some(o) = okuma.sonraki(&mut okuyucu)? {
         match o {
             satir::Okunan::Satir(s) => {
                 if let Some(kayit) = isleyici.satir_isle(&s) {
-                    kayitlar.push(kayit);
+                    sayac.ekle(&kayit);
                 }
             }
             satir::Okunan::Uzun => {
@@ -285,10 +293,36 @@ fn tek_seferlik_tara(yol: &Path, isleyici: &mut Isleyici) -> io::Result<()> {
             }
         }
     }
+    Ok(sayac)
+}
 
-    println!("\nEn çok 401/403 alan IP'ler:");
-    for (sira, (ip, adet)) in analiz::en_cok_reddedilen_ipler(&kayitlar, 10).iter().enumerate() {
-        println!("{:>2}. {:<16} {}", sira + 1, ip, adet);
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    /// 100 000 satır, 3 IP: sayaç 3 kayıt tutar (bellek kayıt sayısıyla değil IP sayısıyla büyür).
+    #[test]
+    fn tek_seferlik_tarama_kayit_biriktirmez() {
+        let mut log = String::new();
+        for i in 0..100_000u32 {
+            let ip = ["192.0.2.1", "192.0.2.2", "192.0.2.3"][(i % 3) as usize];
+            let durum = if i % 4 == 0 { 200 } else { 401 };
+            log.push_str(&format!(
+                "{ip} - - [29/Nov/2026:10:00:00 +0300] \"POST /api/login HTTP/1.1\" {durum} 10 \"-\" \"x\"\n"
+            ));
+        }
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.brute_force.aktif = false; // yalnızca sayaç ölçülüyor
+        let mut isleyici = Isleyici::new(&ayarlar, Vec::new());
+        let sayac = satirlari_tara(log.as_bytes(), &mut isleyici).unwrap();
+        assert_eq!(sayac.ip_sayisi(), 3);
+        assert_eq!(
+            sayac.en_cok(10),
+            vec![
+                (String::from("192.0.2.1"), 25_000),
+                (String::from("192.0.2.2"), 25_000),
+                (String::from("192.0.2.3"), 25_000),
+            ]
+        );
     }
-    Ok(())
 }

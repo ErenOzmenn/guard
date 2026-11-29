@@ -1,4 +1,4 @@
-// Parça 3: Kayıtlar üzerinde basit istatistikler.
+// Kayıtlar üzerinde basit istatistikler (tek seferlik tarama: en çok 401/403 alan IP'ler).
 
 use crate::parser::LogKaydi;
 use std::collections::HashMap;
@@ -8,8 +8,42 @@ fn reddedildi_mi(kayit: &LogKaydi) -> bool {
     kayit.durum == 401 || kayit.durum == 403
 }
 
-/// En çok 401/403 alan ilk `n` IP'yi (ip, adet) olarak döner.
-/// Sıralama: adet çoktan aza; eşitlikte IP alfabetik (çıktı her seferinde aynı olsun).
+/// Okurken tutulan 401/403 sayacı (7.12): kayıtlar biriktirilmez, bellek kayıt sayısıyla değil farklı
+/// reddedilen IP sayısıyla büyür.
+#[derive(Default)]
+pub struct RedSayaci {
+    sayaclar: HashMap<String, usize>,
+}
+
+impl RedSayaci {
+    pub fn ekle(&mut self, kayit: &LogKaydi) {
+        if reddedildi_mi(kayit) {
+            match self.sayaclar.get_mut(&kayit.ip) {
+                Some(adet) => *adet += 1,
+                None => {
+                    self.sayaclar.insert(kayit.ip.clone(), 1);
+                }
+            }
+        }
+    }
+
+    /// En çok 401/403 alan ilk `n` IP (ip, adet).
+    /// Sıralama: adet çoktan aza; eşitlikte IP alfabetik (çıktı her seferinde aynı olsun).
+    pub fn en_cok(&self, n: usize) -> Vec<(String, usize)> {
+        let mut liste: Vec<(String, usize)> = self.sayaclar.iter().map(|(ip, adet)| (ip.clone(), *adet)).collect();
+        liste.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        liste.truncate(n);
+        liste
+    }
+
+    #[cfg(test)]
+    pub fn ip_sayisi(&self) -> usize {
+        self.sayaclar.len()
+    }
+}
+
+/// Eski yöntem (bütün kayıtları alır): yalnızca testlerde, `RedSayaci` için başvuru uygulaması.
+#[cfg(test)]
 pub fn en_cok_reddedilen_ipler(kayitlar: &[LogKaydi], n: usize) -> Vec<(String, usize)> {
     let mut sayaclar: HashMap<&str, usize> = HashMap::new();
 
@@ -74,5 +108,25 @@ mod testler {
     #[test]
     fn bos_liste_bos_sonuc() {
         assert!(en_cok_reddedilen_ipler(&[], 10).is_empty());
+    }
+
+    /// Okurken tutulan sayaç, kayıtları biriktiren eski yöntemle aynı sonucu verir (eşitlik sırası dahil).
+    #[test]
+    fn sayac_eski_yontemle_ayni_sonuc_esitlik_sirasi_dahil() {
+        let mut kayitlar = Vec::new();
+        // 12 IP, eşit sayılar bilerek çok (eşitlikte alfabetik sıra denetlensin), araya 200/404.
+        for i in 0..600u32 {
+            let ip = format!("198.51.100.{}", (i * 7) % 12);
+            let durum = [401, 403, 200, 404, 401][(i % 5) as usize];
+            kayitlar.push(kayit(&ip, durum));
+        }
+        let mut sayac = RedSayaci::default();
+        for k in &kayitlar {
+            sayac.ekle(k);
+        }
+        for n in [1, 3, 10, 50] {
+            assert_eq!(sayac.en_cok(n), en_cok_reddedilen_ipler(&kayitlar, n), "n = {n}");
+        }
+        assert_eq!(sayac.ip_sayisi(), 12);
     }
 }
