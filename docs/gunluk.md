@@ -592,3 +592,24 @@ Kabul: davranış değişikliği yok (yapısal iş), bu yüzden "önce kırmız�
 12 IP, çok eşitlikli veride sayaç eski yöntemle n = 1, 3, 10, 50 için aynı; 100 000 satır / 3 IP'de sayaç 3 kayıt.
 Elle: tohum 42 (1 M satır) tek seferlik çıktısı 7.12 öncesi ikiliyle bayt bayt aynı (yalnızca veritabanı yolu
 satırı farklı; üçlü eşitlik sırası dahil).
+
+### 7.13 Windows'ta log dosyası değişimi dosya kimliğiyle
+Plan: Windows'ta dosya kimliği alınmıyordu (`None`); yalnızca `yoldaki.len() < konum` bakılıyordu. Eski dosya
+yeniden adlandırılıp yerine okuma konumuna EŞİT ya da BÜYÜK yeni dosya gelince guard eski dosyada kalıyordu.
+Seçenekler ve karar:
+- (b) başlık parmak izi REDDEDİLDİ: genç bir logda ilk N bayt büyürken parmak izi "değişir", yeniden açıp baştan
+  okumak çift satır üretir; açık eski dosyanın başını okumak kullandığımız okuyucunun konumunu bozar.
+- `created()` KULLANILMADI: NTFS dosya sistemi tünellemesi (aynı adla kısa sürede yeniden oluşturulan dosyaya
+  eski oluşturma zamanını verme) bu kontrolü yanıltabilir. Bu davranış Microsoft belgelerine dayanıyor; bu
+  makinede ayrıca denenmedi (çözüm oluşturma zamanına hiç bakmadığı için sonuç değişmiyor).
+- (a) SEÇİLDİ: `same-file` 1.0.6 (MIT/Unlicense, BurntSushi). Windows'ta birim seri no + dosya dizini, Unix'te
+  aygıt + inode (önceki Unix koduyla aynı anlam). Eklemeden önce: `cargo audit --deny warnings` uyarısız (RustSec'te
+  bakımsız/açık kaydı yok), `cargo deny` advisories/bans/licenses/sources ok; yeni geçişli bağımlılık
+  `winapi-util` (windows-sys ailesi zaten ağaçta). Açık dosyanın kimliği açılışta std dosyadan alınıyor, yoldaki
+  dosyanınki dosya sonunda beklerken (250 ms'de bir) `spawn_blocking` ile.
+- Kopyala-kırp için mevcut `len < konum` kaldı.
+Kabul: önce kırmızı: Windows'ta eşit ve büyük yeni dosya senaryoları eski dosyada kalıyordu. Testler (Windows):
+(a) eşit boyutlu, (b) büyük yeni dosyaya geçiliyor ve eski dosyanın son satırı da okunuyor; (c) kopyala-kırp ve
+mevcut yeniden adlandırma testleri geçiyor; (d) normal eklemede yeniden açılmıyor (her satır bir kez). Zamanlamaya
+bağlı testler 4 kez tekrarlandı, kararlı. Linux yolu yerelde denenmedi; aynı testler CI'da (ubuntu) push
+sonrasında koşacak.

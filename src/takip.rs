@@ -8,6 +8,7 @@
 // Geri çağırım bir future döner: alıcı yavaşsa (sınırlı kanal doluysa) okuma bekler (geri basınç), satır düşmez.
 
 use crate::satir::{SatirOkuyucu, Sonuc, MAKS_SATIR};
+use same_file::Handle;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,7 +28,7 @@ where
     F: FnMut(String) -> G,
     G: std::future::Future<Output = ()>,
 {
-    let mut okuyucu = BufReader::new(File::open(yol).await?);
+    let (mut okuyucu, mut kimlik) = ac(yol).await?;
     let mut konum: u64 = if bastan {
         0
     } else {
@@ -51,13 +52,8 @@ where
             let Ok(yoldaki) = fs::metadata(yol).await else {
                 continue;
             };
-            let acik = okuyucu.get_ref().metadata().await.ok();
-            let yer_degisti = match (acik.as_ref().and_then(dosya_kimligi), dosya_kimligi(&yoldaki)) {
-                (Some(a), Some(b)) => a != b,
-                // Kimlik bilgisi olmayan sistemlerde (Windows) boyut kontrolüne güveniriz.
-                _ => false,
-            };
-            if yer_degisti || yoldaki.len() < konum {
+            // Kopyala-kırp için boyut, yeniden adlandırıp yerine koyma için kimlik (boyutu ne olursa olsun).
+            if yoldaki.len() < konum || yer_degisti(yol, kimlik.as_ref()).await {
                 // Yeni dosyaya geçmeden önce eski dosyaya son anda yazılmış satırları oku.
                 loop {
                     let veri = okuyucu.fill_buf().await?;
@@ -72,7 +68,7 @@ where
                     Some(crate::satir::Okunan::Satir(s)) => her_satir(s).await,
                     Some(crate::satir::Okunan::Uzun) | None => {}
                 }
-                okuyucu = BufReader::new(File::open(yol).await?);
+                (okuyucu, kimlik) = ac(yol).await?;
                 konum = 0;
             }
             continue;
@@ -102,18 +98,27 @@ async fn satir_isle<F: FnMut(String) -> G, G: std::future::Future<Output = ()>>(
     }
 }
 
-/// Dosyanın kimliği (aygıt + inode). Aynı yoldaki dosya değişti mi diye bakmak için.
-#[cfg(unix)]
-fn dosya_kimligi(bilgi: &std::fs::Metadata) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    Some((bilgi.dev(), bilgi.ino()))
+/// Dosyayı açar ve kimliğini alır. Kimlik (`same_file::Handle`, 7.13): Unix'te aygıt + inode (önceki
+/// davranışla aynı), Windows'ta birim seri numarası + dosya dizini. Oluşturulma zamanına (`created()`)
+/// BAKILMAZ: NTFS "dosya sistemi tünellemesi" aynı adla hızla yeniden oluşturulan dosyaya eski oluşturma
+/// zamanını verebilir. Kimlik alınamazsa (beklenmez) yalnızca boyut kontrolü kalır.
+async fn ac(yol: &Path) -> io::Result<(BufReader<File>, Option<Handle>)> {
+    let std_dosya = std::fs::File::open(yol)?;
+    let kimlik = std_dosya.try_clone().and_then(Handle::from_file).ok();
+    Ok((BufReader::new(File::from_std(std_dosya)), kimlik))
 }
 
-/// Windows'ta kararlı (stable) Rust bu bilgiyi vermiyor; boyut kontrolü yeterli oluyor,
-/// çünkü yeni açılan log dosyası neredeyse her zaman eskisinden küçüktür.
-#[cfg(not(unix))]
-fn dosya_kimligi(_bilgi: &std::fs::Metadata) -> Option<(u64, u64)> {
-    None
+/// Yoldaki dosya, açık tuttuğumuz dosyadan farklı mı (yeniden adlandırıp yerine yenisini koyma).
+async fn yer_degisti(yol: &Path, acik: Option<&Handle>) -> bool {
+    let Some(acik) = acik else {
+        return false;
+    };
+    let yol = yol.to_path_buf();
+    match tokio::task::spawn_blocking(move || Handle::from_path(yol)).await {
+        Ok(Ok(yoldaki)) => yoldaki != *acik,
+        // Dosya o an yok ya da açılamıyor (değişimin tam ortası): bir sonraki turda yeniden bakılır.
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +257,56 @@ mod testler {
 
         assert_eq!(satirlar, vec!["once", "sonra"], "dev satır belleğe alınıp verildi");
         assert_eq!(uzun, 1);
+        let _ = fs::remove_file(&yol).await;
+    }
+
+    /// Eski dosya yeniden adlandırılıp yerine `yeni_icerik`le yeni dosya konur; sonra yeni dosyaya eklenir.
+    async fn degisim_senaryosu(ad: &str, yeni_icerik: &'static [u8]) -> Vec<String> {
+        let yol = gecici_dosya(ad);
+        let eski_ad = yol.with_extension("log.1");
+        let _ = fs::remove_file(&eski_ad).await;
+        fs::write(&yol, "eski-1\n").await.unwrap();
+
+        let satirlar = calistir(&yol, true, async {
+            sleep(Duration::from_millis(400)).await;
+            fs::rename(&yol, &eski_ad).await.unwrap();
+            fs::write(&yol, yeni_icerik).await.unwrap();
+            sleep(Duration::from_millis(500)).await;
+            ekle(&yol, b"yeni-son\n").await;
+        })
+        .await;
+        let _ = fs::remove_file(&yol).await;
+        let _ = fs::remove_file(&eski_ad).await;
+        satirlar
+    }
+
+    /// Okuma konumuna (7 bayt) EŞİT boyutlu yeni dosya: boyut kontrolü bunu göremez.
+    #[tokio::test]
+    async fn esit_boyutlu_yeni_dosyaya_gecilir() {
+        let satirlar = degisim_senaryosu("esit", b"yeni-1\n").await;
+        assert_eq!(satirlar, vec!["eski-1", "yeni-1", "yeni-son"]);
+    }
+
+    /// Okuma konumundan BÜYÜK yeni dosya.
+    #[tokio::test]
+    async fn buyuk_yeni_dosyaya_gecilir() {
+        let satirlar = degisim_senaryosu("buyuk", b"yeni-1\nyeni-2\nyeni-3\n").await;
+        assert_eq!(satirlar, vec!["eski-1", "yeni-1", "yeni-2", "yeni-3", "yeni-son"]);
+    }
+
+    /// Normal eklemede dosya yeniden açılmaz: her satır bir kez gelir (yeniden açılsa baştan okunurdu).
+    #[tokio::test]
+    async fn normal_eklemede_yeniden_acilmaz() {
+        let yol = gecici_dosya("ekleme-tekrar");
+        fs::write(&yol, "a\n").await.unwrap();
+        let satirlar = calistir(&yol, true, async {
+            for s in [&b"b\n"[..], b"c\n", b"d\n"] {
+                sleep(Duration::from_millis(300)).await;
+                ekle(&yol, s).await;
+            }
+        })
+        .await;
+        assert_eq!(satirlar, vec!["a", "b", "c", "d"]);
         let _ = fs::remove_file(&yol).await;
     }
 }
