@@ -691,3 +691,16 @@ zorla bozulunca şifre DEĞİŞMİYOR ve oturumlar da geri alınıyor. Uçtan uc
 3199, kendi site.db'si): 6 hatalı giriş, iki oturum, A'dan şifre değişimi → B 401, A 200; guard tek seferlik tarama
 12 satırın hepsini ayrıştırdı (0 bozuk), brute force alarmı verdi; `--hesap-acikla ayse` "şifre değiştirildi"
 olayını gördü. Kullanıcının demo `site.db` ve `logs/` dosyalarına dokunulmadı.
+
+### Faz 7 sonrası: `cok_404` IP başına kuyruk sınırı (kullanıcı onayıyla)
+Plan: 7.16'da bulunan açık; 7.11'in tarama tarafındaki karşılığı. Tarama dedektörünün IP başına 404 kuyruğu
+yalnızca zaman penceresiyle sınırlıydı.
+Kararlar:
+- `pub const MAKS_404 = 10_000` (mevcut `esik_404` üst sınırıyla aynı: geçerli ayar aralığı değişmedi); kuyruk
+  sınırı aşınca en eski atılır, sayı ≥ eşik kaldığından alarm mantığı aynı. Doğrulama ve panel sınırı sabitten
+  (`/api/ayar-sinirlari`), formdaki elle yazılı 10000 kaldırıldı.
+- Yan bulgu: kanıt metni (`zaman_listesi`, son 10 zaman) her 404 satırında, alarm olmasa da biçimlendiriliyordu;
+  yalnızca alarm dalına taşındı (çıktı aynı). Debug test süresi 18 sn → 9 sn.
+- IP SAYISI (brute force ve tarama) hâlâ sayıca sınırsız; README ve tehdit modeli buna göre güncellendi.
+Kabul: önce kırmızı: tek IP'den 1 milyon 404'te kuyruk 1 milyona büyüyordu; şimdi ≤ 10 000 ve alarm veriliyor.
+Eşik = sınır kabul, +1 ret; panel.js'de elle sınır yok. 5 tohum değerlendirme çıktısı 7.4 çıktısıyla bayt bayt aynı.

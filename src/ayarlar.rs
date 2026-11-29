@@ -5,6 +5,7 @@
 
 use crate::detectors::bruteforce::MAKS_DENEME;
 use crate::detectors::id_tarama::MAKS_ISTEK;
+use crate::detectors::tarama::MAKS_404;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -14,6 +15,8 @@ use std::path::Path;
 const ID_ESIK_EN_AZ: usize = 2;
 /// Brute force eşiğinin alt sınırı (üst sınır `MAKS_DENEME`).
 const BRUTE_ESIK_EN_AZ: usize = 2;
+/// 404 eşiğinin alt sınırı (üst sınır `MAKS_404`).
+const ESIK_404_EN_AZ: usize = 2;
 
 /// Kod sabitinden türeyen ayar sınırları (panel formu bunları `/api/ayar-sinirlari`'ndan alır; ikinci bir
 /// elle yazılı sayı olmasın). Anahtar: ayarın JSON yolu.
@@ -28,6 +31,11 @@ pub fn ayar_sinirlari() -> serde_json::Value {
             "min": BRUTE_ESIK_EN_AZ,
             "max": MAKS_DENEME,
             "yardim": format!("Bu kadar başarısız deneme… (en çok {MAKS_DENEME}: IP başına tutulan deneme sınırı)"),
+        },
+        "tarama.esik_404": {
+            "min": ESIK_404_EN_AZ,
+            "max": MAKS_404,
+            "yardim": format!("En çok {MAKS_404}: IP başına tutulan 404 sınırı (bellek)."),
         }
     })
 }
@@ -463,8 +471,10 @@ impl Ayarlar {
         }
 
         let t = &self.tarama;
-        if !(2..=10_000).contains(&t.esik_404) {
-            h.push("404 eşiği 2-10000 olmalı.".to_string());
+        if !(ESIK_404_EN_AZ..=MAKS_404).contains(&t.esik_404) {
+            h.push(format!(
+                "404 eşiği {ESIK_404_EN_AZ}-{MAKS_404} olmalı: IP başına en çok {MAKS_404} adet 404 tutulur (bellek sınırı)."
+            ));
         }
         if !(1..=86_400).contains(&t.pencere_404_sn) {
             h.push("404 penceresi 1-86400 sn olmalı.".to_string());
@@ -707,6 +717,20 @@ mod testler {
         assert_eq!(ayar_sinirlari()["brute_force.esik"]["max"], MAKS_DENEME);
         let js = include_str!("../static/panel.js");
         let satir = js.lines().find(|s| s.contains("\"brute_force.esik\"")).unwrap();
+        assert!(!satir.contains("max:"), "{satir}");
+    }
+
+    #[test]
+    fn esik_404_kuyruk_sinirini_asamaz() {
+        let mut a = Ayarlar::default();
+        a.tarama.esik_404 = MAKS_404;
+        assert!(a.dogrula().is_ok(), "eşik = sınır kabul edilmeli");
+        a.tarama.esik_404 = MAKS_404 + 1;
+        let hatalar = a.dogrula().unwrap_err();
+        assert!(hatalar.iter().any(|h| h.contains(&MAKS_404.to_string())), "{hatalar:?}");
+        assert_eq!(ayar_sinirlari()["tarama.esik_404"]["max"], MAKS_404);
+        let js = include_str!("../static/panel.js");
+        let satir = js.lines().find(|s| s.contains("\"tarama.esik_404\"")).unwrap();
         assert!(!satir.contains("max:"), "{satir}");
     }
 

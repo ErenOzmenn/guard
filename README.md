@@ -59,10 +59,10 @@ flowchart LR
 - Ayar değişince yalnızca ayarı değişen dedektör yeniden kurulur; diğerlerinin hafızası korunur.
 - Bellek: hesap, popülasyon, oturum ve ID tarama yapılarının **sayıca üst sınırı** var (sahte kullanıcı adı / IP /
   oturum yağmuruyla şişirilemez); log satırı okurken 64 KiB'ta kesilir, log ve Telegram kuyrukları sınırlıdır,
-  brute force IP başına en çok 10 000 deneme tutar. **Sayıca sınırı olmayan** (yalnızca zaman penceresiyle temizlenen)
-  yapılar: brute force ve tarama dedektörlerinin izlediği IP sayısı, `cok_404`'ün IP başına 404 kuyruğu ve "son
-  alarm" haritaları. Pencere içinde çok sayıda IP'den (ya da tek IP'den çok sayıda 404'le) gelen trafik bunları
-  pencere boyunca büyütebilir ([tehdit-modeli.md](docs/tehdit-modeli.md)).
+  brute force IP başına en çok 10 000 deneme, tarama IP başına en çok 10 000 adet 404 tutar. **Sayıca sınırı
+  olmayan** (yalnızca zaman penceresiyle temizlenen) yapılar: brute force ve tarama dedektörlerinin izlediği IP
+  sayısı ve "son alarm" haritaları. Pencere içinde çok sayıda farklı IP'den gelen trafik bunları pencere boyunca
+  büyütebilir ([tehdit-modeli.md](docs/tehdit-modeli.md)).
 
 ## Neler tespit edilir
 
@@ -184,7 +184,7 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
   açıklamadadır.
 - Alarm metninde URL'nin sorgu değerleri ve token benzeri yol parçaları `***` olur; kural dışı bir yerde duran sır
   (ör. kullanıcı adı alanı) maskelenmez. Maskelemeden önce kaydedilmiş alarmlar değiştirilmedi (zincir korunur).
-- Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force/tarama IP sayısı, `cok_404` kuyruğu).
+- Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force ve tarama dedektörlerinin IP sayısı).
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
 - Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
 

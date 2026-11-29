@@ -277,7 +277,8 @@ const AYAR_SEMASI = [
       { yol: "tarama.hassas_yol", ad: "Hassas yol denemeleri", tip: "onay", yardim: "/.env, /.git, /wp-admin, yedek dosyaları (.sql, .bak), ../ ile dizin atlama." },
       { yol: "tarama.saldiri_araci", ad: "Saldırı aracı user-agent'ları", tip: "onay", yardim: "sqlmap, hydra, nikto, nmap, gobuster, nuclei…" },
       { yol: "tarama.cok_404", ad: "Kısa sürede çok sayıda 404", tip: "onay" },
-      { yol: "tarama.esik_404", ad: "404 sayısı", tip: "sayi", min: 2, max: 10000 },
+      // Sınırlar ve yardım metni kod sabitinden: /api/ayar-sinirlari (sinirlariUygula).
+      { yol: "tarama.esik_404", ad: "404 sayısı", tip: "sayi" },
       { yol: "tarama.pencere_404_sn", ad: "404 penceresi (sn)", tip: "sayi", min: 1, max: 86400 },
       { yol: "tarama.tekrar_sn", ad: "Aynı IP için tekrar alarm aralığı (sn)", tip: "sayi", min: 0, max: 86400, yardim: "Bu süre içinde aynı IP'den aynı türde ikinci alarm verilmez." },
     ],

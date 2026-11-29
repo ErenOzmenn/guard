@@ -22,6 +22,10 @@ use std::sync::Arc;
 /// Bu kadar istekte bir, artık ilgisiz IP'ler bellekten silinir.
 const TEMIZLIK_ARALIGI: u64 = 1000;
 
+/// IP başına tutulan en fazla 404 zamanı (bellek sınırı). `esik_404` bunu aşamaz (`Ayarlar::dogrula`, panel
+/// `/api/ayar-sinirlari`).
+pub const MAKS_404: usize = 10_000;
+
 type Zaman = DateTime<FixedOffset>;
 
 pub struct TaramaDedektoru {
@@ -169,12 +173,18 @@ impl Dedektor for TaramaDedektoru {
             let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
             let kuyruk = self.hatalar_404.entry(kaynak.clone()).or_default();
             kuyruk.push_back(simdi);
+            // Tek IP pencere içinde çok sayıda 404 yollarsa kuyruk büyümesin: en eski atılır. Kuyruk sınırdayken
+            // sayı yine ≥ eşik olduğundan alarm mantığı değişmez.
+            if kuyruk.len() > MAKS_404 {
+                kuyruk.pop_front();
+            }
             while kuyruk.front().is_some_and(|ilk| simdi - *ilk > pencere) {
                 kuyruk.pop_front();
             }
             let adet = kuyruk.len();
-            let zamanlar = zaman_listesi(kuyruk.iter());
             if adet >= self.ayarlar.esik_404 && self.alarm_verilebilir("cok_404", &kaynak, simdi) {
+                // Kanıt metni yalnızca alarmda üretilir (her 404 satırında biçimlendirme yapılmasın).
+                let zamanlar = zaman_listesi(self.hatalar_404.get(&kaynak).into_iter().flatten());
                 return Some(self.alarm(
                     "cok_404",
                     kayit,
@@ -352,5 +362,20 @@ mod testler {
             kayit("203.0.113.1", tekrar + 1, "/wp-admin", 404, "curl"),
         ];
         assert_eq!(turler(&mut d, &kayitlar), vec!["tarama", "tarama"]);
+    }
+
+    /// Tek IP pencere içinde 1 milyon 404: IP'nin 404 kuyruğu sınırı aşmaz, alarm yine verilir.
+    #[test]
+    fn tek_ip_milyon_404te_kuyruk_sinirli() {
+        let mut d = TaramaDedektoru::new(TaramaAyarlari::default());
+        let mut alarm = 0;
+        for i in 0..1_000_000_i64 {
+            if d.isle(&kayit("203.0.113.9", i / 100_000, "/yok", 404, "x")).is_some() {
+                alarm += 1;
+            }
+        }
+        let uzunluk = d.hatalar_404.get("203.0.113.9").map_or(0, |k| k.len());
+        assert!(uzunluk <= MAKS_404, "404 kuyruğu {uzunluk} elemana büyüdü");
+        assert!(alarm >= 1, "çok 404 alarmı verilmeli");
     }
 }
