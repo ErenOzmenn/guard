@@ -626,3 +626,26 @@ Kabul: önce kırmızı: 5 saat önce dolan sertifika "0 gün içinde doluyor" d
 önce ve 3 gün önce dolan → "süresi doldu"; 23 saat kalan → "23 saat içinde doluyor", "doldu" değil; sınır anında
 doldu, 1 sn kala doluyor; 15 gün kala alarm yok. Gerçek yerel TLS sunucusuyla mevcut testler (90 gün, 5 gün,
 -3 gün) geçiyor.
+
+### 7.15 CLI komutları tek seçim (enum)
+Plan: `config.rs` çok sayıda bağımsız bayraktı, `main()` erken çıkışlı dallarla büyümüştü; çakışan seçeneklerde önce
+gelen dal sessizce kazanıyordu (ör. `--dogrula --panel` doğrulama yapıp çıkıyordu).
+Kararlar:
+- `Komut` enum'u: TekSeferlik, Servis{panel, bastan}, Dogrula, CapaYaz, SifreSifirla, Benchmark, Degerlendir,
+  TekrarOynat{ozet}, Acikla, HesapAcikla, TlsDenetle. Ayrıştırma önce bayrakları toplar, sonra çözer: birden
+  fazla komut hata ("X ile Y birlikte kullanılamaz").
+- Ortak seçenek izin tablosu (`Komut::izinli`): LOG_DOSYASI yalnızca tarama/servis; `--db` tarama/servis/denetim;
+  `--site-db` tarama/servis/`--hesap-acikla`; `--ayarlar` hepsinde; `--bastan` yalnızca servis; `--ozet` yalnızca
+  replay. Kapsam dışı seçenek açık hata. `--panel --takip` birlikte geçerli kaldı (panel zaten takip eder).
+- Bilinçli davranış değişikliği: çevrimdışı komutlarla verilen `--db` / `--site-db` (ve denetimle LOG_DOSYASI)
+  önceden SESSİZCE yok sayılıyordu; artık hata. Belgelerdeki komutlar tarandı; etkilenen yok
+  (`--hesap-acikla ... --site-db` geçerli).
+- Yan bulgu ve düzeltme: `--panel-sifresi-sifirla` önceden olay veritabanını yazılabilir açıyordu (yoksa oluşturur,
+  eskiyse göç ettirir). Artık hiçbir şey açmadan, ayarlar bile okunmadan çalışıyor.
+- `main()` yalnızca ayrıştırma + ayar yükleme + `match`; komut başına fonksiyon (`sifre_sifirla`, `cevrimdisi`,
+  `tek_seferlik_komutu`, `servis_komutu`, ortak `kanallari_kur`/`bitir`). Uzunluk ~145 satırdan 51 satıra indi (cargo fmt sonrası).
+Kabul: önce kırmızı: 12 uyumsuz birleşim eski ayrıştırıcıda kabul ediliyordu. Testler: eski geçerli 15 kullanım
+aynı komuta çözülüyor; uyumsuzlar hata ve mesaj çakışan seçenekleri adlandırıyor. Derlenmiş ikiliyle entegrasyon
+testi (`tests/cli.rs`, geçici dizinde): uyumsuz seçenekte çıkış kodu 2 ve dosya oluşmuyor; şifre sıfırlama
+`olaylar.db` oluşturmuyor (7.15 öncesi ikili aynı dizinde oluşturuyordu, elle doğrulandı); olmayan veritabanında
+`--dogrula` 1.

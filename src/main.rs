@@ -37,7 +37,7 @@ mod uretec_testleri;
 use alert::{AlarmKanali, KonsolKanali, PanelKanali};
 use ayarlar::Ayarlar;
 use chrono::Local;
-use config::Argumanlar;
+use config::{Argumanlar, Komut};
 use giris::GirisYoneticisi;
 use isleyici::Isleyici;
 use panel::PanelDurumu;
@@ -52,6 +52,7 @@ use telegram::{TelegramIstemci, TelegramKanali};
 use tokio::sync::{broadcast, watch};
 
 /// `#[tokio::main]`: async main'i çalıştıracak tokio çalışma zamanını (runtime) kurar.
+/// Her çağrı tek bir komut çalıştırır (`config::Komut`, 7.15); her komutun kendi fonksiyonu var.
 #[tokio::main]
 async fn main() {
     let arg = match Argumanlar::oku(std::env::args().skip(1)) {
@@ -61,9 +62,17 @@ async fn main() {
             eprintln!(
                 "Kullanım: portfoy-guard [--panel] [--takip] [--bastan] [--ayarlar YOL] [--db YOL] [--site-db YOL] [LOG_DOSYASI]"
             );
+            eprintln!(
+                "Diğer komutlar ve hangi seçeneklerle kullanılacağı: src/config.rs başındaki liste ya da README."
+            );
             process::exit(2);
         }
     };
+
+    // Şifre sıfırlama ayar dosyasına ya da veritabanına ihtiyaç duymaz: önce, hiçbir şey açmadan.
+    if arg.komut == Komut::SifreSifirla {
+        process::exit(sifre_sifirla(&arg));
+    }
 
     let mut ayarlar = match Ayarlar::yukle(&arg.ayarlar_yolu) {
         Ok(a) => a,
@@ -80,122 +89,148 @@ async fn main() {
         ayarlar.kaynaklar.site_db = yol.to_string_lossy().into_owned();
     }
 
-    // Ölçüm ve inceleme modları olay veritabanına ve kanallara (Telegram dahil) dokunmaz:
-    // olay deposu ve Telegram aşağıda, bu dallardan SONRA kurulur.
-    if arg.cevrimdisi_mod() {
-        let kaynak = if arg.ayarlar_yolu.exists() {
-            arg.ayarlar_yolu.display().to_string()
-        } else {
-            format!("varsayılanlar ({} yok)", arg.ayarlar_yolu.display())
-        };
-        let sonuc = if let Some(log) = &arg.benchmark {
-            olcum::benchmark(log, &ayarlar, &kaynak)
-        } else if let Some((log, etiketler)) = &arg.degerlendir {
-            olcum::degerlendir(log, etiketler, &ayarlar, &kaynak)
-        } else if let Some(log) = &arg.tekrar_oynat {
-            tekrar::calistir(log, arg.ozet.as_deref(), &ayarlar, &kaynak)
-        } else if let Some(hedef) = &arg.acikla {
-            acikla::calistir(hedef, &ayarlar)
-        } else if let Some(kullanici) = &arg.hesap_acikla {
-            acikla::hesap_calistir(kullanici, &ayarlar)
-        } else if let Some(hedefler) = &arg.tls_denetle {
-            tls::calistir(hedefler, &ayarlar).await
-        } else {
-            Ok(())
-        };
-        if let Err(hata) = sonuc {
-            eprintln!("Hata: {hata}");
-            process::exit(1);
+    let kod = match &arg.komut {
+        k if k.cevrimdisi() => cevrimdisi(k, &arg, &ayarlar).await,
+        // Denetim komutları veritabanını salt-okunur açar (7.1).
+        Komut::Dogrula => {
+            let capa = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
+            denetim::dogrula_komutu(&arg.db_yolu, &capa, &mut io::stdout())
         }
-        return;
-    }
+        Komut::CapaYaz => {
+            let capa = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
+            denetim::capa_yaz_komutu(&arg.db_yolu, &capa, &mut io::stdout())
+        }
+        Komut::Servis { panel, bastan } => servis_komutu(&arg, ayarlar, *panel, *bastan).await,
+        _ => tek_seferlik_komutu(&arg, &ayarlar),
+    };
+    process::exit(kod);
+}
 
-    // Denetim komutları veritabanını salt-okunur açar; yazılabilir açılış (oluşturma, göç) bunlardan SONRA.
-    let capa_dosyasi = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
-    if arg.dogrula {
-        process::exit(denetim::dogrula_komutu(&arg.db_yolu, &capa_dosyasi, &mut io::stdout()));
+/// `--panel-sifresi-sifirla`: yeni şifre üretir, hash'ini ayar dosyasının yanına yazar.
+fn sifre_sifirla(arg: &Argumanlar) -> i32 {
+    match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
+        Ok(sifre) => {
+            println!("Yeni panel şifresi: {sifre}");
+            println!("Bu şifre bir daha gösterilmeyecek; panele girdikten sonra değiştirebilirsin.");
+            0
+        }
+        Err(hata) => {
+            eprintln!("Hata: şifre kaydedilemedi: {hata}");
+            1
+        }
     }
-    if arg.capa_yaz {
-        process::exit(denetim::capa_yaz_komutu(&arg.db_yolu, &capa_dosyasi, &mut io::stdout()));
-    }
+}
 
+/// Ölçüm ve inceleme komutları: olay veritabanına ve kanallara (Telegram dahil) dokunmaz.
+async fn cevrimdisi(komut: &Komut, arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
+    let kaynak = if arg.ayarlar_yolu.exists() {
+        arg.ayarlar_yolu.display().to_string()
+    } else {
+        format!("varsayılanlar ({} yok)", arg.ayarlar_yolu.display())
+    };
+    let sonuc = match komut {
+        Komut::Benchmark(log) => olcum::benchmark(log, ayarlar, &kaynak),
+        Komut::Degerlendir(log, etiketler) => olcum::degerlendir(log, etiketler, ayarlar, &kaynak),
+        Komut::TekrarOynat { log, ozet } => tekrar::calistir(log, ozet.as_deref(), ayarlar, &kaynak),
+        Komut::Acikla(hedef) => acikla::calistir(hedef, ayarlar),
+        Komut::HesapAcikla(kullanici) => acikla::hesap_calistir(kullanici, ayarlar),
+        Komut::TlsDenetle(hedefler) => tls::calistir(hedefler, ayarlar).await,
+        _ => Ok(()),
+    };
+    match sonuc {
+        Ok(()) => 0,
+        Err(hata) => {
+            eprintln!("Hata: {hata}");
+            1
+        }
+    }
+}
+
+/// Olay deposunu (yazılabilir: oluşturma, göç) açıp alarm kanallarının ilk listesini kurar.
+fn kanallari_kur(
+    arg: &Argumanlar,
+    yayin: Option<&broadcast::Sender<alert::PanelAlarmi>>,
+) -> Option<Vec<Box<dyn AlarmKanali>>> {
     let depo = match OlayDeposu::ac(&arg.db_yolu) {
         Ok(d) => d,
         Err(hata) => {
             eprintln!("Hata: veritabanı açılamadı ({}): {hata}", arg.db_yolu.display());
-            process::exit(1);
+            return None;
         }
     };
-    if arg.sifre_sifirla {
-        match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
-            Ok(sifre) => {
-                println!("Yeni panel şifresi: {sifre}");
-                println!("Bu şifre bir daha gösterilmeyecek; panele girdikten sonra değiştirebilirsin.");
-                process::exit(0);
-            }
-            Err(hata) => {
-                eprintln!("Hata: şifre kaydedilemedi: {hata}");
-                process::exit(1);
-            }
-        }
-    }
-
-    let (yayin, _) = broadcast::channel(256);
     let mut kanallar: Vec<Box<dyn AlarmKanali>> = vec![Box::new(KonsolKanali), Box::new(depo)];
-    if arg.panel {
+    if let Some(yayin) = yayin {
         kanallar.push(Box::new(PanelKanali { yayin: yayin.clone() }));
     }
-    let mut isleyici = Isleyici::new(&ayarlar, kanallar);
+    Some(kanallar)
+}
 
-    let sonuc = if arg.canli() {
-        let (ayar_gonderici, ayar_alici) = watch::channel(ayarlar.clone());
-        // Telegram sadece canlı modda: tek seferlik taramada geçmiş alarmlar telefona yağmasın.
-        let telegram = TelegramIstemci::yukle();
-        if telegram.token_var() {
-            println!(
-                "Telegram: token bulundu (bildirimler {})",
-                if ayarlar.telegram.aktif {
-                    "açık"
-                } else {
-                    "kapalı, panelden açılabilir"
-                }
-            );
-        }
-        let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
-        isleyici.kanal_ekle(Box::new(kanal));
-        println!("Alarm kanalları: {}", isleyici.kanal_adlari().join(", "));
-        if ayarlar.capa.aktif {
-            println!(
-                "Denetim çapası: {} ({} dk'da bir{})",
-                capa::capa_yolu(&arg.db_yolu, &ayarlar.capa).display(),
-                ayarlar.capa.aralik_dk,
-                if capa::telegram_gonderilmeli(&ayarlar, telegram.token_var()) {
-                    ", Telegram'a da"
-                } else {
-                    ""
-                }
-            );
-        }
-        capa::periyodik_baslat(arg.db_yolu.clone(), ayar_alici.clone(), telegram.clone());
-        if arg.panel {
-            paneli_baslat(&arg, &ayarlar, ayar_gonderici, yayin, telegram, &isleyici);
-        }
-        // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
-        servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, arg.bastan, arg.panel).await
-    } else {
-        tek_seferlik(&ayarlar, &mut isleyici)
+/// Seçenek verilmediğinde: log dosyasını (ve site veritabanını) bir kez tarar.
+fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
+    let Some(kanallar) = kanallari_kur(arg, None) else {
+        return 1;
     };
+    let mut isleyici = Isleyici::new(ayarlar, kanallar);
+    let sonuc = tek_seferlik(ayarlar, &mut isleyici);
+    bitir(arg, ayarlar, &isleyici, sonuc)
+}
 
+/// `--takip` / `--panel`: canlı takip, Telegram, çapa ve (istenirse) panel.
+async fn servis_komutu(arg: &Argumanlar, ayarlar: Ayarlar, panel: bool, bastan: bool) -> i32 {
+    let (yayin, _) = broadcast::channel(256);
+    let Some(kanallar) = kanallari_kur(arg, panel.then_some(&yayin)) else {
+        return 1;
+    };
+    let mut isleyici = Isleyici::new(&ayarlar, kanallar);
+    let (ayar_gonderici, ayar_alici) = watch::channel(ayarlar.clone());
+    // Telegram sadece canlı modda: tek seferlik taramada geçmiş alarmlar telefona yağmasın.
+    let telegram = TelegramIstemci::yukle();
+    if telegram.token_var() {
+        println!(
+            "Telegram: token bulundu (bildirimler {})",
+            if ayarlar.telegram.aktif {
+                "açık"
+            } else {
+                "kapalı, panelden açılabilir"
+            }
+        );
+    }
+    let kanal = TelegramKanali::baslat(telegram.clone(), ayar_alici.clone(), isleyici.durum.clone());
+    isleyici.kanal_ekle(Box::new(kanal));
+    println!("Alarm kanalları: {}", isleyici.kanal_adlari().join(", "));
+    if ayarlar.capa.aktif {
+        println!(
+            "Denetim çapası: {} ({} dk'da bir{})",
+            capa::capa_yolu(&arg.db_yolu, &ayarlar.capa).display(),
+            ayarlar.capa.aralik_dk,
+            if capa::telegram_gonderilmeli(&ayarlar, telegram.token_var()) {
+                ", Telegram'a da"
+            } else {
+                ""
+            }
+        );
+    }
+    capa::periyodik_baslat(arg.db_yolu.clone(), ayar_alici.clone(), telegram.clone());
+    if panel {
+        paneli_baslat(arg, &ayarlar, ayar_gonderici, yayin, telegram, &isleyici);
+    }
+    // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
+    let sonuc = servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, bastan, panel).await;
+    bitir(arg, &ayarlar, &isleyici, sonuc)
+}
+
+/// Tarama/takip sonucu: hata varsa yazar, özet ve veritabanı toplamını gösterir; çıkış kodu.
+fn bitir(arg: &Argumanlar, ayarlar: &Ayarlar, isleyici: &Isleyici, sonuc: io::Result<()>) -> i32 {
     if let Err(hata) = sonuc {
         eprintln!("Hata: '{}' okunamadı: {hata}", ayarlar.kaynaklar.log_yolu);
-        process::exit(1);
+        return 1;
     }
-
     isleyici.ozet_yazdir();
     // Depo kanallar listesine taşındı (ownership); toplamı okumak için ayrı bağlantı açıyoruz.
     if let Ok(toplam) = OlayDeposu::ac(&arg.db_yolu).and_then(|d| d.alarm_sayisi()) {
         println!("  veritabanı   toplam {toplam} alarm ({})", arg.db_yolu.display());
     }
+    0
 }
 
 fn paneli_baslat(

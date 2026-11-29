@@ -21,135 +21,193 @@
 //   --hesap-acikla KULLANICI  Site DB'sinden kullanıcının risk etkenlerini ve skorunu göster.
 //   --tls-denetle H:P[,H:P]   Kendi sunucularının sertifika bitişi, adı, protokolü (yalnızca kendi hedeflerin).
 //   LOG_DOSYASI    İzlenecek log (ayarlar dosyasındakinin yerine geçer).
+//
+// Her çağrı TEK bir komut çalıştırır (`Komut`, 7.15). Birden fazla komut ya da komutun kullanmadığı bir seçenek
+// verilirse açıklayıcı hata (çıkış kodu 2); önceden bazı birleşimlerde önce gelen dal sessizce kazanıyordu.
 
 use std::path::PathBuf;
 
+/// Çalıştırılacak komut.
+#[derive(Debug, PartialEq)]
+pub enum Komut {
+    /// Seçenek yok: log dosyasını bir kez tara.
+    TekSeferlik,
+    /// `--takip` / `--panel`: canlı takip (panelli ya da panelsiz).
+    Servis {
+        panel: bool,
+        bastan: bool,
+    },
+    Dogrula,
+    CapaYaz,
+    SifreSifirla,
+    Benchmark(PathBuf),
+    /// (log, etiketler.csv)
+    Degerlendir(PathBuf, PathBuf),
+    TekrarOynat {
+        log: PathBuf,
+        ozet: Option<PathBuf>,
+    },
+    Acikla(String),
+    HesapAcikla(String),
+    TlsDenetle(String),
+}
+
+impl Komut {
+    /// Hata mesajlarında komutun adı.
+    fn ad(&self) -> &'static str {
+        match self {
+            Komut::TekSeferlik => "tek seferlik tarama",
+            Komut::Servis { panel: true, .. } => "--panel",
+            Komut::Servis { panel: false, .. } => "--takip",
+            Komut::Dogrula => "--dogrula",
+            Komut::CapaYaz => "--capa-yaz",
+            Komut::SifreSifirla => "--panel-sifresi-sifirla",
+            Komut::Benchmark(_) => "--benchmark",
+            Komut::Degerlendir(..) => "--degerlendir",
+            Komut::TekrarOynat { .. } => "--tekrar-oynat",
+            Komut::Acikla(_) => "--acikla",
+            Komut::HesapAcikla(_) => "--hesap-acikla",
+            Komut::TlsDenetle(_) => "--tls-denetle",
+        }
+    }
+
+    /// Olay veritabanını ve alarm kanallarını hiç açmayan ölçüm/inceleme komutu mu?
+    pub fn cevrimdisi(&self) -> bool {
+        matches!(
+            self,
+            Komut::Benchmark(_)
+                | Komut::Degerlendir(..)
+                | Komut::TekrarOynat { .. }
+                | Komut::Acikla(_)
+                | Komut::HesapAcikla(_)
+                | Komut::TlsDenetle(_)
+        )
+    }
+
+    /// Komutun kullandığı ortak seçenekler: (LOG_DOSYASI, --db, --site-db). `--ayarlar` hepsinde geçerli.
+    fn izinli(&self) -> (bool, bool, bool) {
+        match self {
+            Komut::TekSeferlik | Komut::Servis { .. } => (true, true, true),
+            Komut::Dogrula | Komut::CapaYaz => (false, true, false),
+            Komut::HesapAcikla(_) => (false, false, true),
+            Komut::SifreSifirla
+            | Komut::Benchmark(_)
+            | Komut::Degerlendir(..)
+            | Komut::TekrarOynat { .. }
+            | Komut::Acikla(_)
+            | Komut::TlsDenetle(_) => (false, false, false),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Argumanlar {
+    pub komut: Komut,
     pub log_yolu: Option<PathBuf>,
     pub db_yolu: PathBuf,
     pub site_db: Option<PathBuf>,
     pub ayarlar_yolu: PathBuf,
-    pub takip: bool,
-    pub bastan: bool,
-    pub panel: bool,
-    pub dogrula: bool,
-    pub capa_yaz: bool,
-    pub sifre_sifirla: bool,
-    pub benchmark: Option<PathBuf>,
-    /// (log, etiketler.csv)
-    pub degerlendir: Option<(PathBuf, PathBuf)>,
-    pub tekrar_oynat: Option<PathBuf>,
-    pub ozet: Option<PathBuf>,
-    pub acikla: Option<String>,
-    pub hesap_acikla: Option<String>,
-    pub tls_denetle: Option<String>,
 }
 
 impl Argumanlar {
     /// Argümanları okur. Program adı (ilk argüman) dahil EDİLMEMELİ.
     /// `impl Iterator`: Vec, env::args() ya da testteki dizi; hepsini kabul eder.
     pub fn oku(argumanlar: impl Iterator<Item = String>) -> Result<Argumanlar, String> {
-        let mut a = Argumanlar {
-            log_yolu: None,
-            db_yolu: PathBuf::from("olaylar.db"),
-            site_db: None,
-            ayarlar_yolu: PathBuf::from("ayarlar.json"),
-            takip: false,
-            bastan: false,
-            panel: false,
-            dogrula: false,
-            capa_yaz: false,
-            sifre_sifirla: false,
-            benchmark: None,
-            degerlendir: None,
-            tekrar_oynat: None,
-            ozet: None,
-            acikla: None,
-            hesap_acikla: None,
-            tls_denetle: None,
-        };
+        let mut log_yolu = None;
+        let mut db_yolu = None;
+        let mut site_db = None;
+        let mut ayarlar_yolu = None;
+        let (mut takip, mut panel, mut bastan, mut ozet) = (false, false, false, None);
+        // Komut seçenekleri, verildikleri sırayla (birden fazlası hata).
+        let mut komutlar: Vec<Komut> = Vec::new();
 
         let mut argumanlar = argumanlar;
         while let Some(arguman) = argumanlar.next() {
+            let mut d = |ad: &str| deger(&mut argumanlar, ad);
             match arguman.as_str() {
-                "--panel" => a.panel = true,
-                "--takip" => a.takip = true,
-                "--bastan" => a.bastan = true,
-                "--dogrula" => a.dogrula = true,
-                "--capa-yaz" => a.capa_yaz = true,
-                "--panel-sifresi-sifirla" => a.sifre_sifirla = true,
-                "--db" => a.db_yolu = PathBuf::from(deger(&mut argumanlar, "--db")?),
-                "--site-db" => a.site_db = Some(PathBuf::from(deger(&mut argumanlar, "--site-db")?)),
-                "--ayarlar" => a.ayarlar_yolu = PathBuf::from(deger(&mut argumanlar, "--ayarlar")?),
-                "--benchmark" => a.benchmark = Some(PathBuf::from(deger(&mut argumanlar, "--benchmark")?)),
+                "--panel" => panel = true,
+                "--takip" => takip = true,
+                "--bastan" => bastan = true,
+                "--dogrula" => komutlar.push(Komut::Dogrula),
+                "--capa-yaz" => komutlar.push(Komut::CapaYaz),
+                "--panel-sifresi-sifirla" => komutlar.push(Komut::SifreSifirla),
+                "--db" => db_yolu = Some(PathBuf::from(d("--db")?)),
+                "--site-db" => site_db = Some(PathBuf::from(d("--site-db")?)),
+                "--ayarlar" => ayarlar_yolu = Some(PathBuf::from(d("--ayarlar")?)),
+                "--benchmark" => komutlar.push(Komut::Benchmark(PathBuf::from(d("--benchmark")?))),
                 "--degerlendir" => {
-                    let log = PathBuf::from(deger(&mut argumanlar, "--degerlendir")?);
-                    let etiketler = PathBuf::from(deger(&mut argumanlar, "--degerlendir")?);
-                    a.degerlendir = Some((log, etiketler));
+                    let log = PathBuf::from(d("--degerlendir")?);
+                    let etiketler = PathBuf::from(d("--degerlendir")?);
+                    komutlar.push(Komut::Degerlendir(log, etiketler));
                 }
-                "--tekrar-oynat" => a.tekrar_oynat = Some(PathBuf::from(deger(&mut argumanlar, "--tekrar-oynat")?)),
-                "--ozet" => a.ozet = Some(PathBuf::from(deger(&mut argumanlar, "--ozet")?)),
-                "--acikla" => a.acikla = Some(deger(&mut argumanlar, "--acikla")?),
-                "--hesap-acikla" => a.hesap_acikla = Some(deger(&mut argumanlar, "--hesap-acikla")?),
-                "--tls-denetle" => a.tls_denetle = Some(deger(&mut argumanlar, "--tls-denetle")?),
+                "--tekrar-oynat" => komutlar.push(Komut::TekrarOynat {
+                    log: PathBuf::from(d("--tekrar-oynat")?),
+                    ozet: None,
+                }),
+                "--ozet" => ozet = Some(PathBuf::from(d("--ozet")?)),
+                "--acikla" => komutlar.push(Komut::Acikla(d("--acikla")?)),
+                "--hesap-acikla" => komutlar.push(Komut::HesapAcikla(d("--hesap-acikla")?)),
+                "--tls-denetle" => komutlar.push(Komut::TlsDenetle(d("--tls-denetle")?)),
                 diger if diger.starts_with("--") => {
                     return Err(format!("bilinmeyen seçenek: {diger}"));
                 }
                 yol => {
-                    if a.log_yolu.is_some() {
+                    if log_yolu.is_some() {
                         return Err(format!("birden fazla log dosyası verildi: {yol}"));
                     }
-                    a.log_yolu = Some(PathBuf::from(yol));
+                    log_yolu = Some(PathBuf::from(yol));
                 }
             }
         }
 
-        if a.bastan && !(a.takip || a.panel) {
+        // `--panel` ile `--takip` birlikte geçerli (panel zaten canlı takip yapar).
+        if takip || panel {
+            komutlar.push(Komut::Servis { panel, bastan });
+        }
+        let mut komut = match komutlar.len() {
+            0 => Komut::TekSeferlik,
+            1 => komutlar.remove(0),
+            _ => {
+                let adlar: Vec<&str> = komutlar.iter().map(Komut::ad).collect();
+                return Err(format!(
+                    "{} birlikte kullanılamaz: her çağrı tek komut",
+                    adlar.join(" ile ")
+                ));
+            }
+        };
+
+        if bastan && !matches!(komut, Komut::Servis { .. }) {
             return Err(String::from("--bastan sadece --takip ya da --panel ile kullanılabilir"));
         }
-        let cevrimdisi = [
-            a.benchmark.is_some(),
-            a.degerlendir.is_some(),
-            a.tekrar_oynat.is_some(),
-            a.acikla.is_some(),
-            a.hesap_acikla.is_some(),
-            a.tls_denetle.is_some(),
-        ];
-        if cevrimdisi.iter().filter(|x| **x).count() > 1 {
-            return Err(String::from(
-                "--benchmark, --degerlendir ve --tekrar-oynat aynı anda kullanılamaz",
-            ));
+        match (&mut komut, ozet) {
+            (Komut::TekrarOynat { ozet: hedef, .. }, Some(o)) => *hedef = Some(o),
+            (_, Some(_)) => return Err(String::from("--ozet yalnızca --tekrar-oynat ile kullanılır")),
+            (_, None) => {}
         }
-        if a.cevrimdisi_mod() && (a.canli() || a.log_yolu.is_some() || a.dogrula) {
-            return Err(String::from(
-                "--benchmark / --degerlendir / --tekrar-oynat tek başına kullanılır (log yolunu seçeneğin kendisine verin)",
-            ));
+        let (log_izinli, db_izinli, site_izinli) = komut.izinli();
+        let reddet = |secenek: &str| Err(format!("{secenek} {} ile kullanılmaz", komut.ad()));
+        if log_yolu.is_some() && !log_izinli {
+            return reddet("LOG_DOSYASI (log yolunu seçeneğin kendisine verin)");
         }
-        if a.ozet.is_some() && a.tekrar_oynat.is_none() {
-            return Err(String::from("--ozet yalnızca --tekrar-oynat ile kullanılır"));
+        if db_yolu.is_some() && !db_izinli {
+            return reddet("--db");
         }
-        Ok(a)
-    }
+        if site_db.is_some() && !site_izinli {
+            return reddet("--site-db");
+        }
 
-    /// Olay veritabanını ve alarm kanallarını hiç açmayan modlardan biri mi?
-    pub fn cevrimdisi_mod(&self) -> bool {
-        self.benchmark.is_some()
-            || self.degerlendir.is_some()
-            || self.tekrar_oynat.is_some()
-            || self.acikla.is_some()
-            || self.hesap_acikla.is_some()
-            || self.tls_denetle.is_some()
+        Ok(Argumanlar {
+            komut,
+            log_yolu,
+            db_yolu: db_yolu.unwrap_or_else(|| PathBuf::from("olaylar.db")),
+            site_db,
+            ayarlar_yolu: ayarlar_yolu.unwrap_or_else(|| PathBuf::from("ayarlar.json")),
+        })
     }
 
     /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.
     pub fn sifre_yolu(&self) -> PathBuf {
         self.ayarlar_yolu.with_file_name("panel-sifre.hash")
-    }
-
-    /// Canlı mod mu (panelli ya da panelsiz)?
-    pub fn canli(&self) -> bool {
-        self.takip || self.panel
     }
 }
 
@@ -157,7 +215,7 @@ impl Argumanlar {
 fn deger(argumanlar: &mut impl Iterator<Item = String>, secenek: &str) -> Result<String, String> {
     argumanlar
         .next()
-        .ok_or_else(|| format!("{secenek} için bir dosya yolu gerekli"))
+        .ok_or_else(|| format!("{secenek} için bir değer gerekli"))
 }
 
 #[cfg(test)]
@@ -168,14 +226,18 @@ mod testler {
         Argumanlar::oku(argumanlar.iter().map(|a| a.to_string()))
     }
 
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
     #[test]
     fn varsayilanlar() {
         let a = oku(&[]).unwrap();
+        assert_eq!(a.komut, Komut::TekSeferlik);
         assert_eq!(a.log_yolu, None);
-        assert_eq!(a.db_yolu, PathBuf::from("olaylar.db"));
-        assert_eq!(a.ayarlar_yolu, PathBuf::from("ayarlar.json"));
+        assert_eq!(a.db_yolu, p("olaylar.db"));
+        assert_eq!(a.ayarlar_yolu, p("ayarlar.json"));
         assert_eq!(a.site_db, None);
-        assert!(!a.takip && !a.bastan && !a.panel && !a.canli());
     }
 
     #[test]
@@ -192,11 +254,84 @@ mod testler {
             "access.log",
         ])
         .unwrap();
-        assert_eq!(a.log_yolu, Some(PathBuf::from("access.log")));
-        assert_eq!(a.db_yolu, PathBuf::from("x.db"));
-        assert_eq!(a.site_db, Some(PathBuf::from("site.db")));
-        assert_eq!(a.ayarlar_yolu, PathBuf::from("a.json"));
-        assert!(a.panel && a.bastan && a.canli());
+        assert_eq!(
+            a.komut,
+            Komut::Servis {
+                panel: true,
+                bastan: true
+            }
+        );
+        assert_eq!(a.log_yolu, Some(p("access.log")));
+        assert_eq!(a.db_yolu, p("x.db"));
+        assert_eq!(a.site_db, Some(p("site.db")));
+        assert_eq!(a.ayarlar_yolu, p("a.json"));
+    }
+
+    /// 7.15 öncesinde geçerli olan (ve anlamlı) her kullanım aynı komuta çözülür.
+    #[test]
+    fn eski_gecerli_kullanimlar_ayni() {
+        let durumlar: Vec<(&[&str], Komut)> = vec![
+            (&["a.log"], Komut::TekSeferlik),
+            (&["--db", "x.db", "--site-db", "s.db", "a.log"], Komut::TekSeferlik),
+            (
+                &["--takip"],
+                Komut::Servis {
+                    panel: false,
+                    bastan: false,
+                },
+            ),
+            (
+                &["--takip", "--bastan", "a.log"],
+                Komut::Servis {
+                    panel: false,
+                    bastan: true,
+                },
+            ),
+            (
+                &["--panel", "--takip"],
+                Komut::Servis {
+                    panel: true,
+                    bastan: false,
+                },
+            ),
+            (&["--dogrula", "--db", "x.db", "--ayarlar", "a.json"], Komut::Dogrula),
+            (&["--capa-yaz", "--db", "x.db"], Komut::CapaYaz),
+            (&["--panel-sifresi-sifirla", "--ayarlar", "a.json"], Komut::SifreSifirla),
+            (
+                &["--benchmark", "a.log", "--ayarlar", "a.json"],
+                Komut::Benchmark(p("a.log")),
+            ),
+            (
+                &["--degerlendir", "a.log", "e.csv", "--ayarlar", "y.json"],
+                Komut::Degerlendir(p("a.log"), p("e.csv")),
+            ),
+            (
+                &["--tekrar-oynat", "a.log", "--ozet", "o.json"],
+                Komut::TekrarOynat {
+                    log: p("a.log"),
+                    ozet: Some(p("o.json")),
+                },
+            ),
+            (
+                &["--ozet", "o.json", "--tekrar-oynat", "a.log"],
+                Komut::TekrarOynat {
+                    log: p("a.log"),
+                    ozet: Some(p("o.json")),
+                },
+            ),
+            (&["--acikla", "a.log:3"], Komut::Acikla(String::from("a.log:3"))),
+            (
+                &["--hesap-acikla", "ayse", "--site-db", "site.db"],
+                Komut::HesapAcikla(String::from("ayse")),
+            ),
+            (
+                &["--tls-denetle", "127.0.0.1:8443"],
+                Komut::TlsDenetle(String::from("127.0.0.1:8443")),
+            ),
+        ];
+        for (args, beklenen) in durumlar {
+            assert_eq!(oku(args).map(|a| a.komut), Ok(beklenen), "{args:?}");
+        }
     }
 
     #[test]
@@ -214,11 +349,29 @@ mod testler {
         assert!(oku(&["--ozet", "o.json"]).is_err(), "--ozet tek başına anlamsız");
     }
 
+    /// Uyumsuz birleşimler hata vermeli (önceden bazılarında önce gelen dal kazanıyordu).
     #[test]
-    fn olcum_secenekleri() {
-        let a = oku(&["--benchmark", "a.log"]).unwrap();
-        assert_eq!(a.benchmark, Some(PathBuf::from("a.log")));
-        let a = oku(&["--degerlendir", "a.log", "e.csv"]).unwrap();
-        assert_eq!(a.degerlendir, Some((PathBuf::from("a.log"), PathBuf::from("e.csv"))));
+    fn uyumsuz_birlesimler_hata() {
+        for args in [
+            &["--dogrula", "--panel"][..],
+            &["--dogrula", "--takip"],
+            &["--dogrula", "--capa-yaz"],
+            &["--capa-yaz", "--panel"],
+            &["--panel-sifresi-sifirla", "--takip"],
+            &["--panel-sifresi-sifirla", "--dogrula"],
+            &["--dogrula", "a.log"],
+            &["--dogrula", "--site-db", "s.db"],
+            &["--acikla", "satir", "--db", "x.db"],
+            &["--benchmark", "a.log", "--db", "x.db"],
+            &["--tls-denetle", "127.0.0.1:443", "--site-db", "s.db"],
+            &["--dogrula", "--bastan"],
+        ] {
+            assert!(oku(args).is_err(), "{args:?} kabul edildi");
+        }
+        // Hata hangi seçeneklerin çakıştığını söyler.
+        let h = oku(&["--dogrula", "--panel"]).unwrap_err();
+        assert!(h.contains("--dogrula") && h.contains("--panel"), "{h}");
+        let h = oku(&["--acikla", "x", "--db", "x.db"]).unwrap_err();
+        assert!(h.contains("--db") && h.contains("--acikla"), "{h}");
     }
 }
