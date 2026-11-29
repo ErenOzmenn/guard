@@ -26,8 +26,14 @@ use std::path::Path;
 pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String {
     let parser = Parser::new();
     let mut dedektorler = dedektorleri_kur(ayarlar);
+    // Beyaz liste dedektörlerden önce uygulanır (Isleyici ile aynı sıra), bağlam satırlarına da:
+    // servis beyaz listeli satırı hiçbir dedektöre vermez, açıklama da aynı durumu kurmalı.
+    let beyaz = BeyazListe::kur(&ayarlar.beyaz_liste).ok();
     for b in baglam {
         if let Ok(k) = parser.parse(b) {
+            if beyaz.as_ref().is_some_and(|w| w.eslesen(&k).is_some()) {
+                continue;
+            }
             for d in dedektorler.iter_mut() {
                 let _ = d.isle_olay(&Olay::Log(&k));
             }
@@ -62,8 +68,7 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         kayit.durum,
         kontrol_kacir(&kayit.user_agent)
     );
-    // Beyaz liste dedektörlerden önce uygulanır (Isleyici ile aynı sıra).
-    if let Ok(beyaz) = BeyazListe::kur(&ayarlar.beyaz_liste) {
+    if let Some(beyaz) = &beyaz {
         if let Some(kural) = beyaz.eslesen(&kayit) {
             let _ = writeln!(
                 m,
@@ -281,6 +286,20 @@ mod testler {
         assert!(!m.contains("ALARM"), "{m}");
         // Kural yokken aynı satır SQLi alarmı (bilinen yanlış pozitif).
         assert!(acikla_metni(&[], &s, &Ayarlar::default()).contains("→ ALARM sql_injection"));
+    }
+
+    #[test]
+    fn beyaz_listeli_baglam_satirlari_dedektor_durumuna_girmez() {
+        // Servisteki gibi: beyaz listeye takılan önceki satırlar brute force sayacını artırmaz.
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.beyaz_liste.user_agentlar = vec![String::from("izleme-botu")];
+        let baglam: Vec<String> = (0..4)
+            .map(|i| satir("203.0.113.5", i, "POST", "/api/login", 401, "izleme-botu/1.0"))
+            .collect();
+        let son = satir("203.0.113.5", 4, "POST", "/api/login", 401, "x");
+        let m = acikla_metni(&baglam, &son, &ayarlar);
+        assert!(!m.contains("→ ALARM brute_force"), "{m}");
+        assert!(m.contains("bu satırla 1; eşik 5"), "{m}");
     }
 
     #[test]

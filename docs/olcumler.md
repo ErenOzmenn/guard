@@ -188,3 +188,19 @@ Yanlış pozitif (sentetik, 5 tohum × 1 M satır, tohum başına ~50 000 rastge
 Faz 1'de (4 dedektör) uçtan uca 361 760 satır/sn idi: ~%13 yavaşlama. Populasyon (93 → 214 ns) ve tarama
 (413 → 543 ns) artışının büyük kısmı Faz 3.1'deki `ip_anahtari` (her dedektör her satırda IP'yi ayrıştırıp
 metin üretiyor). Gürültü payı ölçülmedi.
+
+## Faz 7.2: değerlendirme Isleyici yolunda (5 tohum, 2026-11-29)
+
+`--degerlendir` artık servis ve `--tekrar-oynat` ile aynı yoldan (`Isleyici::olay_isle`, beyaz liste dahil)
+geçiyor. Kontrol: aynı veride (yukarıdaki Faz 1 verisi, `uretilen\f1-<tohum>`; loggen bugün yeniden çalıştırıldı,
+5 tohumun hepsinde dosya bayt bayt aynı) 7.2 öncesi (9212ead) ve sonrası release ikilisiyle varsayılan ayar ve
+`populasyon-kapali.json` ile 10 çalıştırma:
+
+| Tohum | Varsayılan ayar | Popülasyon kapalı |
+|---|---|---|
+| 42, 7, 2026, 11, 99 | çıktı bayt bayt aynı | çıktı bayt bayt aynı |
+
+`scripts\kiyas-tablosu.ps1` ile yeniden üretilen CSV, `docs\kiyas.csv` ile birebir aynı (Faz 0 verisi de
+yeniden üretildi). Beklenen sonuç: varsayılan ayarda beyaz liste boş, ayrılan tek davranış beyaz liste süzmesiydi.
+Not: betik sabit sütun indeksi kullanıyordu ve Faz 3'te eklenen iki alarm sütunu yüzünden yanlış sütunu
+okuyordu (yakalanan = 0); sütun artık başlık adından ("Herhangi") bulunuyor.

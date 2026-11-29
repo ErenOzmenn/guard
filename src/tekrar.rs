@@ -6,7 +6,7 @@
 //! ekrana ve istenirse bir özet dosyasına (JSON) yazılır. Aynı log + aynı ayarlar her zaman aynı
 //! özeti üretir (çalıştırma zamanı gibi değişken alanlar yok).
 
-use crate::alert::{konsol_satiri, kontrol_kacir, AlarmKanali};
+use crate::alert::{konsol_satiri, kontrol_kacir, AlarmKanali, AlarmToplayici};
 use crate::ayarlar::Ayarlar;
 use crate::detectors::Alarm;
 use crate::isleyici::Isleyici;
@@ -15,28 +15,10 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-/// Alarmları yalnızca bellekte toplayan kanal.
-struct Toplayici(Arc<Mutex<Vec<Alarm>>>);
-
-impl AlarmKanali for Toplayici {
-    fn ad(&self) -> &'static str {
-        "toplayici"
-    }
-
-    fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
-        self.0
-            .lock()
-            .map_err(|_| io::Error::other("toplayıcı kilidi bozuk"))?
-            .push(alarm.clone());
-        Ok(())
-    }
-}
 
 /// Replay için kanal listesi: YALNIZCA bellekte toplayıcı. Testte bu listenin içeriği doğrulanır.
-fn tekrar_kanallari(hedef: &Arc<Mutex<Vec<Alarm>>>) -> Vec<Box<dyn AlarmKanali>> {
-    vec![Box::new(Toplayici(hedef.clone()))]
+fn tekrar_kanallari(hedef: &AlarmToplayici) -> Vec<Box<dyn AlarmKanali>> {
+    vec![Box::new(hedef.clone())]
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +65,7 @@ impl TekrarSonucu {
 
 /// Satırları dedektörlerden geçirir; alarmları toplar.
 pub fn tekrar_oynat(okuyucu: impl BufRead, ayarlar: &Ayarlar) -> io::Result<TekrarSonucu> {
-    let toplanan = Arc::new(Mutex::new(Vec::new()));
+    let toplanan = AlarmToplayici::default();
     let mut isleyici = Isleyici::new(ayarlar, tekrar_kanallari(&toplanan));
     debug_assert_eq!(isleyici.kanal_adlari(), vec!["toplayici"]);
     let mut sonuc = TekrarSonucu::default();
@@ -103,10 +85,7 @@ pub fn tekrar_oynat(okuyucu: impl BufRead, ayarlar: &Ayarlar) -> io::Result<Tekr
     }
     sonuc.beyaz_liste = isleyici.durum.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default();
     drop(isleyici);
-    sonuc.alarmlar = Arc::try_unwrap(toplanan)
-        .ok()
-        .and_then(|m| m.into_inner().ok())
-        .unwrap_or_default();
+    sonuc.alarmlar = toplanan.bosalt();
     Ok(sonuc)
 }
 
@@ -164,7 +143,7 @@ mod testler {
     #[test]
     fn yalnizca_bellek_kanali_kurulur() {
         // Telegram, olay deposu, konsol, panel: hiçbiri yok.
-        let hedef = Arc::new(Mutex::new(Vec::new()));
+        let hedef = AlarmToplayici::default();
         let adlar: Vec<_> = tekrar_kanallari(&hedef).iter().map(|k| k.ad()).collect();
         assert_eq!(adlar, vec!["toplayici"]);
     }

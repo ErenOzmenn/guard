@@ -391,3 +391,22 @@ Kararlar:
 Kabul: 5 yeni test (olmayan yol: kod 1 ve dosya oluşmaz, iki komut için; doğrulama sonrası bayt ve mtime aynı;
 kurcalanmış kayıt yakalanır; boş DB açıkça "BOŞ"; eski şema "göç gerekli" ve dosya değişmez). Elle: derlenmiş
 ikilide olmayan yol için iki komut da kod 1 verdi, dosya oluşmadı.
+
+### 7.2 Tek tespit yolu
+Plan: `degerlendir_hesapla` kendi dedektör döngüsü yerine `Isleyici` kullansın; alarmlar bellek içi toplayıcı
+kanaldan her satırdan sonra alınıp o satırın etiketiyle eşlensin.
+Kararlar:
+- `tekrar.rs`'teki özel `Toplayici` → `alert::AlarmToplayici` (paylaşılan, `bosalt()`); replay ve değerlendirme
+  aynı kanalı kullanıyor. Kanal listesinde yalnızca bu var (dış kanal yok).
+- `Isleyici::olay_isle` doğrudan çağrılıyor (parse değerlendirmede yapılıyor; satırın zamanı bölüm sınırları için
+  gerekli). Satır başına bir kilit alma maliyeti var; ölçülmedi, değerlendirme hız ölçüsü değil.
+- `Degerlendirme.alarmlar`: üretilen alarmlar (sıralı). Replay ile karşılaştırma testi buna bakıyor.
+- `--acikla DOSYA:N` da aynı açığa sahipti: bağlam satırları beyaz listeye bakmadan dedektörlere gidiyordu.
+  Düzeltildi (açıklama, dedektör başına ayrıntı gerektirdiği için Isleyici'yi kullanamıyor; beyaz liste
+  bağlama da uygulanıyor). Test eklendi.
+- `--benchmark`'taki dedektör başına süre ölçümü bilerek ayrı kaldı (yalnızca maliyet; yorumda yazılı).
+- Kaynak (alert.rs) başlık yorumundaki "Telegram ileride" ifadesi düzeltildi.
+Kabul: replay = değerlendirme testi (beyaz listesiz 3 alarm, beyaz listeli 2; değişiklikten önce beyaz listeli vaka
+kırmızıydı: değerlendirme brute force alarmını fazladan üretiyordu). 5 tohum × 2 ayar: 7.2 öncesi/sonrası
+çıktılar bayt bayt aynı; `kiyas.csv` birebir yeniden üretildi (ayrıntı: olcumler.md "Faz 7.2"). Yan bulgu:
+`kiyas-tablosu.ps1` Faz 3'ten beri yanlış sütun okuyordu; düzeltildi (yayımlanmış CSV doğruydu, Faz 1'de üretilmişti).

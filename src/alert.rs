@@ -1,11 +1,13 @@
 // Alarm kanalları: alarmın nereye gönderileceği.
 //
-// Konsol, panel (canlı akış) ve olay veritabanı (storage.rs). İleride Telegram / e-posta /
-// webhook kanalları da aynı trait'i uygulayacak; geri kalan kod değişmeden listeye eklenebilecek.
+// Konsol, panel (canlı akış), olay veritabanı (storage.rs), Telegram (telegram.rs) ve bellek içi
+// toplayıcı (replay/değerlendirme). Yeni kanallar (e-posta, webhook) aynı trait'i uygular;
+// geri kalan kod değişmeden listeye eklenebilir.
 
 use crate::detectors::Alarm;
 use serde::Serialize;
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 pub trait AlarmKanali {
@@ -14,6 +16,32 @@ pub trait AlarmKanali {
 
     /// Kanalın kısa adı (testlerde ve günlükte hangi kanalların kurulduğunu görmek için).
     fn ad(&self) -> &'static str;
+}
+
+/// Alarmları YALNIZCA bellekte toplayan kanal (replay ve değerlendirme): hiçbir dış kanala yazmaz.
+/// Paylaşılan liste: işleyici kanalı sahiplenir, çağıran listeyi okur/boşaltır.
+#[derive(Clone, Default)]
+pub struct AlarmToplayici(pub Arc<Mutex<Vec<Alarm>>>);
+
+impl AlarmToplayici {
+    /// Toplanan alarmları alır, listeyi boşaltır.
+    pub fn bosalt(&self) -> Vec<Alarm> {
+        self.0.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default()
+    }
+}
+
+impl AlarmKanali for AlarmToplayici {
+    fn ad(&self) -> &'static str {
+        "toplayici"
+    }
+
+    fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| io::Error::other("toplayıcı kilidi bozuk"))?
+            .push(alarm.clone());
+        Ok(())
+    }
 }
 
 /// Alarmları standart çıktıya yazan kanal.

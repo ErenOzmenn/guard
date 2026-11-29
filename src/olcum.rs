@@ -7,6 +7,7 @@
 //!
 //! Çıktılar Markdown tablosu olarak yazılır; `docs/olcumler.md`'ye doğrudan alınabilir.
 
+use crate::alert::AlarmToplayici;
 use crate::ayarlar::Ayarlar;
 use crate::isleyici::{dedektorleri_kur, Isleyici};
 use crate::olay::Olay;
@@ -202,7 +203,9 @@ pub fn benchmark(log: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<()
     );
     hiz_satiri("parse", n, &o, None);
 
-    // Dedektörler parse edilmiş kayıtlar üzerinde tek tek.
+    // Dedektörler parse edilmiş kayıtlar üzerinde tek tek. BİLEREK Isleyici dışı: amaç yalnızca her
+    // dedektörün kendi maliyetini ayırmak (beyaz liste, kanal yok). Tespit sonucu için kullanılmaz;
+    // doğruluk ölçümü (`degerlendir_hesapla`) ve aşağıdaki uçtan uca satırlar Isleyici yolundan geçer.
     let kayitlar: Vec<LogKaydi> = satirlar.iter().filter_map(|s| parser.parse(s).ok()).collect();
     let dedektor_sayisi = dedektorleri_kur(ayarlar).len();
     for i in 0..dedektor_sayisi {
@@ -368,6 +371,8 @@ pub struct Degerlendirme {
     /// Bölüm türü -> o türden bölüm sayısı ve her alarm türünün yakaladığı bölüm sayısı.
     /// Alarm türüyle aynı adı taşımayan senaryolar (spray, stuffing) için "kim neyi yakaladı" tablosu.
     pub matris: BTreeMap<String, BolumMatrisi>,
+    /// Üretilen bütün alarmlar, üretim sırasıyla (replay ile karşılaştırma ve inceleme için).
+    pub alarmlar: Vec<crate::detectors::Alarm>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -399,7 +404,10 @@ pub fn degerlendir_hesapla(
         ));
     }
     let parser = Parser::new();
-    let mut dedektorler = dedektorleri_kur(ayarlar);
+    // Servis ve replay ile AYNI tespit yolu: Isleyici (beyaz liste ve her ön işlem dahil). Tek kanal,
+    // alarmları bellekte toplayan kanal; her satırdan sonra boşaltılıp o satırın etiketiyle eşlenir.
+    let toplayici = AlarmToplayici::default();
+    let mut isleyici = Isleyici::new(ayarlar, vec![Box::new(toplayici.clone())]);
     let mut d = Degerlendirme::default();
     let mut bolumler: HashMap<u32, Bolum> = HashMap::new();
     let mut yp_ipler: HashMap<&'static str, HashSet<String>> = HashMap::new();
@@ -423,19 +431,15 @@ pub fn degerlendir_hesapla(
             b.ilk_zaman = Some(b.ilk_zaman.map_or(kayit.zaman, |z| z.min(kayit.zaman)));
             b.son_zaman = Some(b.son_zaman.map_or(kayit.zaman, |z| z.max(kayit.zaman)));
         }
-        for dedektor in dedektorler.iter_mut() {
-            let Some(alarm) = dedektor.isle_olay(&Olay::Log(&kayit)) else {
-                continue;
-            };
+        isleyici.olay_isle(&Olay::Log(&kayit), false);
+        for alarm in toplayici.bosalt() {
             let t = d.turler.entry(alarm.tur).or_default();
             t.alarm += 1;
             // Tek kaynağı olmayan (dağıtık) alarmı tetikleyen satır kampanyanın değil, o an gelen
             // herhangi bir satır olabilir: bu alarmlar döngüden sonra zamana göre eşlenir.
             if alarm.ip == DAGITIK_IP {
                 ertelenen.push((alarm.tur, alarm.zaman));
-                continue;
-            }
-            if etiket.saldiri {
+            } else if etiket.saldiri {
                 t.dogru_kaynak += 1;
                 if let Some(b) = bolumler.get_mut(&etiket.bolum) {
                     b.ilk_alarmlar.entry(alarm.tur).or_insert(alarm.zaman);
@@ -445,6 +449,7 @@ pub fn degerlendir_hesapla(
                 yp_ipler.entry(alarm.tur).or_default().insert(alarm.ip.clone());
                 *d.yp_notlar.entry(etiket.not.clone()).or_insert(0) += 1;
             }
+            d.alarmlar.push(alarm);
         }
     }
 
@@ -700,6 +705,41 @@ mod testler {
         assert_eq!((t.alarm, t.dogru_kaynak, t.yanlis_pozitif), (1, 1, 0));
         assert_eq!(d.matris["stuffing"].herhangi, 1);
         assert_eq!(d.matris["stuffing"].gecikme_ortanca(), Some(3));
+    }
+
+    /// Aynı girdi + ayar (+ beyaz liste) ile `--tekrar-oynat` ve `--degerlendir` aynı alarmları üretmeli.
+    fn tekrar_ve_degerlendirme_karsilastir(ayarlar: &Ayarlar) -> usize {
+        let mut satirlar: Vec<String> = (0..6)
+            .map(|i| {
+                format!(
+                    "203.0.113.5 - - [27/Nov/2026:10:00:{i:02} +0300] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\""
+                )
+            })
+            .collect();
+        satirlar.push(satir("198.51.100.7", 10, "/arama?q=%3Cscript%3E", 200));
+        satirlar.push(satir("192.0.2.3", 11, "/.env", 404));
+        let etiketler: Vec<EtiketSatiri> = satirlar.iter().map(|_| etiket(false, "normal", 0, "")).collect();
+        let log = satirlar.join("\n") + "\n";
+
+        let tekrar = crate::tekrar::tekrar_oynat(log.as_bytes(), ayarlar).unwrap();
+        let d = degerlendir_hesapla(&satirlar, &etiketler, ayarlar).unwrap();
+        let ozet = |a: &crate::detectors::Alarm| (a.tur, a.ip.clone(), a.zaman, a.aciklama.clone());
+        let t: Vec<_> = tekrar.alarmlar.iter().map(ozet).collect();
+        let g: Vec<_> = d.alarmlar.iter().map(ozet).collect();
+        assert_eq!(t, g);
+        t.len()
+    }
+
+    #[test]
+    fn tekrar_ve_degerlendirme_ayni_alarmlar_beyaz_listesiz() {
+        assert_eq!(tekrar_ve_degerlendirme_karsilastir(&Ayarlar::default()), 3);
+    }
+
+    #[test]
+    fn tekrar_ve_degerlendirme_ayni_alarmlar_beyaz_listeli() {
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.beyaz_liste.ipler = vec![String::from("203.0.113.0/24")];
+        assert_eq!(tekrar_ve_degerlendirme_karsilastir(&ayarlar), 2);
     }
 
     #[test]
