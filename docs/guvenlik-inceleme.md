@@ -20,7 +20,7 @@ bir yerel süreç (paneli 127.0.0.1 üzerinden görebilir); (c) dosya sistemine 
 | O4 | Orta | Her açılışta `hash IS NULL` kayıtlar yeniden mühürleniyor: dosyaya yazabilen saldırgan değiştirdiği kayıtların hash'ini NULL yapıp guard'a "SAĞLAM" dedirtebilir | `src/storage.rs:127-128,146-167` | Kapandı (0cb5eae) |
 | O5 | Orta | Şifre değiştirme ucunda mevcut şifre denemesi sınırsız: çalınmış oturumla panel şifresi kaba kuvvetle bulunabilir | `src/giris.rs:123-142` | Kapandı (53f0dd2) |
 | O6 | Orta | Dış çapa olmadan hash zinciri, kurcalanan kayıttan sona kadar yeniden hesaplanırsa fark edilmez (sondan silme dahil) | `src/storage.rs` (tasarım) | Ertelendi → plan 4.3 |
-| D1 | Düşük | Log satırı kanalı sınırsız (`unbounded_channel`): işleyici yavaşlarsa satırlar bellekte birikir | `src/servis.rs:91` | Ertelendi (0.4'te ölçülecek) |
+| D1 | Düşük | Log satırı kanalı sınırsız (`unbounded_channel`): işleyici yavaşlarsa satırlar bellekte birikir | `src/servis.rs:91` | Kapatıldı (Faz 7.10: sınırlı kanal, geri basınç) |
 | D2 | Düşük | Çıkış / oturum süresi dolması / şifre değişimi açık SSE akışlarını kapatmıyor | `src/panel.rs:344-351` | Kapatıldı (Faz 7.7) |
 | D3 | Düşük | Giriş kilidi global: yerel bir süreç 5 yanlış denemeyle sahibini 5 dk dışarıda bırakabilir | `src/giris.rs:95-107` | Ertelendi (bilinçli ödünleşim) |
 | D4 | Düşük | `UNIQUE(tur, ip, zaman)` aynı saniyedeki aynı türden farklı alarmları sessizce atar (denetim kaydında kanıt kaybı) | `src/storage.rs:98,294` | Kapatıldı (Faz 7.5) |
@@ -133,7 +133,8 @@ Test dışı kodda bulunanlar (`grep "\.unwrap\(\)|\.expect\(|panic!|unreachable
   stuffing trafiğiyle (çok sayıda farklı kullanıcı adı) guard'ın belleğini sınırsız büyütebilir.
   Düzeltme: kuyruğu pencereyle ve sabit üst sınırla kırp, `bilinen_ipler`'e üst sınır koy, belirli aralıkla
   pencere dışında kalmış kullanıcıları sil ve toplam kullanıcı sayısına sert üst sınır koy.
-- **`telegram.rs` kuyruğu: sorun yok.** `unbounded_channel` ama içine yalnızca hız sınırından geçen mesajlar
+- **`telegram.rs` kuyruğu (Faz 7.10'dan beri sınırlı: 100 mesaj, taşınca en eski atılıp sayılır).** O zamanki
+  değerlendirme: `unbounded_channel` ama içine yalnızca hız sınırından geçen mesajlar
   girer (dakikada en fazla 60).
 - **`servis.rs` log kanalı: D1.**
 - **`giris.rs` oturum haritası: sorun yok.** Yalnızca başarılı girişle büyür, her girişte süresi dolanlar

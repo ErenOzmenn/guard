@@ -83,7 +83,7 @@ impl SahipliOlay {
     }
 }
 
-/// Olay üreten her şey (site veritabanı, ileride TLS denetçisi, dosya bütünlüğü...).
+/// Olay üreten her şey (site veritabanı, TLS denetçisi; ileride dosya bütünlüğü...).
 /// Yeni bir kaynak eklemek için yalnızca bunu uygulamak yeter; işleyici gerisini yapar.
 pub trait Kaynak {
     fn ad(&self) -> &'static str;

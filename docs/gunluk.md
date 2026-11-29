@@ -649,3 +649,26 @@ aynı komuta çözülüyor; uyumsuzlar hata ve mesaj çakışan seçenekleri adl
 testi (`tests/cli.rs`, geçici dizinde): uyumsuz seçenekte çıkış kodu 2 ve dosya oluşmuyor; şifre sıfırlama
 `olaylar.db` oluşturmuyor (7.15 öncesi ikili aynı dizinde oluşturuyordu, elle doğrulandı); olmayan veritabanında
 `--dogrula` 1.
+
+### 7.16 Dokümanlar Faz 7 sonrasına göre
+Plan: eski ifadeleri koddaki davranışla hizala; README iddialarını doğrula.
+Yapılanlar:
+- CLAUDE.md: "Çalışma şekli (öğrenme projesi)" bölümü otonom protokolün özetiyle değişti; Telegram çapası (Faz 4.3)
+  ve saldırı aracı artık "sıradaki fikir" değil; güncel durum notu Faz 7'yi içeriyor.
+- Kod yorumları: `grep -rn "ileride|ileriki" src/` ile tarandı. Telegram'ı gelecek iş diye anlatan yer kalmadı
+  (`alert.rs` 7.2'de düzeltilmişti); `olay.rs`'te "ileride TLS denetçisi" → TLS denetçisi var. Kalan "ileride"
+  ifadeleri gerçekten yapılmamış işler (yeni kaynaklar, dosya bütünlüğü).
+- README "Bütün dedektör yapıları bellek sınırlıdır" iddiası DOĞRULANDI ve YANLIŞ çıktı: hesap, popülasyon, oturum,
+  ID tarama sayıca sınırlı; brute force IP başına kuyruk 7.11'den beri sınırlı. Ama brute force ve tarama
+  dedektörlerinin izlediği IP SAYISI, `cok_404`'ün IP başına 404 kuyruğu ve "son alarm" haritaları yalnızca zaman
+  penceresiyle temizleniyor, sayıca sınırları yok. İddia tam listeyle değiştirildi (README "Mimari" ve "Sınırlar",
+  tehdit modeli). `cok_404` IP başına kuyruk sınırı 7.11'in kardeşi; kapsam dışında kaldığı için faz raporunda
+  ayrı iş olarak öneriliyor.
+- README: satır/test sayısı (~15k satır, 222 test), tek komut kuralı ve salt-okunur denetim komutları, Sınırlar'a
+  kanıtın zincir dışı olması, maskeleme kapsamı ve bellek sınırları; "Tasarım kararları" 9-12 (fark edildi/doğru
+  yakalandı, tek tespit yolu, doğrulayıcının salt-okunurluğu, maskeleme ve büyük/küçük harf tuzağı); proje yapısı.
+- Tehdit modeli: log ayrıştırma (okurken satır sınırı, sınırlı kuyruk), dedektör belleği (sınırlı/sınırsız ayrımı).
+  Güvenlik incelemesi: D1 (log kanalı) kapatıldı, Telegram kuyruğu notu güncellendi. SECURITY.md ve YOL_HARITASI
+  ilerleme tablosuna Faz 7 bağlantısı.
+Kabul: `grep` ile eski ifadeler (Telegram "ileride", 175 test, 90/100, 40/50 yakalama iddiası) yalnızca bilinçli
+"düzeltildi" açıklamalarında kalıyor; bellek iddiası koddaki sınırlarla tek tek karşılaştırıldı.

@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~11k lines, 175 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~15k lines, 222 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -57,7 +57,12 @@ flowchart LR
 - Her gözlem ortak bir `Olay` tipine dönüşür; yeni bir kaynak eklemek için yalnızca bir `Kaynak` yazmak yeter
   ([tasarim-olay.md](docs/tasarim-olay.md)).
 - Ayar değişince yalnızca ayarı değişen dedektör yeniden kurulur; diğerlerinin hafızası korunur.
-- Bütün dedektör yapıları bellek sınırlıdır (sahte IP / kullanıcı adı yağmuruyla şişirilemez).
+- Bellek: hesap, popülasyon, oturum ve ID tarama yapılarının **sayıca üst sınırı** var (sahte kullanıcı adı / IP /
+  oturum yağmuruyla şişirilemez); log satırı okurken 64 KiB'ta kesilir, log ve Telegram kuyrukları sınırlıdır,
+  brute force IP başına en çok 10 000 deneme tutar. **Sayıca sınırı olmayan** (yalnızca zaman penceresiyle temizlenen)
+  yapılar: brute force ve tarama dedektörlerinin izlediği IP sayısı, `cok_404`'ün IP başına 404 kuyruğu ve "son
+  alarm" haritaları. Pencere içinde çok sayıda IP'den (ya da tek IP'den çok sayıda 404'le) gelen trafik bunları
+  pencere boyunca büyütebilir ([tehdit-modeli.md](docs/tehdit-modeli.md)).
 
 ## Neler tespit edilir
 
@@ -115,6 +120,10 @@ portfoy-guard --degerlendir uretilen/access.log uretilen/etiketler.csv
 cargo build --release --features olcum && portfoy-guard --benchmark uretilen/access.log
 ```
 
+Her çağrı tek bir komut çalıştırır: iki komut birlikte (`--dogrula --panel`) ya da komutun kullanmadığı bir
+seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula` ve `--capa-yaz` veritabanını
+salt-okunur açar; dosya yoksa oluşturmaz, hata verir.
+
 Ayarlar `ayarlar.json`'da (yoksa varsayılanlar); panelden değiştirilince yeniden başlatmadan uygulanır, her
 değer doğrulanır. Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
 
@@ -170,6 +179,12 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - İstek gövdesi (POST) görülmez; L3/L4 (port tarama) kapsam dışı.
 - Oturum dedektörü log'da oturum özeti alanı gerektirir; yanlış pozitif oranı ölçülmedi.
 - Hash çapası ancak saldırganın yazamadığı bir yerde saklanırsa koruma sağlar.
+- Kalıcı alarm kanıtı ("neden bu alarm") zincir DIŞI bir tabloda: silme/değiştirme tetikleyicileri var ama hash
+  zinciri korumaz; dosyaya yazabilen biri değiştirirse `--dogrula` görmez. Delil niteliğindeki özet zincirdeki
+  açıklamadadır.
+- Alarm metninde URL'nin sorgu değerleri ve token benzeri yol parçaları `***` olur; kural dışı bir yerde duran sır
+  (ör. kullanıcı adı alanı) maskelenmez. Maskelemeden önce kaydedilmiş alarmlar değiştirilmedi (zincir korunur).
+- Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force/tarama IP sayısı, `cok_404` kuyruğu).
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
 - Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
 
@@ -197,21 +212,38 @@ Kararların tamamı tarihleriyle [docs/gunluk.md](docs/gunluk.md)'de. Mülakatta
    hesaplayabilir; zincirin durumu dışarıya çapalandı.
 8. **Ölçümde dürüstlük.** Recall'un 1.000 çıkması başarı değil döngüsellikti; bir ara eski binary ile alınan kıyas
    fark edilip baştan alındı; hız kaybı (%13) nedeniyle birlikte yazıldı.
+9. **"Fark edildi" ile "doğru yakalandı" aynı şey değil.** Harici bir inceleme (Faz 7) ölçütü sorguladı: bir dağıtık
+   alarm zamanı örtüşen her bölüme yazılıyordu ve tür farkı önemsenmiyordu. Ölçüler ayrılınca spray 40/50'den
+   38/50'ye indi ve spray'i asıl yakalayanın popülasyon kuralı değil kaynak başına çalışan "yavaş tek-IP" kuralı
+   olduğu görüldü; özgeçmiş rakamı 90/100'den 88/100'e düzeltildi.
+10. **Aynı girdi, aynı tespit yolu.** Değerlendirme dedektörleri doğrudan çağırıp beyaz listeyi atlıyordu; replay ile
+    farklı sonuç veriyordu. Artık servis, replay ve değerlendirme tek yoldan (`Isleyici`) geçiyor ve bunu bir test
+    karşılaştırıyor.
+11. **Doğrulayıcı doğruladığı şeyi değiştirmemeli.** `--dogrula` yanlış yolda boş bir veritabanı oluşturup "SAĞLAM: 0
+    kayıt" diyordu; artık salt-okunur. UNIQUE anahtarı değiştiren göç ise yedekli ve tek işlemde, yarıda kesilince
+    eski dosyayı bozmadığı testli.
+12. **Güvenlik aracı da sır sızdırabilir.** Alarm metni URL'deki token'ı silinemez kayda ve telefona taşıyordu.
+    Tespit maskesiz yolda kalıp yalnızca gösterilen metin maskelendi; test, sızıntının küçük harfe çevrilmiş halini
+    de arıyor (büyük/küçük harf duyarlı bir test sızıntıyı kaçırırdı).
 
 ## Proje yapısı
 
 ```
 src/
-  main.rs, config.rs          giriş noktası, komut satırı
+  main.rs, config.rs          giriş noktası, komut satırı (tek komut enum'u)
   olay.rs, isleyici.rs        ortak olay tipi, kaynaklar, tek işleme yolu
   detectors/                  bruteforce, populasyon, injection, tarama, oturum, id_tarama, hesap
   kurallar.rs                 tarama kuralları (JSON)
-  storage.rs, capa.rs         hash zincirli denetim kaydı, çapa
+  maske.rs                    alarm metninde URL değerlerini maskeleme
+  satir.rs, takip.rs          okurken sınırlı satır okuma, canlı log takibi (dosya kimliğiyle değişim tespiti)
+  storage.rs, capa.rs         hash zincirli denetim kaydı, kalıcı kanıt, çapa
+  denetim.rs                  salt-okunur zincir/çapa doğrulaması (CLI ve panel ortak)
   panel.rs, giris.rs          yerel panel ve girişi
   telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
   olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain
   bin/loggen.rs, bin/saldiri_sim.rs   etiketli log üreteci, yerel saldırı simülatörü
 docs/                         tasarım, ölçümler, inceleme, tehdit modeli, katalog, günlük
+tests/cli.rs                  derlenmiş ikiliyle komut satırı testleri (geçici dizinde)
 scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo deny
 ```
 

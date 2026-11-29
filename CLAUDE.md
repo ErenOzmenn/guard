@@ -3,18 +3,21 @@
 Portföy yönetimi sitesinin yanında ayrı süreç olarak çalışan, Rust ile yazılmış güvenlik izleme servisi.
 Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm üretir. Önce sadece alarm; otomatik ban en sona.
 
-> **Güncel durum:** Proje `YOL_HARITASI.md`'deki otonom çalışma protokolüyle ilerliyor (aşağıdaki "Çalışma şekli"
-> bölümünün yerine geçer). Faz 0-4 ve 6 tamamlandı; kararlar `docs/gunluk.md`'de, ölçümler `docs/olcumler.md`'de,
-> genel bakış `README.md`'de. Aşağıdaki "Aşamalar" listesi Faz 0 öncesinin tarihçesidir.
+> **Güncel durum:** Faz 0-4, 6 ve 7 (sağlamlaştırma, `GOREVLER_FAZ7.md`) tamamlandı; Faz 5 isteğe bağlı. Kararlar
+> `docs/gunluk.md`'de, ölçümler `docs/olcumler.md`'de, genel bakış `README.md`'de. Aşağıdaki "Aşamalar" listesi
+> Faz 0 öncesinin tarihçesidir.
 
-## Çalışma şekli (öğrenme projesi)
-- Kullanıcı Rust öğreniyor. Her seferinde TEK küçük parça (bir dosya/fonksiyon) yaz, anlaşılmadan ilerleme.
-- Her parçayı Türkçe açıkla: ownership, borrowing (`&`, `&mut`), `Result`/`Option`, lifetime, trait, async "neden böyle".
-- Karmaşık macro/kütüphane kısa yollarından kaçın; okunabilir kod. Gerekirse alternatifi belirt.
-- Her adımdan sonra `cargo run` / `cargo test` çalıştır, sonucu göster. Derleme hatasını NEDENİYLE açıkla.
-- Parça bitince anlamlı bir `git commit` mesajı öner (kullanıcı kendisi commit'ler, `git diff` ile inceler).
-- Ara sıra küçük bir parçayı alıştırma olarak kullanıcıya bırak.
-- Bağımlılıklar `cargo add` ile eklenir, sürüm elle yazılmaz.
+## Çalışma şekli (otonom protokol)
+Ayrıntısı `YOL_HARITASI.md` bölüm 0'da; özeti:
+- Faz bazlı ilerle: bir fazın adımlarını onay beklemeden sırayla yap, her faz sonunda DUR ve faz raporu ver.
+- Her adım: kısa plan (`docs/gunluk.md`'ye tarihli not) → önce başarısız test → uygulama → `scripts/kontrol.ps1`
+  yeşil → kabul kriterleri → yerel commit. Kontrol kırmızıyken commit yok.
+- `git push` yalnızca kullanıcı isteyince; `reset --hard`, `clean -fd`, force işlemleri yok.
+- Ölçüm dürüstlüğü: ölçmeden iddia yok; rakam düşerse README, kıyas ve özgeçmiş maddesi düzeltilir.
+- Emin olunmayan crate API'si / platform davranışı doğrulanır ya da "doğrulanmadı" diye yazılır.
+- Okunabilir Rust; girdiyle tetiklenen yerde `unwrap`/`panic!`/indeksleme yok. Bağımlılıklar `cargo add` ile.
+- Kullanıcıya sormadan yapılmayacaklar (otomatik engelleme, yeni dış bağlantı/hesap, sır dosyalarının içeriği,
+  sistem kurulumu, kullanıcı verisini silme) YOL_HARITASI'ndaki listede.
 
 ## Güvenlik kuralları
 - Gerçek sırlar (.env, API anahtarı, şifre, token) projeye girmez, commit edilmez.
@@ -37,13 +40,14 @@ Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm ür
    - static/ dosyaları include_str! ile gömülü: değişince yeniden derle
 7. ✅ Telegram alarm kanalı (token SADECE .env'de: TELEGRAM_BOT_TOKEN; tür filtresi, hız sınırı)
 8. ✅ Hash zincirli audit log: olaylar.db'de onceki_hash/hash + silme/değiştirmeyi engelleyen
-   tetikleyiciler; `--dogrula` ve panelde "Denetim kaydı". Sınır: sondan silme için dış çapa gerekir.
+   tetikleyiciler; `--dogrula` ve panelde "Denetim kaydı". Sondan silme için dış çapa Faz 4.3'te eklendi
+   (`.capa` dosyası, isteğe bağlı Telegram'a son hash).
 9. ✅ Tarama dedektörü: hassas yollar, saldırı aracı user-agent'ları, kısa sürede çok 404
 10. ✅ Panel girişi: ilk açılışta rastgele şifre terminale yazılır, hash'i panel-sifre.hash'te;
     `--panel-sifresi-sifirla`. 5 dk'da 5 yanlış denemede kilit.
 
-Sıradaki fikirler: son hash'i dışarıya (Telegram) çapalamak, panelde grafikler,
-demo site için hazır saldırı senaryosu scripti, e-posta kanalı.
+Faz 0 öncesi fikirlerden son hash'i dışarıya çapalamak (Faz 4.3) ve saldırı senaryosu aracı (`saldiri_sim`, Faz 1.1)
+yapıldı. Açık kalanlar: panelde grafikler, e-posta kanalı (ve `YOL_HARITASI.md` Faz 5).
 
 Guard bitmiş bir proje değil: kullanıcı zamanla yeni güvenlik prosedürleri ve fikirler ekleyecek.
 
