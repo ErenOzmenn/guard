@@ -80,6 +80,10 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
         .route("/api/alarmlar", get(api_alarmlar))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
+        .route(
+            "/api/ayar-sinirlari",
+            get(|| async { Json(crate::ayarlar::ayar_sinirlari()) }),
+        )
         .route("/api/canli", get(api_canli))
         .route("/api/telegram/test", post(api_telegram_test))
         .route("/api/telegram/sohbetler", post(api_telegram_sohbetler))

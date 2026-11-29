@@ -3,10 +3,26 @@
 // Dosya yoksa varsayılanlar kullanılır. Dosyada eksik alan varsa o alan için varsayılan
 // gelir (`#[serde(default)]`), böylece yeni bir ayar eklediğimizde eski dosyalar bozulmaz.
 
+use crate::detectors::id_tarama::MAKS_ISTEK;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::Path;
+
+/// ID tarama eşiğinin alt sınırı (üst sınır `MAKS_ISTEK`).
+const ID_ESIK_EN_AZ: usize = 2;
+
+/// Kod sabitinden türeyen ayar sınırları (panel formu bunları `/api/ayar-sinirlari`'ndan alır; ikinci bir
+/// elle yazılı sayı olmasın). Anahtar: ayarın JSON yolu.
+pub fn ayar_sinirlari() -> serde_json::Value {
+    serde_json::json!({
+        "id_tarama.esik_farkli_id": {
+            "min": ID_ESIK_EN_AZ,
+            "max": MAKS_ISTEK,
+            "yardim": format!("En çok {MAKS_ISTEK}: kaynak başına en çok {MAKS_ISTEK} istek tutulur (bellek sınırı)."),
+        }
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -461,8 +477,14 @@ impl Ayarlar {
         }
 
         let i = &self.id_tarama;
-        if !(10..=86_400).contains(&i.pencere_sn) || !(2..=100_000).contains(&i.esik_farkli_id) {
-            h.push("ID tarama penceresi 10-86400 sn, eşik 2-100000 olmalı.".to_string());
+        if !(10..=86_400).contains(&i.pencere_sn) {
+            h.push("ID tarama penceresi 10-86400 sn olmalı.".to_string());
+        }
+        if !(ID_ESIK_EN_AZ..=MAKS_ISTEK).contains(&i.esik_farkli_id) {
+            h.push(format!(
+                "ID tarama eşiği {ID_ESIK_EN_AZ}-{MAKS_ISTEK} olmalı: kaynak başına en çok {MAKS_ISTEK} istek tutulur \
+                 (bellek sınırı), daha büyük eşik hiç tetiklenemez."
+            ));
         }
         if [i.min_hata_orani, i.min_sirali_oran]
             .iter()
@@ -658,6 +680,37 @@ mod testler {
         let mut a = Ayarlar::default();
         a.id_tarama.min_sirali_oran = 1.5;
         assert!(a.dogrula().is_err());
+    }
+
+    #[test]
+    fn id_tarama_esigi_bellek_sinirini_asamaz() {
+        use crate::detectors::id_tarama::MAKS_ISTEK;
+        let mut a = Ayarlar::default();
+        a.id_tarama.esik_farkli_id = MAKS_ISTEK;
+        assert!(a.dogrula().is_ok(), "eşik = sınır kabul edilmeli");
+        a.id_tarama.esik_farkli_id = MAKS_ISTEK + 1;
+        let hatalar = a.dogrula().unwrap_err();
+        assert!(
+            hatalar
+                .iter()
+                .any(|h| h.contains(&MAKS_ISTEK.to_string()) && h.contains("tetiklenemez")),
+            "{hatalar:?}"
+        );
+        a.id_tarama.esik_farkli_id = 1;
+        assert!(a.dogrula().is_err());
+        // Panelin kullandığı sınır tablosu aynı sabitten.
+        let s = ayar_sinirlari();
+        assert_eq!(s["id_tarama.esik_farkli_id"]["min"], 2);
+        assert_eq!(s["id_tarama.esik_farkli_id"]["max"], MAKS_ISTEK);
+    }
+
+    #[test]
+    fn panel_formunda_id_esigi_elle_yazilmaz() {
+        // Form bu alanın sınırını /api/ayar-sinirlari'ndan alır; ikinci bir elle yazılı sayı kalmamalı.
+        let js = include_str!("../static/panel.js");
+        let satir = js.lines().find(|s| s.contains("\"id_tarama.esik_farkli_id\"")).unwrap();
+        assert!(!satir.contains("max:") && !satir.contains("min:"), "{satir}");
+        assert!(js.contains("/api/ayar-sinirlari"));
     }
 
     #[test]

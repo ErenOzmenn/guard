@@ -19,8 +19,9 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 type Zaman = DateTime<FixedOffset>;
 
-/// Kaynak başına penceredeki en fazla istek.
-const MAKS_ISTEK: usize = 512;
+/// Kaynak başına penceredeki en fazla istek (bellek sınırı). Farklı ID sayısı bunu aşamaz; bu yüzden
+/// `esik_farkli_id` ayarının üst sınırı da budur (`Ayarlar::dogrula`, panel formu `/api/ayar-sinirlari`).
+pub const MAKS_ISTEK: usize = 512;
 /// İzlenen en fazla kaynak.
 const MAKS_KAYNAK: usize = 50_000;
 const TEMIZLIK_ARALIGI: u64 = 1_000;

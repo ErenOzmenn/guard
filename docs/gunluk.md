@@ -468,3 +468,18 @@ Kararlar:
 Kabul: 4 test (farklı olay iki kayıt; aynı alarm tek kayıt; göç: satırlar/hash'ler/`son_hash`/durum aynı,
 tetikleyiciler çalışıyor, `--dogrula` SAĞLAM, yedek doğru, ikinci açılışta göç/yedek yok; yarıda kesilen göç
 eski dosyayı ve şemayı değiştirmiyor, sonraki açılış tamamlıyor). Değişiklikten önce üçü kırmızıydı.
+
+### 7.6 ID tarama eşiği bellek sınırına bağlı
+Plan: `MAKS_ISTEK` (kaynak başına tutulan istek, 512) `pub const`; ayar doğrulamasının üst sınırı ondan türesin;
+panel formu sınırı backend'den alsın.
+Kararlar:
+- Sınır ARTIRILMADI: 512 farklı ID'lik eşik pratik IDOR taramasında zaten çok yüksek; bellek testi aynen geçerli.
+  Doğrulama 2..=MAKS_ISTEK (eşik = sınır tetiklenebilir: pencerede 512 isteğin hepsi farklı ID olabilir).
+- Hata mesajı nedenini söylüyor ("daha büyük eşik hiç tetiklenemez"). Pencere ve eşik hataları ayrıldı.
+- Panel: yeni uç `/api/ayar-sinirlari` (giriş gerekli; `ayarlar::ayar_sinirlari()`, aynı sabit). Form alanında
+  min/max yazılı değil; yüklemede uç noktadan uygulanıyor, yardım metni de sınırı gösteriyor. Mekanizma genel
+  (anahtar = ayarın JSON yolu); şimdilik yalnızca koddan türeyen bu sınır için kullanılıyor.
+Kabul: testler: eşik = 512 kabul, 513 ret ve açıklayıcı hata, 1 ret; sınır tablosu aynı sabitten; panel.js'de bu
+alan için elle yazılı min/max yok ve uç nokta kullanılıyor (önce derlenmiyordu: sabit özeldi). Mevcut bellek sınırı
+testleri geçiyor. Elle (geçici dizinde ayrı ayarlar/DB/şifre dosyasıyla açılan panel, port 8099): giriş yapmadan
+uç 401; formda alan min 2, max 512 ve yardım metni; 513 ile PUT → 400 ve aynı hata metni.

@@ -298,7 +298,8 @@ const AYAR_SEMASI = [
     alanlar: [
       { yol: "id_tarama.aktif", ad: "Açık", tip: "onay" },
       { yol: "id_tarama.pencere_sn", ad: "Pencere (sn)", tip: "sayi", min: 10, max: 86400 },
-      { yol: "id_tarama.esik_farkli_id", ad: "En az farklı ID", tip: "sayi", min: 2, max: 100000 },
+      // Sınırlar kod sabitinden: /api/ayar-sinirlari (sinirlariUygula).
+      { yol: "id_tarama.esik_farkli_id", ad: "En az farklı ID", tip: "sayi" },
       { yol: "id_tarama.min_hata_orani", ad: "En az red oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05, yardim: "401/403/404 oranı." },
       { yol: "id_tarama.min_sirali_oran", ad: "En az ardışık ID oranı (0-1)", tip: "sayi", min: 0, max: 1, adim: 0.05 },
       { yol: "id_tarama.param_adlari", ad: "ID parametreleri", tip: "liste", genis: true, yardim: "Virgülle ayrılmış sorgu parametresi adları. Örn. id, islem_id" },
@@ -529,8 +530,28 @@ function mesajGoster(tur, baslik, liste = []) {
   }
 }
 
+/// Koddan türeyen sınırları (ör. ID tarama eşiği ≤ bellek sınırı) form alanlarına uygular.
+async function sinirlariUygula() {
+  const sinirlar = await api("/api/ayar-sinirlari");
+  for (const [yol, s] of Object.entries(sinirlar)) {
+    const girdi = $("#ayar-formu").querySelector(`input[name="${CSS.escape(yol)}"]`);
+    if (!girdi) continue;
+    if (s.min !== undefined) girdi.min = s.min;
+    if (s.max !== undefined) girdi.max = s.max;
+    if (s.yardim) {
+      let yardim = girdi.parentElement.querySelector(".alan-yardim");
+      if (!yardim) {
+        yardim = ogeYap("span", "alan-yardim");
+        girdi.parentElement.append(yardim);
+      }
+      yardim.textContent = s.yardim;
+    }
+  }
+}
+
 async function ayarlariYukle() {
   try {
+    await sinirlariUygula();
     ayarDurumu.son = await api("/api/ayarlar");
     ayarDurumu.yuklendi = true;
     formuDoldur(ayarDurumu.son);
