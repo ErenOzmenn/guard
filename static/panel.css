@@ -122,6 +122,7 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 .durum.iyi { color: var(--basari); }
 .durum.kotu { color: var(--tehlike); }
 .durum.kapali { color: var(--soluk); }
+.durum.uyari { color: var(--uyari); }
 
 /* Tür etiketleri */
 .tur {

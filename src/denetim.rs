@@ -1,26 +1,170 @@
-//! Denetim komutları (`--dogrula`, `--capa-yaz`): olay veritabanını SALT-OKUNUR açar.
+//! Denetim kaydı doğrulaması: zincir ve çapa (Faz 7.1, 7.8).
 //!
-//! İkisi de veritabanını değiştirmemeli: yanlış yol verilince boş bir veritabanı oluşturup "SAĞLAM: 0 kayıt"
-//! demek, "denetim geçti" izlenimi verir. Bu yüzden dosya yoksa ya da şeması güncel değilse (göç gerekiyorsa)
-//! hata verilir; şema göçü yalnızca servisin kendisi açınca yapılır (bkz. docs/gunluk.md, 7.1).
+//! - `denetle`: olay veritabanını SALT-OKUNUR açar (dosya yoksa oluşturmaz, göç yapmaz), zinciri ve çapaları
+//!   AYRI AYRI doğrular. CLI (`--dogrula`) ve panel aynı fonksiyonu kullanır: "sağlam" kelimesi iki yerde
+//!   aynı kapsamı söyler.
+//! - `--capa-yaz`: zincirin şu anki halini çapa dosyasına ekler (veritabanına yazmaz).
+//! - `DenetimOnbellegi` + `arka_plan_calistir`: panel için doğrulama tek bir arka plan görevinde periyodik
+//!   çalışır, sonuç önbellekte durur; istekler önbellekten cevaplanır, elle tetikleme yığılmaz.
 
 use crate::capa;
 use crate::storage::OlayDeposu;
+use chrono::Local;
+use serde::Serialize;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Zincir durumu.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ZincirDurumu {
+    /// "saglam", "bozuk" ya da "hata" (veritabanı yok/açılamadı/göç gerekli).
+    pub durum: &'static str,
+    pub kayit_sayisi: i64,
+    pub ilk_bozuk_id: Option<i64>,
+    /// Bozukluk nedeni ya da hata mesajı.
+    pub neden: Option<String>,
+    pub son_hash: String,
+}
+
+/// Çapa durumu.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CapaDurumu {
+    /// "saglam", "bozuk", "yok" (sondan silme denetlenemiyor) ya da "hata" (dosya okunamadı).
+    pub durum: &'static str,
+    pub capa_sayisi: usize,
+    pub sorun: Option<String>,
+    pub dosya: String,
+}
+
+/// Bir doğrulamanın sonucu: zincir ve çapa ayrı, ne zaman ve ne kadar sürdüğü.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DenetimSonucu {
+    pub zincir: ZincirDurumu,
+    pub capa: CapaDurumu,
+    pub zaman: String,
+    pub sure_ms: u128,
+}
+
+impl DenetimSonucu {
+    /// CLI çıkış kodu: zincir ya da çapa bozuk/hatalıysa 1. Çapa yoksa 0 (ama açıkça "yok" denir).
+    pub fn cikis_kodu(&self) -> i32 {
+        let zincir_iyi = self.zincir.durum == "saglam";
+        let capa_iyi = matches!(self.capa.durum, "saglam" | "yok");
+        if zincir_iyi && capa_iyi {
+            0
+        } else {
+            1
+        }
+    }
+}
+
+/// Zinciri ve çapaları salt-okunur doğrular. Hiçbir dosyayı değiştirmez.
+pub fn denetle(db: &Path, capa_dosyasi: &Path) -> DenetimSonucu {
+    let baslama = Instant::now();
+    let dosya = capa_dosyasi.display().to_string();
+    let (zincir, capa) = match OlayDeposu::salt_okunur_ac(db) {
+        Err(h) => (
+            zincir_hatasi(h),
+            CapaDurumu {
+                durum: "hata",
+                capa_sayisi: 0,
+                sorun: Some(String::from("veritabanı açılamadığı için denetlenmedi")),
+                dosya,
+            },
+        ),
+        Ok(depo) => (zincir_durumu(&depo), capa_durumu(&depo, capa_dosyasi, dosya)),
+    };
+    DenetimSonucu {
+        zincir,
+        capa,
+        zaman: Local::now().to_rfc3339(),
+        sure_ms: baslama.elapsed().as_millis(),
+    }
+}
+
+fn zincir_hatasi(neden: String) -> ZincirDurumu {
+    ZincirDurumu {
+        durum: "hata",
+        kayit_sayisi: 0,
+        ilk_bozuk_id: None,
+        neden: Some(neden),
+        son_hash: String::new(),
+    }
+}
+
+fn zincir_durumu(depo: &OlayDeposu) -> ZincirDurumu {
+    match depo.zinciri_dogrula() {
+        Ok(r) => ZincirDurumu {
+            durum: if r.saglam { "saglam" } else { "bozuk" },
+            kayit_sayisi: r.kayit_sayisi,
+            ilk_bozuk_id: r.ilk_bozuk_id,
+            neden: r.neden,
+            son_hash: r.son_hash,
+        },
+        Err(h) => zincir_hatasi(format!("zincir okunamadı: {h}")),
+    }
+}
+
+fn capa_durumu(depo: &OlayDeposu, yol: &Path, dosya: String) -> CapaDurumu {
+    let durum = |durum, capa_sayisi, sorun| CapaDurumu {
+        durum,
+        capa_sayisi,
+        sorun,
+        dosya: dosya.clone(),
+    };
+    let capalar = match capa::capalari_oku(yol) {
+        Ok(c) => c,
+        Err(h) => return durum("hata", 0, Some(format!("çapa dosyası: {h}"))),
+    };
+    if capalar.is_empty() {
+        return durum("yok", 0, Some(String::from("sondan silme denetlenemiyor (--capa-yaz)")));
+    }
+    match capa::capa_dogrula(depo, &capalar) {
+        Ok(r) if r.saglam => durum("saglam", r.capa_sayisi, None),
+        Ok(r) => durum("bozuk", r.capa_sayisi, r.sorun),
+        Err(h) => durum("hata", capalar.len(), Some(format!("çapa doğrulanamadı: {h}"))),
+    }
+}
 
 /// `--dogrula`: zinciri ve çapaları doğrular, sonucu `cikti`ya yazar. Çıkış kodu: 0 sağlam, 1 bozuk/hata.
 pub fn dogrula_komutu(db: &Path, capa_dosyasi: &Path, cikti: &mut dyn Write) -> i32 {
-    let depo = match OlayDeposu::salt_okunur_ac(db) {
-        Ok(d) => d,
-        Err(h) => {
-            let _ = writeln!(cikti, "Hata: {h}");
-            return 1;
-        }
+    let s = denetle(db, capa_dosyasi);
+    let z = &s.zincir;
+    let _ = match z.durum {
+        "saglam" if z.kayit_sayisi == 0 => writeln!(
+            cikti,
+            // Hata değil (yeni kurulum), ama "sağlam" kelimesinin bir şey kanıtlamadığı açıkça söylensin.
+            "Denetim zinciri SAĞLAM ama BOŞ: 0 kayıt ({}); doğrulanacak alarm yok",
+            db.display()
+        ),
+        "saglam" => writeln!(
+            cikti,
+            "Denetim zinciri SAĞLAM: {} kayıt ({})\nSon hash: {}",
+            z.kayit_sayisi,
+            db.display(),
+            z.son_hash
+        ),
+        "bozuk" => writeln!(
+            cikti,
+            "Denetim zinciri BOZUK: kayıt #{} -> {}",
+            z.ilk_bozuk_id.unwrap_or(0),
+            z.neden.clone().unwrap_or_default()
+        ),
+        _ => writeln!(cikti, "Hata: {}", z.neden.clone().unwrap_or_default()),
     };
-    let zincir = zinciri_dogrula(&depo, db, cikti);
-    let capa = capa_dogrula(&depo, capa_dosyasi, cikti);
-    zincir.max(capa)
+    if z.durum != "hata" {
+        let c = &s.capa;
+        let _ = match c.durum {
+            "saglam" => writeln!(cikti, "Çapalar SAĞLAM: {} çapa ({})", c.capa_sayisi, c.dosya),
+            "bozuk" => writeln!(cikti, "Çapa FARKI: {}", c.sorun.clone().unwrap_or_default()),
+            "yok" => writeln!(cikti, "Çapa yok ({}): sondan silme denetlenemedi (--capa-yaz)", c.dosya),
+            _ => writeln!(cikti, "Hata: {}", c.sorun.clone().unwrap_or_default()),
+        };
+    }
+    s.cikis_kodu()
 }
 
 /// `--capa-yaz`: zincirin şu anki halini çapa dosyasına ekler (veritabanına yazmaz). 0 başarı, 1 hata.
@@ -54,72 +198,63 @@ pub fn capa_yaz_komutu(db: &Path, capa_dosyasi: &Path, cikti: &mut dyn Write) ->
     }
 }
 
-fn zinciri_dogrula(depo: &OlayDeposu, db: &Path, cikti: &mut dyn Write) -> i32 {
-    match depo.zinciri_dogrula() {
-        Ok(r) if r.saglam && r.kayit_sayisi == 0 => {
-            // Hata değil (yeni kurulum), ama "sağlam" kelimesinin bir şey kanıtlamadığı açıkça söylensin.
-            let _ = writeln!(
-                cikti,
-                "Denetim zinciri SAĞLAM ama BOŞ: 0 kayıt ({}); doğrulanacak alarm yok",
-                db.display()
-            );
-            0
+/// Panelin periyodik doğrulama aralığı. Tam zincir taraması kayıt sayısıyla büyür; sekme sayısından bağımsız
+/// tek görev. "Şimdi doğrula" düğmesi beklemeden tetikler.
+pub const DENETIM_ARALIGI: Duration = Duration::from_secs(5 * 60);
+
+/// Son doğrulama sonucu ve tetikleme durumu (panel ile arka plan görevi arasında paylaşılır).
+#[derive(Default)]
+pub struct DenetimOnbellegi {
+    son: Mutex<Option<DenetimSonucu>>,
+    /// Doğrulama bekliyor ya da çalışıyor: bu sırada gelen tetiklemeler yok sayılır (yığılma yok).
+    mesgul: AtomicBool,
+    tetik: tokio::sync::Notify,
+    /// Bu süreçte tamamlanan doğrulama sayısı (görünürlük ve test).
+    pub calisma_sayisi: AtomicU64,
+}
+
+impl DenetimOnbellegi {
+    pub fn son(&self) -> Option<DenetimSonucu> {
+        self.son.lock().ok().and_then(|s| s.clone())
+    }
+
+    pub fn dogrulaniyor(&self) -> bool {
+        self.mesgul.load(Ordering::SeqCst)
+    }
+
+    /// Bir doğrulama ister. Zaten bekleyen ya da çalışan varsa hiçbir şey yapmaz ve false döner.
+    pub fn tetikle(&self) -> bool {
+        let yeni = self
+            .mesgul
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        if yeni {
+            self.tetik.notify_one();
         }
-        Ok(r) if r.saglam => {
-            let _ = writeln!(
-                cikti,
-                "Denetim zinciri SAĞLAM: {} kayıt ({})",
-                r.kayit_sayisi,
-                db.display()
-            );
-            let _ = writeln!(cikti, "Son hash: {}", r.son_hash);
-            0
-        }
-        Ok(r) => {
-            let _ = writeln!(
-                cikti,
-                "Denetim zinciri BOZUK: kayıt #{} -> {}",
-                r.ilk_bozuk_id.unwrap_or(0),
-                r.neden.unwrap_or_default()
-            );
-            1
-        }
-        Err(h) => {
-            let _ = writeln!(cikti, "Hata: zincir okunamadı: {h}");
-            1
-        }
+        yeni
     }
 }
 
-/// Çapa kısmı: her çapadaki kayıt veritabanında aynı hash'le duruyor mu (0 sağlam ya da çapa yok, 1 bozuk).
-fn capa_dogrula(depo: &OlayDeposu, yol: &Path, cikti: &mut dyn Write) -> i32 {
-    let capalar = match capa::capalari_oku(yol) {
-        Ok(c) => c,
-        Err(h) => {
-            let _ = writeln!(cikti, "Hata: çapa dosyası: {h}");
-            return 1;
+/// Arka plan görevi: başlangıçta bir kez, sonra `aralik`ta bir ya da tetiklenince doğrular. Doğrulama
+/// SQLite'ı bloklayarak okuduğu için `spawn_blocking`'de çalışır.
+pub async fn arka_plan_calistir(
+    onbellek: Arc<DenetimOnbellegi>,
+    dogrulayici: Arc<dyn Fn() -> DenetimSonucu + Send + Sync>,
+    aralik: Duration,
+) {
+    loop {
+        onbellek.mesgul.store(true, Ordering::SeqCst);
+        let d = dogrulayici.clone();
+        if let Ok(sonuc) = tokio::task::spawn_blocking(move || d()).await {
+            if let Ok(mut son) = onbellek.son.lock() {
+                *son = Some(sonuc);
+            }
         }
-    };
-    if capalar.is_empty() {
-        let _ = writeln!(
-            cikti,
-            "Çapa yok ({}): sondan silme denetlenemedi (--capa-yaz)",
-            yol.display()
-        );
-        return 0;
-    }
-    match capa::capa_dogrula(depo, &capalar) {
-        Ok(r) if r.saglam => {
-            let _ = writeln!(cikti, "Çapalar SAĞLAM: {} çapa ({})", r.capa_sayisi, yol.display());
-            0
-        }
-        Ok(r) => {
-            let _ = writeln!(cikti, "Çapa FARKI: {}", r.sorun.unwrap_or_default());
-            1
-        }
-        Err(h) => {
-            let _ = writeln!(cikti, "Hata: çapa doğrulanamadı: {h}");
-            1
+        onbellek.calisma_sayisi.fetch_add(1, Ordering::SeqCst);
+        onbellek.mesgul.store(false, Ordering::SeqCst);
+        tokio::select! {
+            _ = tokio::time::sleep(aralik) => {}
+            _ = onbellek.tetik.notified() => {}
         }
     }
 }
@@ -248,5 +383,94 @@ mod testler {
         assert!(metin.contains("göç gerekli"), "{metin}");
         assert_eq!(fs::read(&db).unwrap(), once, "salt-okunur açılış şemayı göç ettirdi");
         let _ = fs::remove_file(&db);
+    }
+
+    /// 3 kayıtlı olay veritabanı (yazılabilir açılışla kurulur).
+    fn uc_kayitli(ad: &str) -> PathBuf {
+        let db = gecici(ad);
+        let depo = OlayDeposu::ac(&db).unwrap();
+        for sn in 1..=3 {
+            depo.kaydet(&alarm(sn)).unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn capa_yokken_saglam_sayilmaz() {
+        let db = uc_kayitli("capasiz.db");
+        let s = denetle(&db, &gecici("capasiz.capa"));
+        assert_eq!(s.zincir.durum, "saglam");
+        assert_eq!(s.capa.durum, "yok");
+        assert!(s.capa.sorun.unwrap().contains("sondan silme denetlenemiyor"));
+        let _ = fs::remove_file(&db);
+    }
+
+    #[test]
+    fn capa_farkinda_zincir_saglam_capa_bozuk() {
+        let db = uc_kayitli("capa-fark.db");
+        let capa = gecici("capa-fark.capa");
+        crate::capa::capa_ekle(
+            &capa,
+            &crate::capa::Capa {
+                zaman: String::from("2026-11-29T10:00:00+03:00"),
+                kayit_sayisi: 3,
+                son_id: 3,
+                son_hash: "f".repeat(64),
+            },
+        )
+        .unwrap();
+        let s = denetle(&db, &capa);
+        assert_eq!(s.zincir.durum, "saglam");
+        assert_eq!(s.capa.durum, "bozuk");
+        assert_eq!(s.cikis_kodu(), 1);
+        let _ = fs::remove_file(&db);
+        let _ = fs::remove_file(&capa);
+    }
+
+    #[tokio::test]
+    async fn eszamanli_tetiklemeler_tek_dogrulama_calistirir() {
+        let onbellek = Arc::new(DenetimOnbellegi::default());
+        let sayac = Arc::new(AtomicU64::new(0));
+        let s2 = sayac.clone();
+        // Yavaş doğrulayıcı: tetiklemeler doğrulama sürerken gelsin.
+        let dogrulayici: Arc<dyn Fn() -> DenetimSonucu + Send + Sync> = Arc::new(move || {
+            s2.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            denetle(Path::new("yok.db"), Path::new("yok.capa"))
+        });
+        tokio::spawn(arka_plan_calistir(
+            onbellek.clone(),
+            dogrulayici,
+            Duration::from_secs(3600),
+        ));
+        // Başlangıç doğrulaması bitsin.
+        while onbellek.son().is_none() || onbellek.dogrulaniyor() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(sayac.load(Ordering::SeqCst), 1);
+
+        let gorevler: Vec<_> = (0..10)
+            .map(|_| {
+                let o = onbellek.clone();
+                tokio::spawn(async move { o.tetikle() })
+            })
+            .collect();
+        let mut kabul = 0;
+        for g in gorevler {
+            if g.await.unwrap() {
+                kabul += 1;
+            }
+        }
+        assert_eq!(kabul, 1, "yalnızca bir tetikleme kabul edilmeli");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while onbellek.dogrulaniyor() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            sayac.load(Ordering::SeqCst),
+            2,
+            "10 tetikleme tek doğrulama çalıştırmalı"
+        );
+        assert_eq!(onbellek.calisma_sayisi.load(Ordering::SeqCst), 2);
     }
 }

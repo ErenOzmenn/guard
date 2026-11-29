@@ -5,6 +5,7 @@
 
 use crate::alert::PanelAlarmi;
 use crate::ayarlar::{chat_id_gecerli, Ayarlar};
+use crate::denetim;
 use crate::giris::{self, GirisHatasi, GirisYoneticisi};
 use crate::isleyici::CalismaDurumu;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
@@ -53,10 +54,13 @@ pub struct PanelDurumu {
     pub giris: GirisYoneticisi,
     pub baslangic: DateTime<Local>,
     pub port: u16,
+    /// Denetim doğrulamasının önbelleği (tek arka plan görevi yazar, istekler okur).
+    pub denetim: Arc<denetim::DenetimOnbellegi>,
 }
 
 pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
     let port = durum.port;
+    denetim_baslat(&durum);
     let uygulama = yonlendirici(durum);
     // Sadece bu bilgisayardan erişilebilir.
     let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
@@ -84,6 +88,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/cikis", post(api_cikis))
         .route("/api/sifre", post(api_sifre))
         .route("/api/denetim", get(api_denetim))
+        .route("/api/denetim/dogrula", post(api_denetim_dogrula))
         .route("/api/durum", get(api_durum))
         .route("/api/alarmlar", get(api_alarmlar))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
@@ -205,11 +210,30 @@ async fn api_sifre(
     }
 }
 
+/// Son denetim sonucu (zincir ve çapa ayrı), arka plan görevinin önbelleğinden. İstek doğrulama ÇALIŞTIRMAZ.
 async fn api_denetim(State(d): State<Arc<PanelDurumu>>) -> Response {
-    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.zinciri_dogrula()) {
-        Ok(rapor) => Json(rapor).into_response(),
-        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
-    }
+    Json(json!({ "sonuc": d.denetim.son(), "dogrulaniyor": d.denetim.dogrulaniyor() })).into_response()
+}
+
+/// "Şimdi doğrula": arka plan görevini tetikler. Doğrulama zaten bekliyor/çalışıyorsa yok sayılır.
+async fn api_denetim_dogrula(State(d): State<Arc<PanelDurumu>>) -> Response {
+    (StatusCode::ACCEPTED, Json(json!({ "tetiklendi": d.denetim.tetikle() }))).into_response()
+}
+
+/// Denetim doğrulamasının arka plan görevini başlatır (panel başlarken bir kez). Çapa yolu her
+/// doğrulamada güncel ayarlardan alınır (panelden değişebilir).
+pub fn denetim_baslat(durum: &Arc<PanelDurumu>) {
+    let db = durum.db_yolu.clone();
+    let ayarlar = durum.ayarlar.subscribe();
+    let dogrulayici: Arc<dyn Fn() -> denetim::DenetimSonucu + Send + Sync> = Arc::new(move || {
+        let capa_yolu = crate::capa::capa_yolu(&db, &ayarlar.borrow().capa);
+        denetim::denetle(&db, &capa_yolu)
+    });
+    tokio::spawn(denetim::arka_plan_calistir(
+        durum.denetim.clone(),
+        dogrulayici,
+        denetim::DENETIM_ARALIGI,
+    ));
 }
 
 // Not: Aşağıdaki handler'lar SQLite'a doğrudan (bloklayarak) erişiyor. Sorgular küçük ve
@@ -427,7 +451,9 @@ mod testler {
             giris,
             baslangic: Local::now(),
             port,
+            denetim: Arc::new(crate::denetim::DenetimOnbellegi::default()),
         });
+        denetim_baslat(&durum);
         let uygulama = yonlendirici(durum.clone());
         tokio::spawn(async move { axum::serve(dinleyici, uygulama).await });
         (format!("http://127.0.0.1:{port}"), durum, sifre.unwrap())
@@ -552,5 +578,104 @@ mod testler {
 
     fn durum_suresi(d: &PanelDurumu, sure: Duration) {
         d.giris.oturum_suresi_ayarla(sure);
+    }
+
+    async fn denetim_al(adres: &str, cerez: &str) -> serde_json::Value {
+        istemci()
+            .get(format!("{adres}/api/denetim"))
+            .header(header::COOKIE, cerez)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    /// Arka plan doğrulamasının ilk sonucunu bekler.
+    async fn ilk_denetim(adres: &str, cerez: &str) -> serde_json::Value {
+        for _ in 0..300 {
+            let d = denetim_al(adres, cerez).await;
+            if !d["sonuc"].is_null() {
+                return d;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("arka plan doğrulaması sonuç üretmedi");
+    }
+
+    #[tokio::test]
+    async fn denetim_zincir_ve_capayi_ayri_gosterir_capa_yoksa_saglam_demez() {
+        let (adres, durum, sifre) = sunucu("denetim").await;
+        drop(OlayDeposu::ac(&durum.db_yolu).unwrap());
+        durum.denetim.tetikle();
+        let a = giris_yap(&adres, &sifre).await;
+        let d = ilk_denetim(&adres, &a).await;
+        // İlk sonuç veritabanı oluşmadan alınmış olabilir: tetiklenen doğrulamayı bekle.
+        let mut d = d;
+        for _ in 0..300 {
+            if d["sonuc"]["zincir"]["durum"] == "saglam" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            d = denetim_al(&adres, &a).await;
+        }
+        assert_eq!(d["sonuc"]["zincir"]["durum"], "saglam", "{d}");
+        assert_eq!(d["sonuc"]["capa"]["durum"], "yok", "{d}");
+        assert!(d["sonuc"]["zaman"].is_string());
+    }
+
+    #[tokio::test]
+    async fn eszamanli_denetim_istekleri_dogrulama_calistirmaz_tetik_tek_calisir() {
+        let (adres, durum, sifre) = sunucu("denetim-eszamanli").await;
+        let a = giris_yap(&adres, &sifre).await;
+        ilk_denetim(&adres, &a).await;
+        while durum.denetim.dogrulaniyor() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let once = durum.denetim.calisma_sayisi.load(Ordering::SeqCst);
+        // 10 eşzamanlı okuma: önbellekten, doğrulama yok.
+        let okumalar: Vec<_> = (0..10)
+            .map(|_| {
+                let (adres, a) = (adres.clone(), a.clone());
+                tokio::spawn(async move { denetim_al(&adres, &a).await })
+            })
+            .collect();
+        for o in okumalar {
+            o.await.unwrap();
+        }
+        assert_eq!(durum.denetim.calisma_sayisi.load(Ordering::SeqCst), once);
+        // 10 eşzamanlı "şimdi doğrula": en çok bir doğrulama.
+        let tetikler: Vec<_> = (0..10)
+            .map(|_| {
+                let (adres, a) = (adres.clone(), a.clone());
+                tokio::spawn(async move {
+                    let c = istemci()
+                        .post(format!("{adres}/api/denetim/dogrula"))
+                        .header(ISTEK_BASLIGI, "1")
+                        .header(header::COOKIE, a)
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(c.status(), 202);
+                    c.json::<serde_json::Value>().await.unwrap()["tetiklendi"] == true
+                })
+            })
+            .collect();
+        let mut kabul = 0u64;
+        for t in tetikler {
+            if t.await.unwrap() {
+                kabul += 1;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while durum.denetim.dogrulaniyor() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Yığılma yok: her doğrulama kabul edilmiş bir tetiklemeye karşılık gelir; doğrulama sürerken gelenler
+        // yok sayılır. (Sıkı "10 tetik = 1 doğrulama" yavaş doğrulayıcıyla denetim.rs testinde.)
+        let sonra = durum.denetim.calisma_sayisi.load(Ordering::SeqCst);
+        assert!(kabul >= 1, "hiç tetik kabul edilmedi");
+        assert_eq!(sonra - once, kabul);
     }
 }

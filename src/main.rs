@@ -240,6 +240,7 @@ fn paneli_baslat(
         giris,
         baslangic: Local::now(),
         port,
+        denetim: Arc::new(denetim::DenetimOnbellegi::default()),
     });
     tokio::spawn(async move {
         if let Err(hata) = panel::calistir(durum).await {

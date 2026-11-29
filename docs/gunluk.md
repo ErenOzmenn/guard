@@ -502,3 +502,26 @@ Kabul: 3 test, gerçek sunucu + akış istemcisiyle (reqwest): (a)+(b) iki oturu
 diğeri alarm almaya devam eder; (c) şifre değişince diğer oturumun akışı kapanır, değiştirenin akışı alarm alır;
 (d) süresi dolan oturumun akışı kapanır. Önce üçü de "akış açık kaldı" ile kırmızıydı. Güvenlik incelemesinde
 D2 kapatıldı.
+
+### 7.8 Denetim durumu: zincir ve çapa ayrı, arka planda tek doğrulama
+Plan: CLI `--dogrula` zincir + çapayı, panel `/api/denetim` yalnızca zinciri doğruluyordu ("sağlam" iki ayrı
+kapsam). Panel her açık sekme için dakikada bir zinciri senkron SQLite ile baştan tarıyordu.
+Kararlar:
+- Tek doğrulama fonksiyonu `denetim::denetle` (salt-okunur, 7.1): zincir (`saglam`/`bozuk`/`hata`) ve çapa
+  (`saglam`/`bozuk`/`yok`/`hata`) AYRI, zaman ve süre. CLI çıktısı ve çıkış kodu bundan üretiliyor (eski metinler
+  ve testler aynen geçiyor); panel aynı sonucu JSON olarak veriyor.
+- Panel: `DenetimOnbellegi` + tek arka plan görevi (`spawn_blocking`): başlangıçta, sonra 5 dk'da bir ya da
+  tetiklenince doğrular. `GET /api/denetim` yalnızca önbelleği okur (doğrulama çalıştırmaz); `POST
+  /api/denetim/dogrula` tetikler (202, `tetiklendi`). Doğrulama bekliyor/çalışıyorsa tetik yok sayılır (yığılma
+  yok); bilinen sınır: doğrulama sürerken yapılan değişiklik o turda görülmez, bir sonrakinde görülür.
+- Çapa yolu her doğrulamada güncel ayarlardan (panelden değişebilir).
+- Panel: "Denetim zinciri", "Denetim çapası", "Son doğrulama" ayrı satırlar. Çapa yoksa "yok: sondan silme
+  denetlenemiyor" uyarı renginde (kendini sağlam saymaz); boş zincir "sağlam ama boş" (CLI ile aynı). Düğme
+  "Şimdi doğrula" tetikleyip bitmesini bekler. Sekmelerin 60 sn'lik yenilemesi artık yalnızca önbelleği okur.
+- Sıra notu: oturum arası verdiğimiz molada `denetle`/önbellek kodu yeni testlerinden ÖNCE yazılmıştı; panel
+  ucu testleri ise bağlantı yapılmadan önce derlenmiyordu (kırmızı). Yeni birim testleri yazıldıktan sonra geçti.
+Kabul: 5 yeni test: çapa yokken zincir sağlam + çapa "yok"; çapa farkında zincir sağlam + çapa bozuk, çıkış kodu 1;
+yavaş doğrulayıcıyla 10 eşzamanlı tetik → tam 1 doğrulama; gerçek sunucuda zincir/çapa ayrı ve "yok"; 10 eşzamanlı
+GET doğrulama çalıştırmıyor, 10 eşzamanlı POST'ta doğrulama sayısı = kabul edilen tetik sayısı (5 kez tekrar,
+kararlı). Elle (geçici dizinde ayrı panel örneği): çapa yokken uyarı, uydurma çapayla "BOZUK" + neden, düğme
+yeniden doğruluyor, boş zincir metni.

@@ -583,25 +583,76 @@ async function ayarlariKaydet() {
 
 /* ---------------- Denetim kaydı ---------------- */
 
+/// Bir durum satırını yazar (metin + renk sınıfı + ayrıntı).
+function durumYaz(durumOge, ayrintiOge, metin, sinif, ayrinti) {
+  durumOge.textContent = metin;
+  durumOge.className = `durum ${sinif}`;
+  if (ayrintiOge) {
+    ayrintiOge.textContent = ayrinti || "";
+    ayrintiOge.title = ayrinti || "";
+  }
+}
+
+/// Denetim durumu sunucudaki tek arka plan doğrulamasının önbelleğinden okunur (istek doğrulama
+/// çalıştırmaz). Zincir ve çapa AYRI gösterilir: çapa yoksa sondan silme denetlenemez, "sağlam" denmez.
 async function denetimiYenile() {
-  const durum = $("#denetim-durum");
-  const ayrinti = $("#denetim-ayrinti");
+  const zDurum = $("#denetim-durum"), zAyrinti = $("#denetim-ayrinti");
+  const cDurum = $("#capa-durum"), cAyrinti = $("#capa-ayrinti");
+  const zaman = $("#denetim-zaman");
   try {
     const r = await api("/api/denetim");
-    if (r.saglam) {
-      durum.textContent = `sağlam (${r.kayit_sayisi} kayıt)`;
-      durum.className = "durum iyi";
-      ayrinti.textContent = r.son_hash ? `son hash ${r.son_hash.slice(0, 16)}…` : "";
-      ayrinti.title = r.son_hash || "";
-    } else {
-      durum.textContent = `BOZUK: kayıt #${r.ilk_bozuk_id}`;
-      durum.className = "durum kotu";
-      ayrinti.textContent = r.neden || "";
+    const s = r.sonuc;
+    if (!s) {
+      durumYaz(zDurum, zAyrinti, "doğrulanıyor…", "kapali", "");
+      durumYaz(cDurum, cAyrinti, "doğrulanıyor…", "kapali", "");
+      zaman.textContent = "";
+      return;
     }
+    const z = s.zincir;
+    if (z.durum === "saglam" && z.kayit_sayisi === 0) {
+      // CLI ile aynı: boş zincirde "sağlam" bir şey kanıtlamaz.
+      durumYaz(zDurum, zAyrinti, "sağlam ama boş (0 kayıt)", "kapali", "doğrulanacak alarm yok");
+    } else if (z.durum === "saglam") {
+      durumYaz(zDurum, zAyrinti, `sağlam (${z.kayit_sayisi} kayıt)`, "iyi",
+        z.son_hash ? `son hash ${z.son_hash.slice(0, 16)}…` : "");
+      zAyrinti.title = z.son_hash || "";
+    } else if (z.durum === "bozuk") {
+      durumYaz(zDurum, zAyrinti, `BOZUK: kayıt #${z.ilk_bozuk_id}`, "kotu", z.neden);
+    } else {
+      durumYaz(zDurum, zAyrinti, "doğrulanamadı", "kotu", z.neden);
+    }
+    const c = s.capa;
+    const capaMetni = {
+      saglam: [`sağlam (${c.capa_sayisi} çapa)`, "iyi"],
+      bozuk: ["BOZUK", "kotu"],
+      yok: ["yok: sondan silme denetlenemiyor", "uyari"],
+      hata: ["okunamadı", "kotu"],
+    }[c.durum] || [c.durum, "kotu"];
+    durumYaz(cDurum, cAyrinti, capaMetni[0], capaMetni[1], c.sorun || c.dosya);
+    const ne = new Date(s.zaman);
+    zaman.textContent = `${isNaN(ne) ? s.zaman : ne.toLocaleString("tr-TR")} (${s.sure_ms} ms)` +
+      (r.dogrulaniyor ? " · yeniden doğrulanıyor…" : "");
   } catch (h) {
-    durum.textContent = "doğrulanamadı";
-    durum.className = "durum kotu";
-    ayrinti.textContent = h.message;
+    durumYaz(zDurum, zAyrinti, "okunamadı", "kotu", h.message);
+  }
+}
+
+/// "Şimdi doğrula": sunucudaki doğrulamayı tetikler (zaten sürüyorsa yok sayılır), sonra sonucu okur.
+async function denetimiTetikle() {
+  const dugme = $("#denetim-dogrula");
+  dugme.disabled = true;
+  try {
+    await api("/api/denetim/dogrula", { metot: "POST", govde: {} });
+    for (let i = 0; i < 50; i++) {
+      await new Promise((t) => setTimeout(t, 200));
+      const r = await api("/api/denetim");
+      if (!r.dogrulaniyor) break;
+    }
+  } catch (_) {
+    // Hata durumu denetimiYenile'de gösterilir.
+  } finally {
+    dugme.disabled = false;
+    denetimiYenile();
   }
 }
 
@@ -638,7 +689,7 @@ async function sifreDegistir(olay) {
 document.addEventListener("DOMContentLoaded", () => {
   $("#cikis").addEventListener("click", cikisYap);
   $("#sifre-formu").addEventListener("submit", sifreDegistir);
-  $("#denetim-dogrula").addEventListener("click", denetimiYenile);
+  $("#denetim-dogrula").addEventListener("click", denetimiTetikle);
   denetimiYenile();
   setInterval(denetimiYenile, 60000);
   document.querySelectorAll(".sekme").forEach((b) => b.addEventListener("click", () => sekmeAc(b.dataset.sekme)));
