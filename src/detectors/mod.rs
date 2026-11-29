@@ -6,6 +6,7 @@ pub mod id_tarama;
 pub mod injection;
 pub mod oturum;
 pub mod populasyon;
+pub mod sigma;
 pub mod tarama;
 
 use crate::parser::LogKaydi;

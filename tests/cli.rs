@@ -110,3 +110,32 @@ fn korelasyon_taramadan_kaba_kuvvete_zinciri_gosterir() {
     assert!(!d.join("yok.db").exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn sigma_kontrol_reddedileni_nedeniyle_yazar_cikis_1() {
+    let d = dizin("sigma");
+    let bas = "title: T\nlogsource:\n  category: webserver\ndetection:\n";
+    std::fs::write(
+        d.join("iyi.yml"),
+        format!("{bas}  s:\n    cs-method: POST\n  condition: s\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("kotu.yaml"),
+        format!("{bas}  s:\n    c-uri|base64: x\n  condition: s\n"),
+    )
+    .unwrap();
+    std::fs::write(d.join("yok-sayilir.txt"), "x").unwrap();
+    let c = calistir(&d, &["--sigma-kontrol", "."]);
+    let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+    assert_eq!(c.status.code(), Some(1), "{cikti}");
+    assert!(cikti.contains("yüklendi    iyi.yml: T"), "{cikti}");
+    assert!(
+        cikti.contains("reddedildi  kotu.yaml") && cikti.contains("base64"),
+        "{cikti}"
+    );
+    assert!(cikti.contains("1 kural yüklendi, 1 reddedildi"), "{cikti}");
+    std::fs::remove_file(d.join("kotu.yaml")).unwrap();
+    assert_eq!(calistir(&d, &["--sigma-kontrol", "."]).status.code(), Some(0));
+    let _ = std::fs::remove_dir_all(&d);
+}

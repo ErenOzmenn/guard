@@ -1,0 +1,22 @@
+# portfoy-guard örnek Sigma kuralı (Faz 5.4). Bu proje için yazıldı; SigmaHQ kurallarından kopyalanmadı.
+title: Bilinen saldırı aracı user-agent'ı
+id: 5f0c2b8e-portfoy-guard-0002
+status: experimental
+level: high
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+logsource:
+  category: webserver
+detection:
+  sel:
+    cs-user-agent|contains:
+      - 'sqlmap'
+      - 'nikto'
+      - 'nuclei'
+      - 'gobuster'
+      - 'wpscan'
+      - 'nmap scripting engine'
+  condition: sel
+falsepositives:
+  - Site sahibinin kendi güvenlik taraması

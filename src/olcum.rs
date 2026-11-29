@@ -421,6 +421,18 @@ pub struct Degerlendirme {
     pub alarmlar: Vec<crate::detectors::Alarm>,
     /// Korelasyon (5.3) ölçüsü.
     pub korelasyon: KorelasyonSonucu,
+    /// Sigma (5.4): kural başlığı -> sonuç. Sigma kapalıysa boş.
+    pub sigma: BTreeMap<String, SigmaKuralSonucu>,
+}
+
+/// Bir Sigma kuralının değerlendirmesi (5.4).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SigmaKuralSonucu {
+    pub alarm: u64,
+    /// Saldırı satırının tetiklediği alarm.
+    pub saldiri_satiri: u64,
+    /// Bölüm türü -> bu kuralın alarm verdiği o türden farklı bölüm sayısı.
+    pub bolum_turleri: BTreeMap<String, u64>,
 }
 
 /// Korelasyon motorunun üretilen alarmlar üzerindeki sonucu (5.3).
@@ -539,6 +551,8 @@ pub fn degerlendir_hesapla(
     let mut ertelenen: Vec<(&'static str, DateTime<FixedOffset>)> = Vec::new();
     // Her alarmı tetikleyen satırın bölümü (normal satır ve dağıtık alarm 0): korelasyon ölçüsü için.
     let mut alarm_bolumleri: Vec<u32> = Vec::new();
+    // (Sigma kural başlığı, bölüm): bölüm türü sayımında her bölüm bir kez.
+    let mut sigma_bolumleri: HashSet<(String, u32)> = HashSet::new();
 
     for (satir, etiket) in satirlar.iter().zip(etiketler) {
         d.satir += 1;
@@ -581,6 +595,23 @@ pub fn degerlendir_hesapla(
                 t.yanlis_pozitif += 1;
                 yp_ipler.entry(alarm.tur).or_default().insert(alarm.ip.clone());
                 *d.yp_notlar.entry(etiket.not.clone()).or_insert(0) += 1;
+            }
+            if alarm.tur == "sigma" {
+                // Başlık açıklamanın başında: "Sigma: <başlık> [<seviye>]: ...".
+                let baslik = alarm
+                    .aciklama
+                    .strip_prefix("Sigma: ")
+                    .and_then(|a| a.split(" [").next())
+                    .unwrap_or("?")
+                    .to_string();
+                let s = d.sigma.entry(baslik.clone()).or_default();
+                s.alarm += 1;
+                if etiket.saldiri {
+                    s.saldiri_satiri += 1;
+                    if sigma_bolumleri.insert((baslik, etiket.bolum)) {
+                        *s.bolum_turleri.entry(etiket.tur.clone()).or_insert(0) += 1;
+                    }
+                }
             }
             alarm_bolumleri.push(if etiket.saldiri && alarm.ip != DAGITIK_IP {
                 etiket.bolum
@@ -844,6 +875,35 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
         k.normal_alarmli,
         k.karisik_bolumlu
     );
+    if !d.sigma.is_empty() {
+        println!();
+        println!("Sigma kuralları (Faz 5.4; yalnızca Sigma açıkken):");
+        println!();
+        println!("- Saldırı satırı: alarmı tetikleyen satırın bir saldırı bölümüne ait olma oranı.");
+        println!("- Bölüm türleri: kuralın alarm verdiği bölümlerin türü ve sayısı.");
+        println!();
+        println!("| Kural | Alarm | Saldırı satırı | YP/100k | Bölüm türleri |");
+        println!("|---|---:|---:|---:|---|");
+        for (baslik, s) in &d.sigma {
+            let yp = s.alarm - s.saldiri_satiri;
+            let yp_100k = if d.normal_satir > 0 {
+                format!("{:.2}", yp as f64 * 100_000.0 / d.normal_satir as f64)
+            } else {
+                String::from("-")
+            };
+            let turler: Vec<String> = s.bolum_turleri.iter().map(|(t, n)| format!("{t} {n}")).collect();
+            println!(
+                "| {baslik} | {} | {} | {yp_100k} | {} |",
+                s.alarm,
+                oran(s.saldiri_satiri, s.alarm),
+                if turler.is_empty() {
+                    String::from("-")
+                } else {
+                    turler.join(", ")
+                }
+            );
+        }
+    }
     Ok(())
 }
 
@@ -1121,5 +1181,41 @@ mod testler {
     #[test]
     fn zincir_bolum_adi_uretecle_ayni() {
         assert_eq!(ZINCIR_BOLUMU, crate::uretec::ZINCIR_TURU);
+    }
+
+    #[test]
+    fn sigma_alarmlari_kural_basina_sayilir() {
+        let dizin = std::env::temp_dir().join(format!("pg-olcum-sigma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        std::fs::write(
+            dizin.join("env.yml"),
+            "title: Env\nlevel: high\nlogsource:\n  category: webserver\ndetection:\n  s:\n    cs-uri-stem|startswith: '/.env'\n  condition: s\n",
+        )
+        .unwrap();
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.sigma.aktif = true;
+        ayarlar.sigma.kural_dizini = dizin.to_string_lossy().into_owned();
+        let satirlar = vec![
+            satir("203.0.113.1", 1, "/.env", 404),
+            satir("192.0.2.5", 2, "/.env", 404),
+            satir("192.0.2.6", 3, "/", 200),
+        ];
+        let etiketler = vec![
+            etiket(true, "tarama", 1, ""),
+            etiket(false, "normal", 0, ""),
+            etiket(false, "normal", 0, ""),
+        ];
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &ayarlar).unwrap();
+        let s = d
+            .sigma
+            .get("Env")
+            .unwrap_or_else(|| panic!("{:?} / {:?}", d.sigma, d.alarmlar));
+        assert_eq!((s.alarm, s.saldiri_satiri), (2, 1));
+        assert_eq!(s.bolum_turleri.get("tarama"), Some(&1));
+        // Varsayılan ayarda Sigma kapalı: bölüm yok.
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
+        assert!(d.sigma.is_empty());
+        let _ = std::fs::remove_dir_all(&dizin);
     }
 }

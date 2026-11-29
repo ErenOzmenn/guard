@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~16k lines, 239 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~17k lines, 258 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -79,6 +79,7 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 | `id_tarama` | Kısa sürede çok sayıda farklı ve ardışık ID (IDOR) |
 | `hesap_riski` | Hatalı girişler → yeni IP'den giriş → şifre değişikliği → olağan dışı büyük işlem |
 | `tls_sertifika` | Sertifika süresi dolmuş/doluyor, ad uyuşmuyor |
+| `sigma` | Kullanıcının Sigma kuralları (web sunucusu alt kümesi; varsayılan kapalı) |
 
 Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi eşik"): panelde "Neden?",
 `--acikla` ve replay çıktısında görünür.
@@ -87,6 +88,11 @@ Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi e�
 bilgisi erişimi → etki, aralarında en çok 60 dk) tek bir saldırı zincirinde gösterilir: panelde "Zincirler"
 sekmesi, komut satırında `--korelasyon`. Sorgu anında hesaplanır, denetim kaydına yazmaz. Tasarım:
 [docs/tasarim-korelasyon.md](docs/tasarim-korelasyon.md).
+
+**Sigma alt kümesi (Faz 5.4):** `ayarlar.json`'da `"sigma": { "aktif": true, "kural_dizini": "kurallar/sigma" }` ile
+kullanıcının Sigma kuralları (YAML) log satırlarına uygulanır: `category: webserver`, alan haritası + `and/or/not`,
+`1 of`/`all of`, `contains/startswith/endswith/all/cased/re`, `*`/`?` jokerleri. Desteklenmeyen her öğe kuralı
+nedeniyle reddeder (`--sigma-kontrol`); kapsam ve sınırlar [docs/tasarim-sigma.md](docs/tasarim-sigma.md).
 
 ## Kurulum
 
@@ -114,6 +120,7 @@ portfoy-guard --tekrar-oynat eski.log --ozet ozet.json     # replay
 portfoy-guard --acikla "erisim.log:8719"                    # bu satır neden alarm verdi?
 portfoy-guard --hesap-acikla ayse --site-db site.db         # kullanıcının risk etkenleri
 portfoy-guard --tls-denetle ornek.com:443                   # yalnızca kendi sunucuların
+portfoy-guard --sigma-kontrol kurallar/sigma                # Sigma kuralları: yüklenen / reddedilen (nedeniyle)
 
 # Denetim kaydı
 portfoy-guard --dogrula        # hash zinciri + çapalar (bozuksa çıkış kodu 1)
@@ -165,6 +172,7 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
 | Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
+| Sigma: 4 örnek kural (5 tohum, Faz 1 verisi) | ilgili bölümler 50/50, YP **0**; maliyet ≈ +1,4 µs/satır (uçtan uca ~310 000 → ~214 000 satır/sn) |
 
 Yakalama, "tür ve kampanya uyumlu" ölçüdür: alarm türü bölümün türüne uyar ve dağıtık bir alarm en çok bir
 saldırı bölümüne sayılır. Daha gevşek "fark edildi" ölçüsü (herhangi bir alarm, zamanı örtüşen her bölüme)
@@ -192,6 +200,8 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - Alarm metninde URL'nin sorgu değerleri ve token benzeri yol parçaları `***` olur; kural dışı bir yerde duran sır
   (ör. kullanıcı adı alanı) maskelenmez. Maskelemeden önce kaydedilmiş alarmlar değiştirilmedi (zincir korunur).
 - Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force ve tarama dedektörlerinin IP sayısı).
+- Sigma: yalnızca web sunucusu alt kümesi; değerler log'da yazıldığı haliyle (URL çözümü yok) karşılaştırılır;
+  ölçüm döngüsel (örnek kurallar ve üreteç aynı kişiden), SigmaHQ kurallarıyla uyumluluk ölçülmedi.
 - Korelasyon yalnızca kaynak IP üzerinden bağlar: saldırgan IP değiştirirse zincir kopar, paylaşılan IP (NAT)
   farklı kişileri tek zincirde gösterebilir; hesap üzerinden bağlama yok.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
@@ -242,12 +252,13 @@ src/
   main.rs, config.rs          giriş noktası, komut satırı (tek komut enum'u)
   olay.rs, isleyici.rs        ortak olay tipi, kaynaklar, tek işleme yolu
   detectors/                  bruteforce, populasyon, injection, tarama, oturum, id_tarama, hesap
-  kurallar.rs                 tarama kuralları (JSON)
+  kurallar.rs                 tarama kuralları (JSON); kurallar/sigma/ örnek Sigma kuralları
   maske.rs                    alarm metninde URL değerlerini maskeleme
   satir.rs, takip.rs          okurken sınırlı satır okuma, canlı log takibi (dosya kimliğiyle değişim tespiti)
   storage.rs, capa.rs         hash zincirli denetim kaydı, kalıcı kanıt, çapa
   denetim.rs                  salt-okunur zincir/çapa doğrulaması (CLI ve panel ortak)
   korelasyon.rs               alarmlardan saldırı zincirleri (keşif → ... → etki)
+  sigma.rs                    Sigma kural alt kümesi (YAML okuma, joker, koşul ayrıştırıcı)
   panel.rs, giris.rs          yerel panel ve girişi
   telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
   olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain

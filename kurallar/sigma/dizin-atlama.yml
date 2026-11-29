@@ -1,0 +1,19 @@
+# portfoy-guard örnek Sigma kuralı (Faz 5.4). Bu proje için yazıldı; SigmaHQ kurallarından kopyalanmadı.
+title: Dizin atlama denemesi
+id: 5f0c2b8e-portfoy-guard-0004
+status: experimental
+level: high
+tags:
+  - attack.initial-access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  sel:
+    c-uri|contains:
+      - '../'
+      - '..%2f'
+      - '%2e%2e%2f'
+      - '%2e%2e/'
+      - '/etc/passwd'
+  condition: sel

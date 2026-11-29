@@ -261,3 +261,34 @@ foreach ($t in 42,7,2026,11,99) {
   tohumun çıktıları, yeni çıktının ilk satırlarıyla birebir aynı; yalnızca sona 9 satırlık "Korelasyon" bölümü
   eklendi. `zincir` bölümündeki tarama/SQLi/kaba kuvvet alarmları tür uyumlu sayılır (yalnızca `zincir`
   kullanıldığında etkili).
+
+## Faz 5.4: Sigma alt kümesi (5 tohum, 2026-11-29)
+
+Faz 1 verisi (`uretilen\f1-<tohum>`), `kurallar/sigma/` altındaki 4 örnek kural, release, Ryzen 5 7500F.
+
+```powershell
+[IO.File]::WriteAllText("$PWD\uretilen\sigma.json", '{ "sigma": { "aktif": true, "kural_dizini": "kurallar/sigma" } }')
+target\release\portfoy-guard.exe --degerlendir uretilen\f1-$t\access.log uretilen\f1-$t\etiketler.csv --ayarlar uretilen\sigma.json
+target\release\portfoy-guard.exe --benchmark uretilen\f1-42\access.log --ayarlar uretilen\sigma.json
+```
+
+| Kural | Alarm (5 tohum) | Saldırı satırı | YP | Yakalanan bölümler |
+|---|---:|---:|---:|---|
+| Bilinen saldırı aracı user-agent'ı | 250 | 1.000 | 0 | saldiri_araci 250/250 |
+| Hassas dosya ya da yönetim yolu | 250 | 1.000 | 0 | tarama 250/250 |
+| Sorguda SQL enjeksiyonu kalıbı | 250 | 1.000 | 0 | sql_injection 250/250 |
+| Dizin atlama denemesi | 182 | 1.000 | 0 | tarama 182/250 (38, 41, 34, 36, 33) |
+
+- Alarm = bölüm sayısı: kural + kaynak başına 600 sn tekrar bastırması (yerleşik SQLi dedektörü bölüm başına ~11 alarm
+  veriyor, tekrar bastırması yok).
+- Yerleşik `sql_injection` dedektörünün precision'ı 0.82-0.85 (masum `sleep (uyku)` ve `union yatirim select`
+  aramaları). Örnek Sigma kuralı bu aramalara düşmüyor: `sleep(` boşluksuz, `union+select` bitişik. Bu bir
+  üstünlük iddiası değil: kural, üretecin zor durumlarını bilen kişi tarafından yazıldı (döngüsel). Kural,
+  bölümlerin hepsini yakaladı ama yorumla gizlenmiş UNION gibi atlatmalara karşı denenmedi.
+- Dizin atlama yalnızca `/..%2F..%2Fetc%2Fpasswd` yolunu içeren tarama bölümlerinde tetikleniyor (bölümün HASSAS
+  listesinden rastgele seçimine bağlı).
+- Sigma kapalıyken (varsayılan) değerlendirme çıktısı 5.3 çıktısıyla 5 tohumda satır satır aynı.
+- Hız (tohum 42, 1 M satır, uçtan uca kanalsız, iki ölçüm): Sigma kapalı 310 024 / 308 874 satır/sn; 4 kuralla
+  214 828 / 213 800 satır/sn (≈ +1,4 µs/satır). Satır başına alan önbelleği öncesi 208 421 / 201 288 satır/sn.
+- SigmaHQ deposundaki gerçek web kurallarıyla uyumluluk (kaçı yüklenir, kaçı reddedilir) ÖLÇÜLMEDİ: depoyu
+  indirmek gerekiyor (DRL 1.1 lisansı; projeye kopyalanmaz).

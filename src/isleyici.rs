@@ -12,6 +12,7 @@ use crate::detectors::id_tarama::IdTaramaDedektoru;
 use crate::detectors::injection::InjectionDedektoru;
 use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
+use crate::detectors::sigma::SigmaDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::Alarm;
 use crate::kurallar::KuralSeti;
@@ -143,6 +144,27 @@ pub(crate) fn dedektor_listesi(a: &Ayarlar) -> Vec<KuruluDedektor> {
             anahtar(&a.id_tarama),
             Box::new(IdTaramaDedektoru::new(a.id_tarama.clone())),
         );
+    }
+    if a.sigma.aktif && !a.sigma.kural_dizini.trim().is_empty() {
+        // Ayarlar doğrulandığı için genelde hepsi yüklenir; değilse uyarıp yüklenenlerle devam.
+        match crate::sigma::dizin_yukle(std::path::Path::new(a.sigma.kural_dizini.trim())) {
+            Ok(s) => {
+                for (_, neden) in &s.reddedilenler {
+                    eprintln!("Uyarı: Sigma kuralı reddedildi: {neden}");
+                }
+                // Anahtarda kural başlıkları ve koşulları: dizin değişince ayar uygulanırken yeniden kurulur.
+                let ozet: Vec<String> = s
+                    .kurallar
+                    .iter()
+                    .map(|k| format!("{}#{}#{}", k.kaynak, k.baslik, k.kosul_metni))
+                    .collect();
+                ekle(
+                    format!("{}|{}", anahtar(&a.sigma), ozet.join(";")),
+                    Box::new(SigmaDedektoru::new(Arc::new(s.kurallar), a.sigma.tekrar_sn)),
+                );
+            }
+            Err(h) => eprintln!("Uyarı: {h}; Sigma kuralları yüklenmedi"),
+        }
     }
     if a.hesap.aktif {
         // Site DB yolu da anahtarda: başka veritabanına geçilince kullanıcı profilleri sıfırlanır.

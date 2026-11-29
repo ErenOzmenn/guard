@@ -48,6 +48,7 @@ const TUR_RENK = {
   oturum_ele_gecirme: "var(--c-oturum)",
   id_tarama: "var(--c-idor)",
   hesap_riski: "var(--c-hesap)",
+  sigma: "var(--c-sigma)",
 };
 
 function turEtiketi(tur) {
@@ -335,6 +336,14 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "Sigma kuralları",
+    aciklama: "Sigma (YAML) kurallarının web sunucusu alt kümesi. Kural dizini yalnızca ayarlar.json'dan (sigma.kural_dizini) verilir; kuralları denetlemek için: portfoy-guard --sigma-kontrol DIZIN.",
+    alanlar: [
+      { yol: "sigma.aktif", ad: "Açık", tip: "onay" },
+      { yol: "sigma.tekrar_sn", ad: "Tekrar alarm aralığı (sn)", tip: "sayi", min: 0, max: 86400, yardim: "Aynı kural ve kaynak için bu süre içinde ikinci alarm verilmez." },
+    ],
+  },
+  {
     baslik: "Hesap riski",
     aciklama: "Site veritabanındaki olaylardan kullanıcı başına risk skoru. Etkenlerin puanları toplanır; eşiği geçince alarm.",
     alanlar: [
@@ -419,7 +428,7 @@ function ayarFormunuKur() {
   }
 }
 
-const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "oturum_ele_gecirme", "id_tarama", "hesap_riski"];
+const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "oturum_ele_gecirme", "id_tarama", "hesap_riski", "sigma"];
 
 /** Alarm türü onay kutuları. Ayarda boş liste "hepsi" demek. */
 function turSecimiYap(alan) {

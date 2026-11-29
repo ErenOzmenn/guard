@@ -56,10 +56,11 @@ pub struct Ayarlar {
     pub hesap: HesapAyarlari,
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
+    pub sigma: SigmaAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
-pub const ALARM_TURLERI: [&str; 10] = [
+pub const ALARM_TURLERI: [&str; 11] = [
     "brute_force",
     "sql_injection",
     "xss",
@@ -70,6 +71,7 @@ pub const ALARM_TURLERI: [&str; 10] = [
     "oturum_ele_gecirme",
     "id_tarama",
     "hesap_riski",
+    "sigma",
 ];
 
 /// Keşif / tarama belirtileri.
@@ -181,6 +183,27 @@ impl Default for OturumAyarlari {
                 String::from("/api/logout"),
             ],
             tekrar_dk: 30,
+        }
+    }
+}
+
+/// Sigma kuralları (Faz 5.4, tasarım: docs/tasarim-sigma.md). Varsayılan kapalı.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SigmaAyarlari {
+    pub aktif: bool,
+    /// `.yml`/`.yaml` kurallarının dizini (yalnızca dosyadan; panelden değiştirilmez).
+    pub kural_dizini: String,
+    /// Aynı kural + aynı kaynak için bu kadar saniye ikinci alarm yok.
+    pub tekrar_sn: i64,
+}
+
+impl Default for SigmaAyarlari {
+    fn default() -> Self {
+        SigmaAyarlari {
+            aktif: false,
+            kural_dizini: String::new(),
+            tekrar_sn: 600,
         }
     }
 }
@@ -490,6 +513,28 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        let s = &self.sigma;
+        if !(0..=86_400).contains(&s.tekrar_sn) || s.kural_dizini.len() > 500 {
+            h.push("Sigma tekrar süresi 0-86400 sn, kural dizini en fazla 500 karakter olmalı.".to_string());
+        } else if s.aktif {
+            if s.kural_dizini.trim().is_empty() {
+                h.push("Sigma açıkken kural dizini (sigma.kural_dizini) verilmeli.".to_string());
+            } else {
+                match crate::sigma::dizin_yukle(std::path::Path::new(s.kural_dizini.trim())) {
+                    Err(hata) => h.push(hata),
+                    Ok(sonuc) if sonuc.kurallar.is_empty() && sonuc.reddedilenler.is_empty() => {
+                        h.push(format!("Sigma kural dizininde kural yok: {}", s.kural_dizini.trim()))
+                    }
+                    Ok(sonuc) => h.extend(
+                        sonuc
+                            .reddedilenler
+                            .into_iter()
+                            .map(|(_, neden)| format!("Sigma kuralı reddedildi: {neden}")),
+                    ),
+                }
+            }
+        }
+
         if !(1..=1440).contains(&self.capa.aralik_dk) || self.capa.dosya.len() > 500 {
             h.push("Çapa aralığı 1-1440 dk olmalı, dosya yolu en fazla 500 karakter.".to_string());
         }
@@ -662,6 +707,34 @@ mod testler {
     #[test]
     fn varsayilanlar_gecerli() {
         assert!(Ayarlar::default().dogrula().is_ok());
+    }
+
+    #[test]
+    fn sigma_ayarlari_dogrulanir() {
+        let mut a = Ayarlar::default();
+        assert!(!a.sigma.aktif, "varsayılan kapalı");
+        a.sigma.aktif = true;
+        let h = a.dogrula().unwrap_err();
+        assert!(h.iter().any(|h| h.contains("kural dizini")), "{h:?}");
+        a.sigma.kural_dizini = format!("{}/kurallar/sigma", env!("CARGO_MANIFEST_DIR"));
+        assert!(a.dogrula().is_ok());
+        a.sigma.kural_dizini = String::from("olmayan-dizin-xyz");
+        assert!(a.dogrula().is_err());
+
+        let dizin = std::env::temp_dir().join(format!("pg-ayar-sigma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        std::fs::write(dizin.join("k.yml"), "title: T\nlogsource:\n  category: proxy\n").unwrap();
+        a.sigma.kural_dizini = dizin.to_string_lossy().into_owned();
+        let h = a.dogrula().unwrap_err();
+        assert!(
+            h.iter().any(|h| h.contains("reddedildi") && h.contains("webserver")),
+            "{h:?}"
+        );
+        a.sigma.kural_dizini = format!("{}/kurallar/sigma", env!("CARGO_MANIFEST_DIR"));
+        a.sigma.tekrar_sn = -1;
+        assert!(a.dogrula().is_err());
+        let _ = std::fs::remove_dir_all(&dizin);
     }
 
     #[test]

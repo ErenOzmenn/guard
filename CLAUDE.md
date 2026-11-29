@@ -3,7 +3,7 @@
 Portföy yönetimi sitesinin yanında ayrı süreç olarak çalışan, Rust ile yazılmış güvenlik izleme servisi.
 Logları ve (salt-okunur) veritabanını izler, şüpheli davranışta alarm üretir. Önce sadece alarm; otomatik ban en sona.
 
-> **Güncel durum:** Faz 0-4, 6 ve 7 (sağlamlaştırma, `GOREVLER_FAZ7.md`) tamamlandı; Faz 5 isteğe bağlı (5.3 korelasyon yapıldı). Kararlar
+> **Güncel durum:** Faz 0-4, 6 ve 7 (sağlamlaştırma, `GOREVLER_FAZ7.md`) tamamlandı; Faz 5 isteğe bağlı (5.3 korelasyon ve 5.4 Sigma yapıldı; 5.1/5.2 sistem kurulumu ister). Kararlar
 > `docs/gunluk.md`'de, ölçümler `docs/olcumler.md`'de, genel bakış `README.md`'de. Aşağıdaki "Aşamalar" listesi
 > Faz 0 öncesinin tarihçesidir.
 

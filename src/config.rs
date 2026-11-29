@@ -13,6 +13,7 @@
 //   --dogrula      Alarm veritabanının hash zincirini ve çapalarını doğrula ve çık (bozuksa çıkış kodu 1).
 //   --capa-yaz     Zincirin şu anki halini çapa dosyasına ekle ve çık.
 //   --korelasyon   Olay veritabanındaki alarmlardan saldırı zincirlerini yaz (salt-okunur) ve çık.
+//   --sigma-kontrol DIZIN     Sigma kurallarını yükle, kabul edilen ve reddedilenleri (nedeniyle) yaz.
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
@@ -53,6 +54,8 @@ pub enum Komut {
     TlsDenetle(String),
     /// `--korelasyon`: olay veritabanındaki alarmlardan saldırı zincirleri (5.3), salt-okunur.
     Korelasyon,
+    /// `--sigma-kontrol DIZIN`: Sigma kurallarını yükler, kabul/ret nedenlerini yazar (5.4).
+    SigmaKontrol(PathBuf),
 }
 
 impl Komut {
@@ -72,6 +75,7 @@ impl Komut {
             Komut::HesapAcikla(_) => "--hesap-acikla",
             Komut::TlsDenetle(_) => "--tls-denetle",
             Komut::Korelasyon => "--korelasyon",
+            Komut::SigmaKontrol(_) => "--sigma-kontrol",
         }
     }
 
@@ -85,6 +89,7 @@ impl Komut {
                 | Komut::Acikla(_)
                 | Komut::HesapAcikla(_)
                 | Komut::TlsDenetle(_)
+                | Komut::SigmaKontrol(_)
         )
     }
 
@@ -99,7 +104,8 @@ impl Komut {
             | Komut::Degerlendir(..)
             | Komut::TekrarOynat { .. }
             | Komut::Acikla(_)
-            | Komut::TlsDenetle(_) => (false, false, false),
+            | Komut::TlsDenetle(_)
+            | Komut::SigmaKontrol(_) => (false, false, false),
         }
     }
 }
@@ -135,6 +141,7 @@ impl Argumanlar {
                 "--dogrula" => komutlar.push(Komut::Dogrula),
                 "--capa-yaz" => komutlar.push(Komut::CapaYaz),
                 "--korelasyon" => komutlar.push(Komut::Korelasyon),
+                "--sigma-kontrol" => komutlar.push(Komut::SigmaKontrol(PathBuf::from(d("--sigma-kontrol")?))),
                 "--panel-sifresi-sifirla" => komutlar.push(Komut::SifreSifirla),
                 "--db" => db_yolu = Some(PathBuf::from(d("--db")?)),
                 "--site-db" => site_db = Some(PathBuf::from(d("--site-db")?)),
@@ -302,6 +309,7 @@ mod testler {
             (&["--dogrula", "--db", "x.db", "--ayarlar", "a.json"], Komut::Dogrula),
             (&["--capa-yaz", "--db", "x.db"], Komut::CapaYaz),
             (&["--korelasyon", "--db", "x.db"], Komut::Korelasyon),
+            (&["--sigma-kontrol", "k"], Komut::SigmaKontrol(p("k"))),
             (&["--panel-sifresi-sifirla", "--ayarlar", "a.json"], Komut::SifreSifirla),
             (
                 &["--benchmark", "a.log", "--ayarlar", "a.json"],
@@ -365,6 +373,7 @@ mod testler {
             &["--capa-yaz", "--panel"],
             &["--korelasyon", "--dogrula"],
             &["--korelasyon", "--site-db", "s.db"],
+            &["--sigma-kontrol", "k", "--db", "x.db"],
             &["--panel-sifresi-sifirla", "--takip"],
             &["--panel-sifresi-sifirla", "--dogrula"],
             &["--dogrula", "a.log"],

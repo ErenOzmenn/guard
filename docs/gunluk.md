@@ -726,3 +726,31 @@ değişmiyor), üreteç bölümü, değerlendirme (saf / normal alarmlı). 5 toh
 Panel geçici dizinde (port 8093, kendi DB'si) karanlık/aydınlık ve telefon genişliğinde gözle kontrol edildi.
 Yan bulgu: BOM'lu `ayarlar.json` ("expected value at line 1 column 1") okunamıyor; PowerShell 5.1
 `Set-Content -Encoding utf8` BOM yazar. Düzeltilmedi, not edildi.
+
+### 2026-11-29 Faz 5.4: Sigma alt kümesi
+Plan: web sunucusu Sigma kurallarının küçük bir alt kümesini YAML'dan okuyup log kaydına uygulayan yorumlayıcı;
+desteklenmeyen her şey açık nedenle reddedilir. Tasarım `docs/tasarim-sigma.md`.
+Doğrulama: şartname v2.1.0 ve taksonomi eki okundu (büyük/küçük harf duyarsızlık, joker kaçışları, değiştirici
+listesi, koşul önceliği, webserver alan adları). Taksonomide web örneklerinin kullandığı `c-uri` `proxy` altında;
+ikisi de kabul edildi.
+Kararlar:
+- YAML: `yaml-rust2` (saf Rust; `serde_yaml` bakımsız). `cargo audit` ve `cargo deny` temiz; yeni bağımlılıklar
+  yaml-rust2, arraydeque, hashlink (+ encoding_rs ağacı).
+- Kütüphane takma adı kopyalayarak açıyor (kaynak kodda doğrulandı): billion laughs riskine karşı ayrıştırmadan önce
+  olay akışı taranıyor (takma ad, çok belge, 16 düzeyden derin iç içelik, 50 000 olay reddi).
+- Joker eşleşmesi: `*` ile ayrılmış sabit uzunluklu parçalar, açgözlü en soldaki eşleşme. Doğruluğu 20 000
+  rastgele desen/metin çiftinde üstel referans uygulamayla karşılaştırıldı; 64 KiB satırda kötü desen < 500 ms
+  (debug).
+- Değer log'daki haliyle (URL çözümü yok), Sigma arka uçlarıyla aynı. Varsayılan kapalı; kural dizini yalnızca
+  dosyadan (panel yalnızca aç/kapa ve tekrar süresi).
+- Tekrar tablosu 100 000 çift. Bulgu: tablo doluyken her yeni kaynakta tam temizlik O(n²) idi (sınır testi 38 sn);
+  doluyken 1000 denemede bir temizliğe indirildi (0,75 sn).
+- Maliyet ölçüldü: 4 kural ≈ +1,4 µs/satır. Kurallar arası alan önbelleği yalnızca ~%3 kazandırdı (belgelendi,
+  daha fazla optimize edilmedi).
+Kabul: önce kırmızı (iskelet `kural_oku` hata dönerken 11 test, değerlendirme alanı yokken derleme hatası).
+Testler: contains/joker/kaçış, liste VEYA ve `all`, harita VE ve harita listesi VEYA, sayı/durum, koşul önceliği,
+`1 of`/`all of`/`them`, regex ve `cased`, 17 ret nedeni, takma ad/çok belge/derinlik/boyut, bozuk YAML panik
+yapmaz, joker referans karşılaştırması, örnek kurallar yüklenir, dedektör tekrar bastırması ve sınırı, ayar
+doğrulaması, değerlendirme raporu, CLI (`--sigma-kontrol` ret nedeni ve çıkış kodu). 5 tohum ölçümü olcumler.md'de.
+Yan iş: PowerShell `Set-Content` bir kaynak dosyada Türkçe karakterleri bozdu ve BOM ekledi; `iconv` ile geri
+alındı, testler bozulmayı göremiyordu (dizgiler de bozuktu). Bundan sonra düzenleme yalnızca Edit/sed ile.

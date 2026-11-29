@@ -23,6 +23,7 @@ mod panel;
 mod parser;
 mod satir;
 mod servis;
+mod sigma;
 mod site_db;
 mod storage;
 mod takip;
@@ -137,6 +138,7 @@ async fn cevrimdisi(komut: &Komut, arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
         Komut::Acikla(hedef) => acikla::calistir(hedef, ayarlar),
         Komut::HesapAcikla(kullanici) => acikla::hesap_calistir(kullanici, ayarlar),
         Komut::TlsDenetle(hedefler) => tls::calistir(hedefler, ayarlar).await,
+        Komut::SigmaKontrol(dizin) => sigma::kontrol_komutu(dizin),
         _ => Ok(()),
     };
     match sonuc {

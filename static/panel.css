@@ -20,6 +20,7 @@
   --c-dagitik: #9a3412;
   --c-oturum: #0f766e;
   --c-idor: #7c3aed;
+  --c-sigma: #1f6feb;
   color-scheme: light;
 }
 
@@ -46,6 +47,7 @@
     --c-dagitik: #fb923c;
     --c-oturum: #2dd4bf;
     --c-idor: #a78bfa;
+    --c-sigma: #6cb6ff;
     color-scheme: dark;
   }
 }
@@ -133,6 +135,7 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 .tur-sql_injection { color: var(--c-sql); }
 .tur-xss { color: var(--c-xss); }
 .tur-hesap_riski { color: var(--c-hesap); }
+.tur-sigma { color: var(--c-sigma); }
 .tur-tarama { color: var(--c-tarama); }
 .tur-saldiri_araci { color: var(--c-arac); }
 .tur-cok_404 { color: var(--c-404); }

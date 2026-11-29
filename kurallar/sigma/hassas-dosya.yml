@@ -1,0 +1,32 @@
+# portfoy-guard örnek Sigma kuralı (Faz 5.4). Bu proje için yazıldı; SigmaHQ kurallarından kopyalanmadı.
+title: Hassas dosya ya da yönetim yolu denemesi
+id: 5f0c2b8e-portfoy-guard-0001
+status: experimental
+description: Ortam dosyası, git deposu, yedek ve yönetim paneli yollarına istek (keşif).
+level: medium
+tags:
+  - attack.reconnaissance
+  - attack.t1595.003
+logsource:
+  category: webserver
+detection:
+  sel_onek:
+    cs-uri-stem|startswith:
+      - '/.env'
+      - '/.git'
+      - '/.aws/'
+      - '/wp-admin'
+      - '/wp-login'
+      - '/phpmyadmin'
+      - '/server-status'
+      - '/actuator'
+  sel_sonek:
+    cs-uri-stem|endswith:
+      - '.bak'
+      - '.sql'
+      - '.zip'
+  filtre_saglik:
+    cs-uri-stem|startswith: '/saglik'
+  condition: 1 of sel_* and not filtre_saglik
+falsepositives:
+  - Yönetim yolunu bilerek kullanan site sahibi

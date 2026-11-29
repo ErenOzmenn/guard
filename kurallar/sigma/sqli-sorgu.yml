@@ -1,0 +1,27 @@
+# portfoy-guard örnek Sigma kuralı (Faz 5.4). Bu proje için yazıldı; SigmaHQ kurallarından kopyalanmadı.
+# Not: Sigma değeri log'da yazıldığı haliyle karşılaştırır (URL çözümü yok); bu yüzden kodlanmış biçimler
+# de listede. Yerleşik `sql_injection` dedektörü ise yolu iki kez çözer.
+title: Sorguda SQL enjeksiyonu kalıbı
+id: 5f0c2b8e-portfoy-guard-0003
+status: experimental
+level: high
+tags:
+  - attack.initial-access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  sel:
+    cs-uri-query|contains:
+      - 'union+select'
+      - 'union%20select'
+      - 'union+all+select'
+      - 'union%20all%20select'
+      - '%27%20or%20%27'
+      - '%27%20or%20'
+      - 'information_schema'
+      - 'sleep('
+      - 'drop%20table'
+  condition: sel
+falsepositives:
+  - '"union", "select" ya da "sleep(" geçen masum aramalar'

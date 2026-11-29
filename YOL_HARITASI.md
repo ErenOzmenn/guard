@@ -39,7 +39,7 @@
 - [x] **Faz 2 Güven:** 2.1 replay, 2.2 explain, 2.3 whitelist
 - [x] **Faz 3 Derinlik:** 3.1 IPv6 /64, 3.2 oturum ele geçirme, 3.3 IDOR/ID tarama
 - [x] **Faz 4 Mimari:** 4.1 ortak olay tipi, 4.2 TLS denetçisi, 4.3 hash çapası, 4.4 kurallar veri olarak
-- [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), [x] 5.3 korelasyon, 5.4 Sigma alt kümesi
+- [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), [x] 5.3 korelasyon, [x] 5.4 Sigma alt kümesi
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 - [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
 
@@ -210,7 +210,7 @@ Bilinen eksikler: ölçüm yok, güvenlik kod incelemesi eksik (panel/giris/tele
 - **5.1 Linux lab:** Linux VM + gerçek nginx + guard'ı Linux için derle, gerçek nginx logu ile test. (Sistem düzeyi kurulum: kullanıcıya sor.)
 - **5.2 Paket yakalama (L4):** Kendi lab ağında port tarama dedektörü. Yakalama kütüphanesini ve Windows/Linux gereksinimlerini (sürücü, yetki) araştırıp doğrula. Sadece kendi ağ.
 - ✅ **5.3 Korelasyon motoru:** Aynı kaynak/hesap için olayları "olay zincirine" bağla (keşif → ilk erişim → kimlik bilgisi erişimi → etki), panelde zaman çizelgesi. Tasarım: `docs/tasarim-korelasyon.md`.
-- **5.4 Sigma alt kümesi:** Basit `selection` + `condition` mantığını okuyan küçük yorumlayıcı (kapsamı ve desteklenmeyenleri açıkça belgele).
+- ✅ **5.4 Sigma alt kümesi:** Basit `selection` + `condition` mantığını okuyan küçük yorumlayıcı (kapsamı ve desteklenmeyenleri açıkça belgele).
 
 ---
 
