@@ -257,7 +257,8 @@ const AYAR_SEMASI = [
     aciklama: "Aynı IP'den kısa sürede çok sayıda başarısız istek (401/403).",
     alanlar: [
       { yol: "brute_force.aktif", ad: "Açık", tip: "onay" },
-      { yol: "brute_force.esik", ad: "Deneme sayısı", tip: "sayi", min: 2, max: 10000, yardim: "Bu kadar başarısız deneme…" },
+      // Sınırlar ve yardım metni kod sabitinden: /api/ayar-sinirlari (sinirlariUygula).
+      { yol: "brute_force.esik", ad: "Deneme sayısı", tip: "sayi" },
       { yol: "brute_force.pencere_sn", ad: "Zaman penceresi (sn)", tip: "sayi", min: 1, max: 86400, yardim: "…bu kadar saniye içinde olursa alarm." },
     ],
   },

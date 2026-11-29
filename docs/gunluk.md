@@ -566,3 +566,16 @@ gelir (kayıp yok); Telegram kuyruğu 105 mesajda 100'de kalır, en eski 5 atıl
 (b) 10 MB'lık tek satır: canlı takipte atlanıyor, sonraki satır okunuyor, sayaç 1; çekirdekte 8 KiB parçalarla
 tampon kapasitesi ≤ 2 × MAKS_SATIR; (c) sınıra eşit satır kabul, +1 atlanır; dosya sonunda yarım uzun satır bir
 kez sayılır. Panel görüntüsü tarayıcıda denenmedi (yalnızca iki metin alanı).
+
+### 7.11 Brute force IP başına kuyruk sınırı
+Plan: IP başına `VecDeque` yalnızca zaman penceresiyle sınırlıydı; tek IP pencere içinde milyonlarca istekle
+kuyruğu büyütebiliyordu.
+Kararlar:
+- `pub const MAKS_DENEME = 10_000` (mevcut eşik üst sınırıyla aynı: geçerli ayar aralığı değişmedi). Kuyruk
+  sınırı aşınca en eski zaman atılır. Kuyruk sınırdayken sayı ≥ eşik olduğundan alarm mantığı (pencerede ≥ eşik)
+  ve tekrar bastırma aynı; açıklamadaki "N başarısız deneme" en çok 10 000 gösterir.
+- Ayar doğrulaması ve panel formu sınırı sabitten alıyor (7.6'daki `/api/ayar-sinirlari` mekanizması; formdaki
+  elle yazılı 10000 kaldırıldı, yardım metni sınırı söylüyor).
+Kabul: kırmızı test önce: 1 milyon istekte kuyruk 1 milyona büyüyordu; şimdi ≤ 10 000 ve pencere içinde tek alarm.
+Eşik = sınır kabul, +1 ret ve açıklayıcı hata; panel.js'de elle sınır yok. Mevcut brute force testleri geçiyor;
+5 tohum değerlendirme çıktısı 7.4 çıktısıyla bayt bayt aynı.

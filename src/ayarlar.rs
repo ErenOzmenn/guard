@@ -3,6 +3,7 @@
 // Dosya yoksa varsayılanlar kullanılır. Dosyada eksik alan varsa o alan için varsayılan
 // gelir (`#[serde(default)]`), böylece yeni bir ayar eklediğimizde eski dosyalar bozulmaz.
 
+use crate::detectors::bruteforce::MAKS_DENEME;
 use crate::detectors::id_tarama::MAKS_ISTEK;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -11,6 +12,8 @@ use std::path::Path;
 
 /// ID tarama eşiğinin alt sınırı (üst sınır `MAKS_ISTEK`).
 const ID_ESIK_EN_AZ: usize = 2;
+/// Brute force eşiğinin alt sınırı (üst sınır `MAKS_DENEME`).
+const BRUTE_ESIK_EN_AZ: usize = 2;
 
 /// Kod sabitinden türeyen ayar sınırları (panel formu bunları `/api/ayar-sinirlari`'ndan alır; ikinci bir
 /// elle yazılı sayı olmasın). Anahtar: ayarın JSON yolu.
@@ -20,6 +23,11 @@ pub fn ayar_sinirlari() -> serde_json::Value {
             "min": ID_ESIK_EN_AZ,
             "max": MAKS_ISTEK,
             "yardim": format!("En çok {MAKS_ISTEK}: kaynak başına en çok {MAKS_ISTEK} istek tutulur (bellek sınırı)."),
+        },
+        "brute_force.esik": {
+            "min": BRUTE_ESIK_EN_AZ,
+            "max": MAKS_DENEME,
+            "yardim": format!("Bu kadar başarısız deneme… (en çok {MAKS_DENEME}: IP başına tutulan deneme sınırı)"),
         }
     })
 }
@@ -444,8 +452,11 @@ impl Ayarlar {
         }
 
         let b = &self.brute_force;
-        if !(2..=10_000).contains(&b.esik) {
-            h.push("Brute force eşiği 2-10000 olmalı.".to_string());
+        if !(BRUTE_ESIK_EN_AZ..=MAKS_DENEME).contains(&b.esik) {
+            h.push(format!(
+                "Brute force eşiği {BRUTE_ESIK_EN_AZ}-{MAKS_DENEME} olmalı: IP başına en çok {MAKS_DENEME} deneme \
+                 tutulur (bellek sınırı)."
+            ));
         }
         if !(1..=86_400).contains(&b.pencere_sn) {
             h.push("Brute force penceresi 1-86400 sn olmalı.".to_string());
@@ -680,6 +691,23 @@ mod testler {
         let mut a = Ayarlar::default();
         a.id_tarama.min_sirali_oran = 1.5;
         assert!(a.dogrula().is_err());
+    }
+
+    #[test]
+    fn brute_force_esigi_kuyruk_sinirini_asamaz() {
+        let mut a = Ayarlar::default();
+        a.brute_force.esik = MAKS_DENEME;
+        assert!(a.dogrula().is_ok(), "eşik = sınır kabul edilmeli");
+        a.brute_force.esik = MAKS_DENEME + 1;
+        let hatalar = a.dogrula().unwrap_err();
+        assert!(
+            hatalar.iter().any(|h| h.contains(&MAKS_DENEME.to_string())),
+            "{hatalar:?}"
+        );
+        assert_eq!(ayar_sinirlari()["brute_force.esik"]["max"], MAKS_DENEME);
+        let js = include_str!("../static/panel.js");
+        let satir = js.lines().find(|s| s.contains("\"brute_force.esik\"")).unwrap();
+        assert!(!satir.contains("max:"), "{satir}");
     }
 
     #[test]

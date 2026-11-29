@@ -23,6 +23,10 @@ pub struct BruteForceDedektoru {
 /// Bu kadar başarısız istekte bir, artık ilgisiz IP'ler bellekten silinir.
 const TEMIZLIK_ARALIGI: u64 = 1000;
 
+/// IP başına kuyrukta tutulan en fazla deneme (7.11, bellek sınırı). Eşik bunu aşamaz (`Ayarlar::dogrula`,
+/// panel `/api/ayar-sinirlari`): kuyruk sınırdayken sayı yine en az eşik olduğundan alarm mantığı değişmez.
+pub const MAKS_DENEME: usize = 10_000;
+
 impl BruteForceDedektoru {
     pub fn new(esik: usize, pencere: TimeDelta) -> Self {
         BruteForceDedektoru {
@@ -72,6 +76,10 @@ impl Dedektor for BruteForceDedektoru {
         let kaynak = ip_anahtari(&kayit.ip);
         let kuyruk = self.denemeler.entry(kaynak.clone()).or_default();
         kuyruk.push_back(simdi);
+        // Tek IP pencere içinde çok sayıda istek yollarsa kuyruk büyümesin: en eski atılır.
+        if kuyruk.len() > MAKS_DENEME {
+            kuyruk.pop_front();
+        }
 
         // Pencerenin dışına düşen eski denemeleri at.
         while let Some(&en_eski) = kuyruk.front() {
@@ -269,5 +277,20 @@ mod testler {
         // 1 saat sonra gelen 1000. deneme temizliği tetikler: eskiler pencere dışında.
         calistir(&mut d, &[kayit("203.0.113.9", 3600, 401)]);
         assert_eq!(d.izlenen_ip_sayisi(), 1);
+    }
+
+    /// Tek IP pencere içinde 1 milyon başarısız istek: IP'nin kuyruğu sınırı aşmaz, alarm yine verilir.
+    #[test]
+    fn tek_ip_milyon_istekte_kuyruk_sinirli() {
+        let mut d = BruteForceDedektoru::new(10, TimeDelta::seconds(60));
+        let mut alarm = 0;
+        for i in 0..1_000_000_i64 {
+            if d.isle(&kayit("203.0.113.9", i / 100_000, 401)).is_some() {
+                alarm += 1;
+            }
+        }
+        let uzunluk = d.denemeler.get("203.0.113.9").map_or(0, |k| k.len());
+        assert!(uzunluk <= MAKS_DENEME, "kuyruk {uzunluk} elemana büyüdü");
+        assert_eq!(alarm, 1, "pencere içinde tek alarm (tekrar bastırma)");
     }
 }
