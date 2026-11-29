@@ -10,6 +10,7 @@ mod ayarlar;
 mod beyaz_liste;
 mod capa;
 mod config;
+mod denetim;
 mod detectors;
 mod giris;
 mod isleyici;
@@ -107,6 +108,15 @@ async fn main() {
         return;
     }
 
+    // Denetim komutları veritabanını salt-okunur açar; yazılabilir açılış (oluşturma, göç) bunlardan SONRA.
+    let capa_dosyasi = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
+    if arg.dogrula {
+        process::exit(denetim::dogrula_komutu(&arg.db_yolu, &capa_dosyasi, &mut io::stdout()));
+    }
+    if arg.capa_yaz {
+        process::exit(denetim::capa_yaz_komutu(&arg.db_yolu, &capa_dosyasi, &mut io::stdout()));
+    }
+
     let depo = match OlayDeposu::ac(&arg.db_yolu) {
         Ok(d) => d,
         Err(hata) => {
@@ -114,29 +124,6 @@ async fn main() {
             process::exit(1);
         }
     };
-
-    let capa_dosyasi = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
-    if arg.dogrula {
-        let zincir = zinciri_dogrula(&depo, &arg);
-        let capa = capa_dogrula(&depo, &capa_dosyasi);
-        process::exit(zincir.max(capa));
-    }
-    if arg.capa_yaz {
-        match capa::gerekirse_capa_ekle(&depo, &capa_dosyasi) {
-            Ok(Some(c)) => println!(
-                "Çapa eklendi ({}): kayıt #{} {}",
-                capa_dosyasi.display(),
-                c.son_id,
-                c.son_hash
-            ),
-            Ok(None) => println!("Çapa güncel ya da zincir boş ({})", capa_dosyasi.display()),
-            Err(h) => {
-                eprintln!("Hata: {h}");
-                process::exit(1);
-            }
-        }
-        process::exit(0);
-    }
     if arg.sifre_sifirla {
         match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
             Ok(sifre) => {
@@ -206,62 +193,6 @@ async fn main() {
     // Depo kanallar listesine taşındı (ownership); toplamı okumak için ayrı bağlantı açıyoruz.
     if let Ok(toplam) = OlayDeposu::ac(&arg.db_yolu).and_then(|d| d.alarm_sayisi()) {
         println!("  veritabanı   toplam {toplam} alarm ({})", arg.db_yolu.display());
-    }
-}
-
-/// `--dogrula`: zinciri doğrular, sonucu yazar; çıkış kodu döner (0 sağlam, 1 bozuk/hata).
-fn zinciri_dogrula(depo: &OlayDeposu, arg: &Argumanlar) -> i32 {
-    match depo.zinciri_dogrula() {
-        Ok(r) if r.saglam => {
-            println!(
-                "Denetim zinciri SAĞLAM: {} kayıt ({})",
-                r.kayit_sayisi,
-                arg.db_yolu.display()
-            );
-            println!("Son hash: {}", r.son_hash);
-            0
-        }
-        Ok(r) => {
-            println!(
-                "Denetim zinciri BOZUK: kayıt #{} -> {}",
-                r.ilk_bozuk_id.unwrap_or(0),
-                r.neden.unwrap_or_default()
-            );
-            1
-        }
-        Err(hata) => {
-            eprintln!("Hata: zincir okunamadı: {hata}");
-            1
-        }
-    }
-}
-
-/// `--dogrula` çapa kısmı: her çapadaki kayıt veritabanında aynı hash'le duruyor mu (0 sağlam, 1 bozuk).
-fn capa_dogrula(depo: &OlayDeposu, yol: &Path) -> i32 {
-    let capalar = match capa::capalari_oku(yol) {
-        Ok(c) => c,
-        Err(h) => {
-            eprintln!("Hata: çapa dosyası: {h}");
-            return 1;
-        }
-    };
-    if capalar.is_empty() {
-        println!("Çapa yok ({}): sondan silme denetlenemedi (--capa-yaz)", yol.display());
-        return 0;
-    }
-    match capa::capa_dogrula(depo, &capalar) {
-        Ok(r) if r.saglam => {
-            println!("Çapalar SAĞLAM: {} çapa ({})", r.capa_sayisi, yol.display());
-            0
-        }
-        Ok(r) => {
-            println!("Çapa FARKI: {}", r.sorun.unwrap_or_default());
-            1
-        }
-        Err(h) => {
-            eprintln!("Hata: çapa doğrulanamadı: {h}");
-            1
-        }
     }
 }
 

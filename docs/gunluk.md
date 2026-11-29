@@ -373,3 +373,21 @@ testleri (9 durum). Davranış korundu: Faz 1 tohum 42 değerlendirme çıktıs�
 - **Özgeçmiş maddesi** (`docs/ozgecmis-maddesi.md`): yalnızca ölçülmüş rakamlar (90/100, 0 YP / 10 M, ~315 k
   satır/sn) ve her birinin kaynağı; mülakatta söylenmesi gereken çekinceler.
 - **Lisans:** kullanıcı MIT'i seçti; `LICENSE` (telif sahibi git yazar adı), `Cargo.toml` `license = "MIT"`, README.
+
+## Faz 7: Sağlamlaştırma (2026-11-29)
+Görev listesi: `GOREVLER_FAZ7.md` (harici inceleme + kod incelemesinin doğrulanmış kesişimi).
+
+### 7.1 `--dogrula` ve `--capa-yaz` salt-okunur
+Plan: iki komut da `OlayDeposu::ac` (oluştur + göç + tetikleyici) yerine yeni `salt_okunur_ac` kullansın;
+komutlar `src/denetim.rs`'e taşınsın ki testlerden çağrılabilsin (çıktı `Write`'a).
+Kararlar:
+- `salt_okunur_ac`: dosya yoksa açmadan önce hata; `SQLITE_OPEN_READ_ONLY` (oluşturma bayrağı yok).
+- Şema denetimi: `alarmlar` tablosunda `durum`, `onceki_hash`, `hash` sütunları yoksa "göç gerekli ... önce
+  servisi bu veritabanıyla bir kez çalıştırın" + çıkış kodu 1. Doğrulayıcı göç YAPMAZ: eski şemayı sessizce
+  mühürlemek, doğrulanan dosyayı doğrulama sırasında değiştirmek olurdu. Tetikleyicilerin varlığı denetlenmiyor
+  (zincir doğrulaması zaten içeriğe bakıyor).
+- Boş ama geçerli şemalı DB: hata değil (yeni kurulum), ama "SAĞLAM ama BOŞ: 0 kayıt ...; doğrulanacak alarm yok".
+- Zincir/çapa doğrulayıcıları değişmedi (yalnızca SELECT); `main.rs`'teki kopya yardımcılar silindi.
+Kabul: 5 yeni test (olmayan yol: kod 1 ve dosya oluşmaz, iki komut için; doğrulama sonrası bayt ve mtime aynı;
+kurcalanmış kayıt yakalanır; boş DB açıkça "BOŞ"; eski şema "göç gerekli" ve dosya değişmez). Elle: derlenmiş
+ikilide olmayan yol için iki komut da kod 1 verdi, dosya oluşmadı.

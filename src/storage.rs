@@ -14,7 +14,7 @@
 
 use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io;
@@ -78,6 +78,36 @@ impl OlayDeposu {
     /// Verilen dosyadaki veritabanını açar (yoksa oluşturur) ve tabloyu hazırlar.
     pub fn ac(yol: &Path) -> rusqlite::Result<Self> {
         Self::hazirla(Connection::open(yol)?)
+    }
+
+    /// Veritabanını SALT-OKUNUR açar (`--dogrula`, `--capa-yaz` için): dosya yoksa oluşturmaz, şema
+    /// göçü ve tetikleyici kurmaz. Şema güncel değilse (göç gerekiyorsa) açık hata döner.
+    pub fn salt_okunur_ac(yol: &Path) -> Result<Self, String> {
+        if !yol.is_file() {
+            return Err(format!("olay veritabanı yok: {}", yol.display()));
+        }
+        let baglanti =
+            Connection::open_with_flags(yol, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
+                .map_err(|h| format!("{} açılamadı: {h}", yol.display()))?;
+        baglanti
+            .busy_timeout(Duration::from_secs(2))
+            .map_err(|h| h.to_string())?;
+        let eksik: i64 = baglanti
+            .query_row(
+                "SELECT 3 - COUNT(*) FROM pragma_table_info('alarmlar')
+                  WHERE name IN ('durum', 'onceki_hash', 'hash')",
+                [],
+                |s| s.get(0),
+            )
+            .map_err(|h| format!("{} okunamadı: {h}", yol.display()))?;
+        if eksik != 0 {
+            return Err(format!(
+                "{} şeması güncel değil (göç gerekli ya da olay veritabanı değil); \
+                 önce servisi bu veritabanıyla bir kez çalıştırın",
+                yol.display()
+            ));
+        }
+        Ok(OlayDeposu { baglanti })
     }
 
     /// Testler için: diske yazmayan, bellekte geçici veritabanı.
