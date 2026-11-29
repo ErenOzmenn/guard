@@ -174,6 +174,8 @@ mod testler {
             .unwrap();
         let api = serde_json::to_string(&kayitli).unwrap();
         assert!(!sizdi(&api), "{api}");
+        // Kanıt da kalıcı (7.9) ve maskeli: API cevabında var, gizli değer yok.
+        assert!(api.contains("eşleşen parça"), "{api}");
         let _ = std::fs::remove_file(&db);
     }
 

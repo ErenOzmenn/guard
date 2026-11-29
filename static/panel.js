@@ -135,20 +135,25 @@ function kaynakYaz(durumSecici, yolSecici, durum, yol) {
   if (yolSecici) $(yolSecici).textContent = yol;
 }
 
+/// "Neden bu alarm": dedektörün kanıtı (kural, sayılar, eşikler; maskelenmiş). Yalnızca textContent.
+/// Kanıt yoksa null.
+function kanitOgesi(kanit) {
+  if (!Array.isArray(kanit) || !kanit.length) return null;
+  const ayrinti = ogeYap("details", "kanit");
+  ayrinti.append(ogeYap("summary", "", "Neden?"));
+  const ul = ogeYap("ul");
+  for (const k of kanit) ul.append(ogeYap("li", "", String(k)));
+  ayrinti.append(ul);
+  return ayrinti;
+}
+
 function canliAlarmEkle(a) {
   const liste = $("#canli-liste");
   liste.querySelector(".bos")?.remove();
   const li = ogeYap("li", "yeni");
   const metin = ogeYap("span", "metin-acik", a.aciklama);
-  // "Neden bu alarm": dedektörün kanıtı (kural, sayılar, eşikler). Yine yalnızca textContent.
-  if (Array.isArray(a.kanit) && a.kanit.length) {
-    const ayrinti = ogeYap("details", "kanit");
-    ayrinti.append(ogeYap("summary", "", "Neden?"));
-    const ul = ogeYap("ul");
-    for (const k of a.kanit) ul.append(ogeYap("li", "", String(k)));
-    ayrinti.append(ul);
-    metin.append(ayrinti);
-  }
+  const kanit = kanitOgesi(a.kanit);
+  if (kanit) metin.append(kanit);
   li.append(ogeYap("span", "zaman", a.zaman), turEtiketi(a.tur), ogeYap("span", "ip", a.ip), metin);
   liste.prepend(li);
   while (liste.children.length > 30) liste.lastElementChild.remove();
@@ -213,11 +218,15 @@ async function alarmlariYukle() {
       }
     });
     durumHucre.append(dugme);
+    // Kalıcı kanıt (zincir dışı tablo). Kanıt tablosundan önce yazılmış ya da kanıtsız alarmda "kanıt yok".
+    const aciklamaHucre = ogeYap("td", "metin-acik", a.aciklama);
+    const kanit = kanitOgesi(a.kanit);
+    aciklamaHucre.append(kanit || ogeYap("span", "kanit-yok", "kanıt yok"));
     tr.append(
       ogeYap("td", "zaman", zamanYaz(a.zaman)),
       turHucre,
       ogeYap("td", "ip", a.ip),
-      ogeYap("td", "metin-acik", a.aciklama),
+      aciklamaHucre,
       durumHucre,
     );
     govde.append(tr);

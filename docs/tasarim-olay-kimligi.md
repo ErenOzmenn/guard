@@ -65,3 +65,33 @@ o arada yazamaz ve geri almada tetikleyiciler de geri gelir.
   eski satırları taşıyor; ikinci açılış yeniden göç etmiyor ve yeni yedek almıyor.
 - Göç eski tablo silindikten sonra hatayla kesilince: satırlar ve şema (tablo, indeks, tetikleyiciler) göç
   öncesiyle aynı; sonraki açılış göçü tamamlıyor.
+
+## Alarm kanıtı kalıcı (Faz 7.9)
+
+Sorun: `kanit` ("neden bu alarm": kural, eşleşen parça, sayılar) yalnızca canlı akışta ve ekrandaydı; geçmiş
+alarmlar gerekçesiz kalıyordu. Kanıt bilinçli olarak zincir dışındaydı (hash biçimi değişmesin).
+
+Seçenekler:
+
+1. **Zincir dışı tablo** `alarm_kanitlari(alarm_id, metin)`: hash'e girmez. Zincir biçimi, eski kayıtlar ve
+   `--dogrula` değişmez; göç gerekmez (yeni tablo `CREATE TABLE IF NOT EXISTS`).
+2. Kanıtı hash'e dahil edip şema sürümünü artırmak: kanıt zincirle korunur, ama iki hash biçimi (sürüme göre)
+   doğrulayıcıda yaşamak zorunda kalır, eski kayıtların kanıtı zaten yok, karmaşıklık ve hata riski yüksek.
+
+**Karar: 1.** Gerekçe: kanıt bir inceleme yardımıdır; delil niteliğindeki kalıcı özet zaten zincirdeki
+`aciklama`dadır (7.3'ten beri saldırı kalıbını da içerir). Zincir biçimini değiştirmeye değmez.
+
+Bütünlük sonucu (açıkça): **kanıt zincirle korunmaz.** Silme ve değiştirme tetikleyicilerle engellenir
+(`alarm_kanitlari_silinemez`, `alarm_kanitlari_degistirilemez`); dosyaya yazabilen ve tetikleyicileri kaldıran
+biri kanıtı değiştirebilir ve `--dogrula` bunu GÖRMEZ. Zincir ve çapa yalnızca `alarmlar` tablosunu kapsar.
+
+Ayrıntılar:
+
+- Yazma: `kaydet` ile aynı işlemde; yalnızca alarm gerçekten eklendiyse (tekrar eden, yok sayılan alarmın
+  kanıtı yazılmaz) ve kanıt boş değilse. Biçim: JSON dizi.
+- Maskeleme: dedektörler kanıtı zaten maskelenmiş üretiyor (7.3); kalıcı kayıt aynı metni saklar. 7.3'ün uçtan uca
+  testi artık panel API'sindeki kalıcı kanıtı da denetliyor.
+- Okuma: `alarmlari_listele` `LEFT JOIN`; kanıtsız ya da 7.9 öncesi kayıtta `kanit: null`, panel "kanıt yok"
+  der. Elle bozulmuş JSON listeyi düşürmez, "(kanıt okunamadı)" görünür.
+- 7.5 göçü yalnızca `alarmlar`'ı yeniden kurar; kanıt tablosu göçten sonra oluşturulur, `alarm_id` korunduğu için
+  eşleşme bozulmaz.

@@ -112,7 +112,7 @@ pub struct PanelAlarmi {
     pub ip: String,
     pub zaman: String,
     pub aciklama: String,
-    /// "Neden bu alarm" (yalnızca canlı akışta; denetim kaydında yok).
+    /// "Neden bu alarm" (canlı akışta; kalıcı kopyası zincir dışı `alarm_kanitlari` tablosunda, 7.9).
     pub kanit: Vec<String>,
 }
 

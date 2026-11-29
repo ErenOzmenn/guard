@@ -525,3 +525,21 @@ yavaş doğrulayıcıyla 10 eşzamanlı tetik → tam 1 doğrulama; gerçek sunu
 GET doğrulama çalıştırmıyor, 10 eşzamanlı POST'ta doğrulama sayısı = kabul edilen tetik sayısı (5 kez tekrar,
 kararlı). Elle (geçici dizinde ayrı panel örneği): çapa yokken uyarı, uydurma çapayla "BOZUK" + neden, düğme
 yeniden doğruluyor, boş zincir metni.
+
+### 7.9 Maskelenmiş kanıt kalıcı (zincir dışı tablo)
+Plan: görev isteğe bağlı ve tasarım kararı gerektiriyordu; protokol gereği (madde 7) karar verildi, gerekçesi
+`docs/tasarim-olay-kimligi.md` "Alarm kanıtı kalıcı" bölümünde.
+Kararlar:
+- Zincir dışı `alarm_kanitlari(alarm_id, metin JSON)` + silme/değiştirme tetikleyicileri. Hash'e dahil etme
+  (şema sürümü) reddedildi: iki hash biçimi, eski kayıtlarda kanıt yok, yarar küçük (delil niteliğindeki özet
+  zaten zincirdeki açıklamada).
+- Bütünlük sonucu açıkça yazıldı: kanıt zincirle korunmaz; `--dogrula` kanıt değişikliğini görmez. Tehdit
+  modeline satır eklendi.
+- Yazma `kaydet` ile aynı işlemde, yalnızca alarm gerçekten eklendiyse. Panel: geçmiş alarmlarda "Neden?"
+  ayrıntısı; kanıtı olmayanlarda "kanıt yok". Canlı akış ve geçmiş liste aynı yardımcıyı kullanıyor.
+- Eski yorumlar (`detectors/mod.rs`, `alert.rs`: "denetim kaydına yazılmaz") güncellendi.
+Kabul: 2 yeni test (kanıt yeniden açılışta duruyor, tekrar eden alarm ikinci kanıt yazmıyor, hash kanıtsız
+hesaplanıyor ve zincir sağlam, kanıt silinemez/değiştirilemez; 7.5 öncesi biçimdeki kayıtlarda kanıt yok) önce
+derlenmiyordu. 7.3 uçtan uca testi kalıcı kanıtı da denetliyor (API'de var, gizli değer yok). Elle (geçici dizin):
+`--bastan` ile kayıt, durdur, yeniden başlat → panelin Alarmlar sekmesinde maskeli kanıt görünüyor; aynı dosyada
+`--dogrula` zincir ve çapa SAĞLAM.

@@ -20,8 +20,8 @@ pub struct Alarm {
     pub zaman: DateTime<FixedOffset>,
     pub aciklama: String,
     /// "Neden bu alarm": eşleşen kural, sayılar, eşikler, zamanlar. Ekranda (replay, --acikla) ve
-    /// panelin canlı akışında gösterilir. Denetim kaydına YAZILMAZ: hash zincirinin kayıt biçimi
-    /// değişmesin; kalıcı özet `aciklama`dadır.
+    /// panelin canlı akışında gösterilir. Olay veritabanında zincir DIŞI `alarm_kanitlari` tablosuna da
+    /// yazılır (7.9): hash zincirinin kayıt biçimi değişmez, kanıt zincirle korunmaz (yalnızca tetikleyici).
     pub kanit: Vec<String>,
 }
 

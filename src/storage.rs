@@ -66,6 +66,8 @@ pub struct KayitliAlarm {
     pub zaman: String,
     pub aciklama: String,
     pub durum: String,
+    /// "Neden bu alarm" (maskelenmiş, zincir dışı; 7.9). None: kanıtsız ya da 7.9 öncesi kayıt.
+    pub kanit: Option<Vec<String>>,
 }
 
 /// Alarm listesi filtresi. `None` olan alan filtrelenmez.
@@ -167,6 +169,14 @@ impl OlayDeposu {
         }
         // Şema göçü (7.5): eski tekrar anahtarı (tur, ip, zaman) → (tur, ip, zaman, aciklama).
         tekrar_anahtari_gocu(&baglanti, &|_| Ok(()))?;
+        // Alarm kanıtı (7.9): zincir DIŞI tablo (hash'e girmez; zincir biçimi ve eski kayıtlar değişmez).
+        // Bütünlüğü yalnızca tetikleyicilerle korunur: dosyaya yazabilen biri değiştirirse `--dogrula` görmez.
+        baglanti.execute_batch(
+            "CREATE TABLE IF NOT EXISTS alarm_kanitlari (
+                 alarm_id INTEGER PRIMARY KEY,
+                 metin    TEXT NOT NULL
+             );",
+        )?;
         let depo = OlayDeposu { baglanti };
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.
@@ -179,7 +189,15 @@ impl OlayDeposu {
              CREATE TRIGGER IF NOT EXISTS alarmlar_degistirilemez
              BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash ON alarmlar
              WHEN OLD.hash IS NOT NULL
-             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;",
+             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;
+
+             CREATE TRIGGER IF NOT EXISTS alarm_kanitlari_silinemez
+             BEFORE DELETE ON alarm_kanitlari
+             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm kanıtı silinemez'); END;
+
+             CREATE TRIGGER IF NOT EXISTS alarm_kanitlari_degistirilemez
+             BEFORE UPDATE ON alarm_kanitlari
+             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm kanıtı değiştirilemez'); END;",
         )?;
         Ok(depo)
     }
@@ -235,13 +253,15 @@ impl OlayDeposu {
     pub fn alarmlari_listele(&self, f: &AlarmFiltresi) -> rusqlite::Result<Vec<KayitliAlarm>> {
         // Boş filtre "hepsi" demek: `?1 IS NULL OR tur = ?1`. Metin yine parametre olarak gider.
         let mut sorgu = self.baglanti.prepare(
-            "SELECT id, tur, ip, zaman, aciklama, durum FROM alarmlar
-              WHERE (?1 IS NULL OR tur = ?1)
-                AND (?2 IS NULL OR ip = ?2)
-                AND (?3 IS NULL OR durum = ?3)
-              ORDER BY id DESC LIMIT ?4",
+            "SELECT a.id, a.tur, a.ip, a.zaman, a.aciklama, a.durum, k.metin
+               FROM alarmlar a LEFT JOIN alarm_kanitlari k ON k.alarm_id = a.id
+              WHERE (?1 IS NULL OR a.tur = ?1)
+                AND (?2 IS NULL OR a.ip = ?2)
+                AND (?3 IS NULL OR a.durum = ?3)
+              ORDER BY a.id DESC LIMIT ?4",
         )?;
         let satirlar = sorgu.query_map(params![f.tur, f.ip, f.durum, f.limit], |s| {
+            let kanit: Option<String> = s.get(6)?;
             Ok(KayitliAlarm {
                 id: s.get(0)?,
                 tur: s.get(1)?,
@@ -249,6 +269,9 @@ impl OlayDeposu {
                 zaman: s.get(3)?,
                 aciklama: s.get(4)?,
                 durum: s.get(5)?,
+                // Bozuk JSON (elle kurcalanmış) okunabilir bir uyarıya dönüşür, liste düşmez.
+                kanit: kanit
+                    .map(|m| serde_json::from_str(&m).unwrap_or_else(|_| vec![String::from("(kanıt okunamadı)")])),
             })
         })?;
         satirlar.collect()
@@ -296,11 +319,21 @@ impl OlayDeposu {
             .unwrap_or_else(baslangic_hash);
         let zaman = alarm.zaman.to_rfc3339();
         let hash = kayit_hash(&onceki, alarm.tur, &alarm.ip, &zaman, &alarm.aciklama);
-        islem.execute(
+        let eklenen = islem.execute(
             "INSERT OR IGNORE INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![alarm.tur, alarm.ip, zaman, alarm.aciklama, onceki, hash],
         )?;
+        // Kanıt (7.9): zincir DIŞI tabloya, aynı işlemde. Dedektörler kanıtı zaten maskelenmiş üretir (7.3).
+        // Tekrar eden (yok sayılan) alarmın kanıtı yazılmaz.
+        if eklenen == 1 && !alarm.kanit.is_empty() {
+            let metin =
+                serde_json::to_string(&alarm.kanit).map_err(|h| rusqlite::Error::ToSqlConversionFailure(h.into()))?;
+            islem.execute(
+                "INSERT INTO alarm_kanitlari (alarm_id, metin) VALUES (?1, ?2)",
+                params![islem.last_insert_rowid(), metin],
+            )?;
+        }
         islem.commit()
     }
 
@@ -857,5 +890,82 @@ mod testler {
             .unwrap();
         let rapor = depo.zinciri_dogrula().unwrap();
         assert_eq!(rapor.ilk_bozuk_id, Some(3));
+    }
+
+    fn kanitli_alarm(aciklama: &str, kanit: &[&str]) -> Alarm {
+        let mut a = alarm(aciklama);
+        a.kanit = kanit.iter().map(|k| k.to_string()).collect();
+        a
+    }
+
+    fn hepsi(depo: &OlayDeposu) -> Vec<KayitliAlarm> {
+        depo.alarmlari_listele(&AlarmFiltresi {
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn kanit_yeniden_acilista_kalir_ve_zinciri_etkilemez() {
+        let yol = gecici_db("kanit");
+        {
+            let depo = OlayDeposu::ac(&yol).unwrap();
+            depo.kaydet(&kanitli_alarm(
+                "x | GET /a?q=***",
+                &["kural: k", "eşleşen parça: \"' or 1=\""],
+            ))
+            .unwrap();
+            depo.kaydet(&alarm("kanıtsız")).unwrap();
+            // Aynı alarm tekrar gelince (yok sayılır) kanıt da eklenmez, hata da olmaz.
+            depo.kaydet(&kanitli_alarm("x | GET /a?q=***", &["başka"])).unwrap();
+        }
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        let liste = hepsi(&depo);
+        assert_eq!(liste.len(), 2);
+        let kanitli = liste.iter().find(|a| a.aciklama.starts_with("x |")).unwrap();
+        assert_eq!(
+            kanitli.kanit,
+            Some(vec![
+                String::from("kural: k"),
+                String::from("eşleşen parça: \"' or 1=\"")
+            ])
+        );
+        assert_eq!(liste.iter().find(|a| a.aciklama == "kanıtsız").unwrap().kanit, None);
+        // Zincir biçimi aynı: hash kanıtsız hesaplanır, doğrulama sağlam.
+        let r = depo.zinciri_dogrula().unwrap();
+        assert!(r.saglam && r.kayit_sayisi == 2, "{r:?}");
+        let (onceki, hash): (String, String) = depo
+            .baglanti
+            .query_row(
+                "SELECT onceki_hash, hash FROM alarmlar WHERE id = ?1",
+                [kanitli.id],
+                |s| Ok((s.get(0)?, s.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            hash,
+            kayit_hash(&onceki, &kanitli.tur, &kanitli.ip, &kanitli.zaman, &kanitli.aciklama)
+        );
+        // Kanıt da silinemez/değiştirilemez (tetikleyici).
+        assert!(depo.baglanti.execute("DELETE FROM alarm_kanitlari", []).is_err());
+        assert!(depo
+            .baglanti
+            .execute("UPDATE alarm_kanitlari SET metin = '[]'", [])
+            .is_err());
+        drop(depo);
+        let _ = std::fs::remove_dir_all(yol.parent().unwrap());
+    }
+
+    #[test]
+    fn kanit_tablosundan_once_yazilmis_kayitlarda_kanit_yok() {
+        let yol = gecici_db("eski-kanit");
+        eski_anahtarli_db(&yol);
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        let liste = hepsi(&depo);
+        assert_eq!(liste.len(), 3);
+        assert!(liste.iter().all(|a| a.kanit.is_none()));
+        drop(depo);
+        let _ = std::fs::remove_dir_all(yol.parent().unwrap());
     }
 }
