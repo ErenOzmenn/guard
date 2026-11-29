@@ -10,6 +10,7 @@ use crate::alert::{konsol_satiri, kontrol_kacir, AlarmKanali, AlarmToplayici};
 use crate::ayarlar::Ayarlar;
 use crate::detectors::Alarm;
 use crate::isleyici::Isleyici;
+use crate::satir::{Okunan, SatirOkuyucu};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -26,6 +27,8 @@ pub struct TekrarSonucu {
     pub satir: u64,
     pub gecerli: u64,
     pub bozuk: u64,
+    /// Satır sınırını aşıp atlanan satırlar (bozuk sayısına dahil).
+    pub uzun_satir: u64,
     pub alarmlar: Vec<Alarm>,
     /// Beyaz liste kuralı -> dedektörlere gönderilmeyen satır sayısı.
     pub beyaz_liste: BTreeMap<String, u64>,
@@ -55,6 +58,7 @@ impl TekrarSonucu {
             "satir": self.satir,
             "gecerli": self.gecerli,
             "bozuk": self.bozuk,
+            "uzun_satir": self.uzun_satir,
             "alarm_sayilari": self.tur_sayilari(),
             "beyaz_liste": self.beyaz_liste,
             "alarmlar": alarmlar,
@@ -70,18 +74,24 @@ pub fn tekrar_oynat(okuyucu: impl BufRead, ayarlar: &Ayarlar) -> io::Result<Tekr
     debug_assert_eq!(isleyici.kanal_adlari(), vec!["toplayici"]);
     let mut sonuc = TekrarSonucu::default();
     let mut okuyucu = okuyucu;
-    let mut tampon = Vec::new();
-    while okuyucu.read_until(b'\n', &mut tampon)? > 0 {
-        let satir = String::from_utf8_lossy(&tampon);
-        let satir = satir.trim_end_matches(['\r', '\n']);
-        if !satir.is_empty() {
-            sonuc.satir += 1;
-            match isleyici.satir_isle(satir) {
-                Some(_) => sonuc.gecerli += 1,
-                None => sonuc.bozuk += 1,
+    let mut okuma = SatirOkuyucu::default();
+    while let Some(o) = okuma.sonraki(&mut okuyucu)? {
+        match o {
+            Okunan::Satir(s) if s.is_empty() => {}
+            Okunan::Satir(s) => {
+                sonuc.satir += 1;
+                match isleyici.satir_isle(&s) {
+                    Some(_) => sonuc.gecerli += 1,
+                    None => sonuc.bozuk += 1,
+                }
+            }
+            // Sınırı aşan satır okunmadan atlandı (7.10): satır ve bozuk olarak da sayılır.
+            Okunan::Uzun => {
+                sonuc.satir += 1;
+                sonuc.bozuk += 1;
+                sonuc.uzun_satir += 1;
             }
         }
-        tampon.clear();
     }
     sonuc.beyaz_liste = isleyici.durum.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default();
     drop(isleyici);
@@ -110,6 +120,13 @@ pub fn calistir(log: &Path, ozet_yolu: Option<&Path>, ayarlar: &Ayarlar, ayar_ka
     );
     for (tur, adet) in sonuc.tur_sayilari() {
         println!("  {tur:<14} {adet}");
+    }
+    if sonuc.uzun_satir > 0 {
+        println!(
+            "  uzun satır     {} satır {} bayt sınırını aştı, atlandı",
+            sonuc.uzun_satir,
+            crate::satir::MAKS_SATIR
+        );
     }
     for (kural, adet) in &sonuc.beyaz_liste {
         println!("  beyaz liste    {adet} satır atlandı ({})", kontrol_kacir(kural));

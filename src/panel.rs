@@ -258,6 +258,8 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "calisma_suresi_sn": (Local::now() - d.baslangic).num_seconds(),
         "gecerli": c.gecerli.load(Ordering::Relaxed),
         "bozuk": c.bozuk.load(Ordering::Relaxed),
+        "uzun_satir": c.uzun_satir.load(Ordering::Relaxed),
+        "telegram_dusen": c.telegram_dusen.load(Ordering::Relaxed),
         "son_satir": c.son_satir.lock().ok().and_then(|s| s.clone()),
         "bu_oturum_alarmlari": bu_oturum,
         "beyaz_liste": c.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default(),

@@ -543,3 +543,26 @@ hesaplanıyor ve zincir sağlam, kanıt silinemez/değiştirilemez; 7.5 öncesi 
 derlenmiyordu. 7.3 uçtan uca testi kalıcı kanıtı da denetliyor (API'de var, gizli değer yok). Elle (geçici dizin):
 `--bastan` ile kayıt, durdur, yeniden başlat → panelin Alarmlar sekmesinde maskeli kanıt görünüyor; aynı dosyada
 `--dogrula` zincir ve çapa SAĞLAM.
+
+### 7.10 Sınırlı kuyruklar ve okurken satır sınırı
+Plan: log satırı kanalı ve Telegram kuyruğu sınırsızdı; 64 KiB satır sınırı yalnızca yarım satırda ve
+`read_until` SONRASI denetleniyordu (tamamlanmış dev satır belleğe giriyordu).
+Kararlar:
+- Satır sınırı okurken: yeni `satir.rs`, G/Ç yapmayan çekirdek (`besle`): satır `MAKS_SATIR`'ı aşınca tampon
+  boşaltılır, kalanı yeni satıra kadar atlanır, bir kez sayılır. Senkron sarmalayıcı (`sonraki`) tek seferlik
+  tarama, replay ve değerlendirmede; canlı takip aynı çekirdeği async okuyucuyla kullanıyor. Değerlendirmede
+  atlanan satır boş satır olur (bozuk sayılır) ki etiket satır numaraları kaymasın.
+- Log kanalı: `mpsc::channel(10 000)`, geri basınç (okuma bekler; veri zaten diskte, satır düşmez). Bunun için
+  takip geri çağırımı future döndürüyor (`FnMut(String) -> Future`); `AsyncFnMut(&str)` tokio::spawn'da Send
+  sorunu çıkardı (ödünç argümanlı async closure), sahipli String ile sade çözüm.
+- Telegram: en çok 100 mesaj; taşınca EN ESKİ atılır (yeni alarm daha değerli). Atılan mesajın alarmı ve kendi
+  bildirdiği bastırılmış sayı bir sonraki mesajın "+N ... gönderilmedi" notuna eklenir (sayı korunur), ayrıca
+  `telegram_dusen` sayacı. Not metni "hız sınırı ya da kuyruk taşması" oldu.
+- Görünürlük: `uzun_satir` ve `telegram_dusen` sayaçları `/api/durum`'da ve panelde (log kartı alt satırı,
+  Telegram durumu); terminal özeti ve replay çıktısı da uzun satırı gösteriyor.
+Kabul: önce kırmızı test: canlı takipte tamamlanmış 10 MB'lık satır olduğu gibi veriliyordu. Testler:
+(a) tüketici okumazken 20 000 satırlık dosyada log kuyruğu tam sınırda (10 000) durur, sonra 20 000'i de sırayla
+gelir (kayıp yok); Telegram kuyruğu 105 mesajda 100'de kalır, en eski 5 atılır, sayaç 5, bildirilen + bekleyen = 5;
+(b) 10 MB'lık tek satır: canlı takipte atlanıyor, sonraki satır okunuyor, sayaç 1; çekirdekte 8 KiB parçalarla
+tampon kapasitesi ≤ 2 × MAKS_SATIR; (c) sınıra eşit satır kabul, +1 atlanır; dosya sonunda yarım uzun satır bir
+kez sayılır. Panel görüntüsü tarayıcıda denenmedi (yalnızca iki metin alanı).

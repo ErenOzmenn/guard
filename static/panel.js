@@ -84,7 +84,11 @@ async function durumuYenile() {
 
   $("#k-yeni").textContent = d.yeni_alarm;
   $("#k-gecerli").textContent = d.gecerli.toLocaleString("tr-TR");
-  $("#k-bozuk").textContent = d.bozuk ? `${d.bozuk} bozuk satır atlandı` : "";
+  // Sessiz kayıp yok (7.10): bozuk satırlar ve sınırı aşıp atlanan uzun satırlar görünür.
+  const kayiplar = [];
+  if (d.bozuk) kayiplar.push(`${d.bozuk} bozuk satır atlandı`);
+  if (d.uzun_satir) kayiplar.push(`${d.uzun_satir} uzun satır (64 KiB üstü) atlandı`);
+  $("#k-bozuk").textContent = kayiplar.join(" · ");
   const toplam24 = d.ozet_24s.reduce((t, o) => t + o.adet, 0);
   $("#k-24s").textContent = toplam24;
   $("#k-sure").textContent = sureYaz(d.calisma_suresi_sn);
@@ -117,7 +121,9 @@ async function durumuYenile() {
   // Kaynaklar
   kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
   kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
-  kaynakYaz("#kay-tg-durum", null, d.kaynaklar.telegram_durumu, "");
+  // Kuyruk taşmasıyla atılan Telegram mesajları da görünür (7.10).
+  kaynakYaz("#kay-tg-durum", null,
+    d.kaynaklar.telegram_durumu + (d.telegram_dusen ? ` · kuyruk taştı: ${d.telegram_dusen} mesaj atıldı` : ""), "");
 
   // Beyaz liste: hangi kural kaç satırı dedektörlerden geçirmeden atladı (görünürlük).
   const beyaz = Object.entries(d.beyaz_liste || {});

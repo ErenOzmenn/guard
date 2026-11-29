@@ -16,7 +16,7 @@ use crate::storage::OlayDeposu;
 use chrono::{DateTime, FixedOffset};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -113,15 +113,14 @@ where
 /// Dosyanın satırları (geçersiz UTF-8 bozuk karakterle değiştirilir, satır sonları atılır).
 fn satirlari_oku(yol: &Path) -> std::io::Result<Vec<String>> {
     let mut okuyucu = BufReader::new(File::open(yol)?);
-    let mut tampon = Vec::new();
+    let mut satir = crate::satir::SatirOkuyucu::default();
     let mut satirlar = Vec::new();
-    while okuyucu.read_until(b'\n', &mut tampon)? > 0 {
-        satirlar.push(
-            String::from_utf8_lossy(&tampon)
-                .trim_end_matches(['\r', '\n'])
-                .to_string(),
-        );
-        tampon.clear();
+    // Sınırı aşan satır boş satır olur (parse edilemez, "bozuk" sayılır): etiket satır numaraları kaymasın.
+    while let Some(o) = satir.sonraki(&mut okuyucu)? {
+        satirlar.push(match o {
+            crate::satir::Okunan::Satir(s) => s,
+            crate::satir::Okunan::Uzun => String::new(),
+        });
     }
     Ok(satirlar)
 }

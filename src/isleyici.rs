@@ -29,6 +29,10 @@ use std::sync::{Arc, Mutex};
 pub struct CalismaDurumu {
     pub gecerli: AtomicU64,
     pub bozuk: AtomicU64,
+    /// Satır sınırını (64 KiB) aşıp atlanan log satırları (7.10; sessiz kayıp yok).
+    pub uzun_satir: AtomicU64,
+    /// Telegram kuyruğu taştığı için atılan mesajlar (7.10).
+    pub telegram_dusen: AtomicU64,
     /// Dedektör adı -> ürettiği alarm sayısı (bu çalıştırmada).
     pub alarm_sayilari: Mutex<BTreeMap<&'static str, u64>>,
     /// Son işlenen log satırının zamanı.
@@ -268,9 +272,10 @@ impl Isleyici {
 
     pub fn ozet_yazdir(&self) {
         println!(
-            "\nÖzet: {} geçerli kayıt, {} bozuk satır",
+            "\nÖzet: {} geçerli kayıt, {} bozuk satır, {} uzun satır atlandı",
             self.durum.gecerli.load(Ordering::Relaxed),
-            self.durum.bozuk.load(Ordering::Relaxed)
+            self.durum.bozuk.load(Ordering::Relaxed),
+            self.durum.uzun_satir.load(Ordering::Relaxed)
         );
         let sayilar = self.durum.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
         for ad in [

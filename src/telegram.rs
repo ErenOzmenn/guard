@@ -20,9 +20,9 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 const TOKEN_DEGISKENI: &str = "TELEGRAM_BOT_TOKEN";
 /// Telegram mesaj sınırı 4096 karakter; açıklamayı bunun altında tutuyoruz.
@@ -238,26 +238,105 @@ pub(crate) fn mesaj_metni(alarm: &Alarm, bastirilan: u32) -> String {
     );
     if bastirilan > 0 {
         metin.push_str(&format!(
-            "\n\n(+{bastirilan} alarm hız sınırı nedeniyle gönderilmedi; ayrıntı panelde)"
+            "\n\n(+{bastirilan} alarm hız sınırı ya da kuyruk taşması nedeniyle gönderilmedi; ayrıntı panelde)"
         ));
     }
     metin
 }
 
+/// Gönderilmeyi bekleyen en fazla mesaj (7.10). Gönderim yavaşsa (ağ yok, 10 sn zaman aşımı) kuyruk büyümesin.
+pub const TELEGRAM_KUYRUK_SINIRI: usize = 100;
+
+/// Kuyruktaki mesaj. `bastirilan`: metnin içinde "+N gönderilmedi" diye bildirdiği alarm sayısı (mesaj
+/// atılırsa bu sayı kaybolmasın diye).
+#[derive(Debug, Clone)]
+pub(crate) struct KuyrukMesaji {
+    chat_id: String,
+    pub(crate) metin: String,
+    pub(crate) bastirilan: u32,
+}
+
+/// Sınırlı gönderim kuyruğu: dolunca EN ESKİ mesaj atılır (yeni alarm daha değerli), atılan döndürülür.
+#[derive(Default)]
+pub(crate) struct TelegramKuyrugu {
+    ic: Mutex<VecDeque<KuyrukMesaji>>,
+    uyari: tokio::sync::Notify,
+}
+
+impl TelegramKuyrugu {
+    /// Mesajı ekler; kuyruk doluysa en eskiyi atıp döndürür.
+    fn ekle(&self, m: KuyrukMesaji) -> Option<KuyrukMesaji> {
+        let atilan = match self.ic.lock() {
+            Ok(mut ic) => {
+                let atilan = if ic.len() >= TELEGRAM_KUYRUK_SINIRI {
+                    ic.pop_front()
+                } else {
+                    None
+                };
+                ic.push_back(m);
+                atilan
+            }
+            Err(_) => Some(m),
+        };
+        self.uyari.notify_one();
+        atilan
+    }
+
+    /// Sıradaki mesajı bekler. (`notify_one` bekleyen yokken izni saklar: ekle/al yarışında kayıp yok.)
+    async fn al(&self) -> KuyrukMesaji {
+        loop {
+            if let Some(m) = self.ic.lock().ok().and_then(|mut ic| ic.pop_front()) {
+                return m;
+            }
+            self.uyari.notified().await;
+        }
+    }
+
+    #[cfg(test)]
+    fn uzunluk(&self) -> usize {
+        self.ic.lock().map(|ic| ic.len()).unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    fn hepsi(&self) -> Vec<KuyrukMesaji> {
+        self.ic
+            .lock()
+            .map(|ic| ic.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
 /// Alarmları Telegram'a gönderen kanal.
 pub struct TelegramKanali {
     ayarlar: watch::Receiver<Ayarlar>,
-    kuyruk: mpsc::UnboundedSender<(String, String)>,
+    kuyruk: Arc<TelegramKuyrugu>,
     hiz: HizSiniri,
+    /// Henüz bir mesajda bildirilmemiş, gönderilmeyen alarm sayısı (hız sınırı + kuyruk taşması).
     bastirilan: u32,
+    durum: Arc<CalismaDurumu>,
 }
 
 impl TelegramKanali {
+    /// Kuyruğu verilen kanal (gönderim görevi yok; `baslat` ve testler kullanır).
+    fn kuyrukla(ayarlar: watch::Receiver<Ayarlar>, kuyruk: Arc<TelegramKuyrugu>, durum: Arc<CalismaDurumu>) -> Self {
+        TelegramKanali {
+            ayarlar,
+            kuyruk,
+            hiz: HizSiniri::default(),
+            bastirilan: 0,
+            durum,
+        }
+    }
+
     /// Gönderim görevini başlatır ve kanalı döner.
     pub fn baslat(istemci: TelegramIstemci, ayarlar: watch::Receiver<Ayarlar>, durum: Arc<CalismaDurumu>) -> Self {
-        let (kuyruk, mut alici) = mpsc::unbounded_channel::<(String, String)>();
+        let kuyruk = Arc::new(TelegramKuyrugu::default());
+        let gorev_kuyrugu = kuyruk.clone();
+        let gorev_durumu = durum.clone();
         tokio::spawn(async move {
-            while let Some((chat_id, metin)) = alici.recv().await {
+            let durum = gorev_durumu;
+            loop {
+                let KuyrukMesaji { chat_id, metin, .. } = gorev_kuyrugu.al().await;
                 let sonuc = istemci.mesaj_gonder(&chat_id, &metin).await;
                 let saat = Local::now().format("%H:%M:%S");
                 match sonuc {
@@ -269,12 +348,7 @@ impl TelegramKanali {
                 }
             }
         });
-        TelegramKanali {
-            ayarlar,
-            kuyruk,
-            hiz: HizSiniri::default(),
-            bastirilan: 0,
-        }
+        TelegramKanali::kuyrukla(ayarlar, kuyruk, durum)
     }
 }
 
@@ -296,11 +370,20 @@ impl AlarmKanali for TelegramKanali {
             self.bastirilan += 1;
             return Ok(());
         }
-        let metin = mesaj_metni(alarm, self.bastirilan);
+        let mesaj = KuyrukMesaji {
+            chat_id: t.chat_id.trim().to_string(),
+            metin: mesaj_metni(alarm, self.bastirilan),
+            bastirilan: self.bastirilan,
+        };
         self.bastirilan = 0;
-        self.kuyruk
-            .send((t.chat_id.trim().to_string(), metin))
-            .map_err(|_| io::Error::other("Telegram gönderim görevi durmuş"))
+        if let Some(atilan) = self.kuyruk.ekle(mesaj) {
+            // Atılan mesajın alarmı ve onun bildirdiği bastırılmışlar bir sonraki mesajda bildirilir.
+            self.bastirilan += 1 + atilan.bastirilan;
+            self.durum
+                .telegram_dusen
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(())
     }
 }
 
@@ -326,7 +409,8 @@ mod testler {
             m,
             "⚠️ portfoy-guard: brute_force\nZaman: 2026-11-27 17:06:51\nIP: 203.0.113.66\n\n60 saniye içinde 5 başarısız deneme"
         );
-        assert!(mesaj_metni(&alarm("x"), 7).ends_with("(+7 alarm hız sınırı nedeniyle gönderilmedi; ayrıntı panelde)"));
+        assert!(mesaj_metni(&alarm("x"), 7)
+            .ends_with("(+7 alarm hız sınırı ya da kuyruk taşması nedeniyle gönderilmedi; ayrıntı panelde)"));
     }
 
     #[test]
@@ -401,17 +485,12 @@ mod testler {
     async fn filtre_ve_aktiflik() {
         let mut ayarlar = Ayarlar::default();
         let (gonderici, alici) = watch::channel(ayarlar.clone());
-        let (kuyruk, mut cikis) = mpsc::unbounded_channel();
-        let mut kanal = TelegramKanali {
-            ayarlar: alici,
-            kuyruk,
-            hiz: HizSiniri::default(),
-            bastirilan: 0,
-        };
+        let kuyruk = Arc::new(TelegramKuyrugu::default());
+        let mut kanal = TelegramKanali::kuyrukla(alici, kuyruk.clone(), Arc::new(CalismaDurumu::default()));
 
         // Kapalıyken gönderilmez.
         kanal.gonder(&alarm("a")).unwrap();
-        assert!(cikis.try_recv().is_err());
+        assert_eq!(kuyruk.uzunluk(), 0);
 
         // Açık, ama sadece hesap_riski isteniyor: brute_force gönderilmez.
         ayarlar.telegram.aktif = true;
@@ -419,14 +498,42 @@ mod testler {
         ayarlar.telegram.turler = vec!["hesap_riski".into()];
         gonderici.send_replace(ayarlar.clone());
         kanal.gonder(&alarm("b")).unwrap();
-        assert!(cikis.try_recv().is_err());
+        assert_eq!(kuyruk.uzunluk(), 0);
 
         // Tür filtresi boş: hepsi gönderilir.
         ayarlar.telegram.turler.clear();
         gonderici.send_replace(ayarlar);
         kanal.gonder(&alarm("c")).unwrap();
-        let (chat, metin) = cikis.try_recv().unwrap();
-        assert_eq!(chat, "123");
-        assert!(metin.ends_with("c"));
+        let m = kuyruk.hepsi().pop().unwrap();
+        assert_eq!(m.chat_id, "123");
+        assert!(m.metin.ends_with("c"));
+    }
+
+    /// Kuyruk taşınca en eski mesaj atılır, kuyruk sınırı aşılmaz; atılan mesaj (ve içinde bildirdiği
+    /// bastırılmış alarmlar) bir sonraki mesajda bildirilir ve panel sayacına yazılır: sessiz kayıp yok.
+    #[test]
+    fn kuyruk_tasinca_en_eski_atilir_ve_sayilir() {
+        let mut a = Ayarlar::default();
+        a.telegram.aktif = true;
+        a.telegram.chat_id = String::from("123");
+        a.telegram.dakikada_en_fazla = 10_000; // hız sınırı bu testin konusu değil
+        let kuyruk = Arc::new(TelegramKuyrugu::default());
+        let durum = Arc::new(CalismaDurumu::default());
+        let mut kanal = TelegramKanali::kuyrukla(watch::channel(a).1, kuyruk.clone(), durum.clone());
+        for i in 0..TELEGRAM_KUYRUK_SINIRI + 5 {
+            kanal.gonder(&alarm(&format!("alarm-{i}"))).unwrap();
+        }
+        assert_eq!(kuyruk.uzunluk(), TELEGRAM_KUYRUK_SINIRI);
+        assert_eq!(durum.telegram_dusen.load(std::sync::atomic::Ordering::Relaxed), 5);
+        let mesajlar = kuyruk.hepsi();
+        assert!(
+            mesajlar[0].metin.contains("alarm-5"),
+            "en eski atılmalı: {}",
+            mesajlar[0].metin
+        );
+        // Kuyrukta bildirilen + henüz bildirilmeyen = atılan (sayı korunur).
+        let bildirilen: u32 = mesajlar.iter().map(|m| m.bastirilan).sum();
+        assert_eq!(bildirilen + kanal.bastirilan, 5);
+        assert!(mesajlar.last().unwrap().metin.contains("gönderilmedi"));
     }
 }

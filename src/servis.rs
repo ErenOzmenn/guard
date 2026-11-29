@@ -90,19 +90,22 @@ impl Kaynak for SiteDbKaynagi {
 }
 type LogGorevi = JoinHandle<io::Result<()>>;
 
-/// Log takibini ayrı bir görevde (task) başlatır; satırlar kanal (channel) üzerinden gelir.
-/// Not: sınırsız kanal; işleyici yetişemezse satırlar bellekte birikir.
-fn log_takibini_baslat(
-    yol: &str,
-    bastan: bool,
-    durum: &Arc<CalismaDurumu>,
-) -> (LogGorevi, mpsc::UnboundedReceiver<String>) {
-    let (gonderici, alici) = mpsc::unbounded_channel::<String>();
+/// Log satırı kanalının kapasitesi (satır). En kötü durumda ~`LOG_KUYRUK_SINIRI × MAKS_SATIR` bellek.
+pub const LOG_KUYRUK_SINIRI: usize = 10_000;
+
+/// Log takibini ayrı bir görevde (task) başlatır; satırlar SINIRLI kanal üzerinden gelir (7.10).
+/// İşleyici yetişemezse kanal dolar ve okuma bekler (geri basınç): satır düşmez, veri zaten diskte.
+fn log_takibini_baslat(yol: &str, bastan: bool, durum: &Arc<CalismaDurumu>) -> (LogGorevi, mpsc::Receiver<String>) {
+    let (gonderici, alici) = mpsc::channel::<String>(LOG_KUYRUK_SINIRI);
     let yol = PathBuf::from(yol);
     CalismaDurumu::yaz(&durum.log_durumu, "izleniyor");
+    let durum = durum.clone();
     let gorev = tokio::spawn(async move {
-        takip::takip_et(&yol, bastan, |satir| {
-            let _ = gonderici.send(satir.to_string());
+        takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String| {
+            let g = gonderici.clone();
+            async move {
+                let _ = g.send(satir).await;
+            }
         })
         .await
     });
@@ -202,5 +205,37 @@ pub async fn calistir(
                 return Ok(());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    /// Tüketici hiç okumazken kuyruk sınırı aşılmaz; sonra okununca satır kaybı yoktur (geri basınç).
+    #[tokio::test]
+    async fn log_kuyrugu_sinirli_ve_kayipsiz() {
+        let yol = std::env::temp_dir().join(format!("pg-kuyruk-{}.log", std::process::id()));
+        let toplam = LOG_KUYRUK_SINIRI * 2;
+        let metin: String = (0..toplam).map(|i| format!("satir {i}\n")).collect();
+        tokio::fs::write(&yol, metin).await.unwrap();
+        let durum = Arc::new(CalismaDurumu::default());
+        let (gorev, mut alici) = log_takibini_baslat(&yol.to_string_lossy(), true, &durum);
+
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert!(alici.len() <= LOG_KUYRUK_SINIRI, "kuyruk {} satıra büyüdü", alici.len());
+        assert_eq!(alici.len(), LOG_KUYRUK_SINIRI, "okuyucu kuyruğu doldurup beklemeli");
+
+        let mut okunan = 0;
+        while okunan < toplam {
+            let satir = tokio::time::timeout(Duration::from_secs(5), alici.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(satir, format!("satir {okunan}"));
+            okunan += 1;
+        }
+        gorev.abort();
+        let _ = tokio::fs::remove_file(&yol).await;
     }
 }

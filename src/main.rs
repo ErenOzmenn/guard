@@ -20,6 +20,7 @@ mod olay;
 mod olcum;
 mod panel;
 mod parser;
+mod satir;
 mod servis;
 mod site_db;
 mod storage;
@@ -42,7 +43,7 @@ use isleyici::Isleyici;
 use panel::PanelDurumu;
 use servis::SiteDbKaynagi;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufReader};
 use std::path::Path;
 use std::process;
 use std::sync::Arc;
@@ -264,17 +265,25 @@ fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
 /// Dosyayı baştan sona bir kez okur, sonunda en çok 401/403 alan IP'leri yazdırır.
 fn tek_seferlik_tara(yol: &Path, isleyici: &mut Isleyici) -> io::Result<()> {
     let mut okuyucu = BufReader::new(File::open(yol)?);
-    let mut tampon: Vec<u8> = Vec::new();
+    let mut okuma = satir::SatirOkuyucu::default();
     let mut kayitlar = Vec::new();
 
     println!("Alarmlar:");
-    // `lines()` yerine bayt bayt okuma: geçersiz UTF-8 içeren satır taramayı durdurmasın.
-    while okuyucu.read_until(b'\n', &mut tampon)? > 0 {
-        let satir = String::from_utf8_lossy(&tampon);
-        if let Some(kayit) = isleyici.satir_isle(satir.trim_end_matches(['\r', '\n'])) {
-            kayitlar.push(kayit);
+    // Bayt bayt, satır sınırlı okuma: geçersiz UTF-8 taramayı durdurmaz, dev satır belleğe alınmaz (7.10).
+    while let Some(o) = okuma.sonraki(&mut okuyucu)? {
+        match o {
+            satir::Okunan::Satir(s) => {
+                if let Some(kayit) = isleyici.satir_isle(&s) {
+                    kayitlar.push(kayit);
+                }
+            }
+            satir::Okunan::Uzun => {
+                isleyici
+                    .durum
+                    .uzun_satir
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
         }
-        tampon.clear();
     }
 
     println!("\nEn çok 401/403 alan IP'ler:");

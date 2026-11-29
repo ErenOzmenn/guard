@@ -2,9 +2,15 @@
 //
 // Dosyanın sonuna yeni satır eklendikçe okur. Veri yoksa kısa süre bekler;
 // beklerken iş parçacığını (thread) bloklamaz, tokio başka işleri (ör. Ctrl+C) dinleyebilir.
+//
+// Satır uzunluğu OKURKEN sınırlanır (satir.rs, Faz 7.10): `MAKS_SATIR`'dan uzun satırın kalanı yeni satıra kadar
+// atlanır ve `uzun_satir` sayacı artar; tamamlanmış dev bir satır bile belleğe alınmaz.
+// Geri çağırım bir future döner: alıcı yavaşsa (sınırlı kanal doluysa) okuma bekler (geri basınç), satır düşmez.
 
+use crate::satir::{SatirOkuyucu, Sonuc, MAKS_SATIR};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::fs::{self, File};
 use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader, SeekFrom};
@@ -13,15 +19,13 @@ use tokio::time::sleep;
 /// Yeni veri yokken iki kontrol arasındaki bekleme.
 const BEKLEME: Duration = Duration::from_millis(250);
 
-/// Tek satır için üst sınır. Sonu gelmeyen dev bir "satır" belleği doldurmasın.
-const MAKS_SATIR: usize = 64 * 1024;
-
-/// `yol`daki dosyayı takip eder, her tam satır için `her_satir`ı çağırır.
-/// `bastan` false ise sadece bundan sonra eklenen satırları okur.
+/// `yol`daki dosyayı takip eder, her tam satır için `her_satir`ı çağırır (ve bekler).
+/// `bastan` false ise sadece bundan sonra eklenen satırları okur. Atlanan uzun satırlar `uzun_satir`a sayılır.
 /// Normalde hiç bitmez; sadece dosya açılamazsa / okunamazsa `Err` döner.
-pub async fn takip_et<F>(yol: &Path, bastan: bool, mut her_satir: F) -> io::Result<()>
+pub async fn takip_et<F, G>(yol: &Path, bastan: bool, uzun_satir: &AtomicU64, mut her_satir: F) -> io::Result<()>
 where
-    F: FnMut(&str),
+    F: FnMut(String) -> G,
+    G: std::future::Future<Output = ()>,
 {
     let mut okuyucu = BufReader::new(File::open(yol).await?);
     let mut konum: u64 = if bastan {
@@ -29,13 +33,14 @@ where
     } else {
         okuyucu.seek(SeekFrom::End(0)).await?
     };
-    let mut tampon: Vec<u8> = Vec::new();
+    let mut satir = SatirOkuyucu::default();
 
     loop {
-        let okunan = okuyucu.read_until(b'\n', &mut tampon).await?;
+        let veri = okuyucu.fill_buf().await?;
 
-        if okunan == 0 {
-            // Dosyanın sonundayız: yeni veri gelmesini bekle.
+        if veri.is_empty() {
+            // Dosyanın sonundayız: yeni veri gelmesini bekle. Yarım satır (nginx yazarken yakaladık)
+            // tamponda kalır, devamı gelince tamamlanır.
             sleep(BEKLEME).await;
 
             // Log rotation iki şekilde olur:
@@ -55,16 +60,17 @@ where
             if yer_degisti || yoldaki.len() < konum {
                 // Yeni dosyaya geçmeden önce eski dosyaya son anda yazılmış satırları oku.
                 loop {
-                    let n = okuyucu.read_until(b'\n', &mut tampon).await?;
-                    if n == 0 {
+                    let veri = okuyucu.fill_buf().await?;
+                    if veri.is_empty() {
                         break;
                     }
-                    if tampon.last() == Some(&b'\n') {
-                        satiri_ver(&mut tampon, &mut her_satir);
-                    }
+                    let b = satir.besle(veri);
+                    okuyucu.consume(b.tuketilen);
+                    satir_isle(&mut satir, b.sonuc, b.uzun_basladi, uzun_satir, &mut her_satir).await;
                 }
-                if !tampon.is_empty() {
-                    satiri_ver(&mut tampon, &mut her_satir);
+                match satir.bitir() {
+                    Some(crate::satir::Okunan::Satir(s)) => her_satir(s).await,
+                    Some(crate::satir::Okunan::Uzun) | None => {}
                 }
                 okuyucu = BufReader::new(File::open(yol).await?);
                 konum = 0;
@@ -72,27 +78,28 @@ where
             continue;
         }
 
-        konum += okunan as u64;
-
-        // Satırın sonu henüz yazılmadıysa (nginx yazarken yakaladık), devamını bekle.
-        if tampon.last() != Some(&b'\n') {
-            if tampon.len() > MAKS_SATIR {
-                eprintln!("Uyarı: {MAKS_SATIR} bayttan uzun satır atıldı");
-                tampon.clear();
-            }
-            continue;
-        }
-
-        satiri_ver(&mut tampon, &mut her_satir);
+        let b = satir.besle(veri);
+        okuyucu.consume(b.tuketilen);
+        konum += b.tuketilen as u64;
+        satir_isle(&mut satir, b.sonuc, b.uzun_basladi, uzun_satir, &mut her_satir).await;
     }
 }
 
-/// Tampondaki satırı geri çağırıma verir ve tamponu boşaltır.
-fn satiri_ver<F: FnMut(&str)>(tampon: &mut Vec<u8>, her_satir: &mut F) {
-    // Geçersiz UTF-8 baytlar programı durdurmasın: � ile değiştir.
-    let satir = String::from_utf8_lossy(tampon);
-    her_satir(satir.trim_end_matches(['\r', '\n']));
-    tampon.clear();
+/// Bir besleme adımının sonucunu uygular: tamamlanan satırı verir, aşılan sınırı sayar.
+async fn satir_isle<F: FnMut(String) -> G, G: std::future::Future<Output = ()>>(
+    satir: &mut SatirOkuyucu,
+    sonuc: Sonuc,
+    uzun_basladi: bool,
+    uzun_satir: &AtomicU64,
+    her_satir: &mut F,
+) {
+    if uzun_basladi {
+        uzun_satir.fetch_add(1, Ordering::Relaxed);
+        eprintln!("Uyarı: {MAKS_SATIR} bayttan uzun satır atlandı");
+    }
+    if sonuc == Sonuc::Satir {
+        her_satir(satir.al()).await;
+    }
 }
 
 /// Dosyanın kimliği (aygıt + inode). Aynı yoldaki dosya değişti mi diye bakmak için.
@@ -129,11 +136,24 @@ mod testler {
 
     /// Takibi `sure` boyunca çalıştırır; bu sırada `yazici` dosyaya ekleme yapar.
     async fn calistir(yol: &Path, bastan: bool, yazici: impl std::future::Future<Output = ()>) -> Vec<String> {
+        calistir_sayacli(yol, bastan, yazici).await.0
+    }
+
+    /// Okunan satırlar ve atlanan uzun satır sayısı.
+    async fn calistir_sayacli(
+        yol: &Path,
+        bastan: bool,
+        yazici: impl std::future::Future<Output = ()>,
+    ) -> (Vec<String>, u64) {
         let mut satirlar = Vec::new();
-        let takip = takip_et(yol, bastan, |s| satirlar.push(s.to_string()));
+        let uzun = AtomicU64::new(0);
+        let takip = takip_et(yol, bastan, &uzun, |s: String| {
+            satirlar.push(s);
+            async {}
+        });
         // İkisini aynı anda yürüt; takip hiç bitmediği için zaman aşımıyla keseriz.
         let _ = timeout(Duration::from_millis(1500), async { tokio::join!(takip, yazici) }).await;
-        satirlar
+        (satirlar, uzun.load(Ordering::Relaxed))
     }
 
     #[tokio::test]
@@ -218,5 +238,20 @@ mod testler {
         assert_eq!(satirlar, vec!["rotation oncesi son satir", "yeni dosyada"]);
         let _ = fs::remove_file(&yol).await;
         let _ = fs::remove_file(&eski_ad).await;
+    }
+
+    #[tokio::test]
+    async fn tamamlanmis_dev_satir_atlanir_sonrakiler_okunur() {
+        let yol = gecici_dosya("dev");
+        let mut veri = b"once\n".to_vec();
+        veri.extend(std::iter::repeat_n(b'x', 10 * 1024 * 1024));
+        veri.extend_from_slice(b"\nsonra\n");
+        fs::write(&yol, &veri).await.unwrap();
+
+        let (satirlar, uzun) = calistir_sayacli(&yol, true, async {}).await;
+
+        assert_eq!(satirlar, vec!["once", "sonra"], "dev satır belleğe alınıp verildi");
+        assert_eq!(uzun, 1);
+        let _ = fs::remove_file(&yol).await;
     }
 }
