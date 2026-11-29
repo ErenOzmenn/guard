@@ -9,8 +9,11 @@
 // `zinciri_dogrula` bunu bulur. Ek olarak SQLite tetikleyicileri (trigger) silmeyi ve içerik
 // değiştirmeyi doğrudan engeller. `durum` (yeni/incelendi) bilerek zincirin dışındadır.
 //
+// TEKRAR ANAHTARI: UNIQUE (tur, ip, zaman, aciklama) (7.5; eski anahtarlı dosyalar bir kez, yedekli göç eder,
+// bkz. docs/tasarim-olay-kimligi.md).
+//
 // SINIR: Sondaki kayıtları silen biri zinciri kırmaz (geriye kalan zincir hâlâ tutarlıdır).
-// Bunu yakalamak için son hash'i dışarıda (ör. Telegram, başka bir sunucu) saklamak gerekir.
+// Bunu dış çapa yakalar (capa.rs: son hash veritabanı dışına ve isteğe bağlı Telegram'a; `--dogrula`).
 
 use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
@@ -127,8 +130,9 @@ impl OlayDeposu {
                  zaman       TEXT NOT NULL,
                  aciklama    TEXT NOT NULL,
                  kaydedilme  TEXT NOT NULL DEFAULT (datetime('now')),
-                 -- Aynı log yeniden taranırsa aynı alarm ikinci kez kaydedilmesin.
-                 UNIQUE (tur, ip, zaman)
+                 -- Tekrar anahtarı (7.5): aynı log yeniden taranırsa aynı alarm ikinci kez kaydedilmesin,
+                 -- ama aynı saniyede aynı IP'den gelen FARKLI olaylar ayrı kalsın.
+                 UNIQUE (tur, ip, zaman, aciklama)
              );
              CREATE INDEX IF NOT EXISTS idx_alarmlar_ip ON alarmlar(ip);",
         )?;
@@ -161,6 +165,8 @@ impl OlayDeposu {
             eski_kayitlari_muhurle(&islem)?;
             islem.commit()?;
         }
+        // Şema göçü (7.5): eski tekrar anahtarı (tur, ip, zaman) → (tur, ip, zaman, aciklama).
+        tekrar_anahtari_gocu(&baglanti, &|_| Ok(()))?;
         let depo = OlayDeposu { baglanti };
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.
@@ -347,6 +353,104 @@ fn eski_kayitlari_muhurle(baglanti: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Tabloda 7.5 öncesi tekrar anahtarı (yalnızca `tur, ip, zaman` üzerinde UNIQUE) var mı.
+fn eski_tekrar_anahtari_var(b: &Connection) -> rusqlite::Result<bool> {
+    let mut sorgu =
+        b.prepare("SELECT name FROM pragma_index_list('alarmlar') WHERE \"unique\" = 1 AND origin = 'u'")?;
+    let adlar: Vec<String> = sorgu.query_map([], |s| s.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for ad in adlar {
+        let mut s = b.prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")?;
+        let sutunlar: Vec<String> = s.query_map([&ad], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        if sutunlar == ["tur", "ip", "zaman"] {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Göç öncesi yedeğin yolu: `<ad>.goc-yedek-<zaman>.db` (`*.db` olarak .gitignore kapsamında).
+fn yedek_yolu(db: &Path) -> std::path::PathBuf {
+    let ad = db
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let damga = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut yol = db.with_file_name(format!("{ad}.goc-yedek-{damga}.db"));
+    let mut sira = 2;
+    while yol.exists() {
+        yol = db.with_file_name(format!("{ad}.goc-yedek-{damga}-{sira}.db"));
+        sira += 1;
+    }
+    yol
+}
+
+/// 7.5 göçü: SQLite UNIQUE kısıtını sonradan değiştiremediği için tablo yeniden kurulur.
+/// Sıra: (1) dosyaysa `VACUUM INTO` ile tutarlı yedek, (2) `BEGIN IMMEDIATE` (yazma kilidi; kilit altında
+/// yeniden kontrol, başka süreç göçü bitirmiş olabilir), (3) yeni tabloya `id`, `hash`, `onceki_hash`,
+/// `durum`, `kaydedilme` AYNEN kopyalanır, (4) eski tetikleyiciler + tablo silinir, yeni tablo yeniden
+/// adlandırılır, AUTOINCREMENT sayacı korunur, (5) kayıt sayısı karşılaştırılır, commit. Herhangi bir adım
+/// hata verirse işlem geri alınır (eski tablo olduğu gibi kalır). Tetikleyiciler `hazirla`'da yeniden kurulur.
+/// `ara`: adımlar arasında çağrılır (testte göçü yarıda kesmek için; üretimde hep `Ok`).
+fn tekrar_anahtari_gocu(b: &Connection, ara: &dyn Fn(&str) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+    if !eski_tekrar_anahtari_var(b)? {
+        return Ok(());
+    }
+    if let Some(yol) = b.path().filter(|p| !p.is_empty()) {
+        let yedek = yedek_yolu(Path::new(yol));
+        b.execute("VACUUM INTO ?1", [yedek.to_string_lossy()])?;
+    }
+    ara("yedek_alindi")?;
+    let islem = rusqlite::Transaction::new_unchecked(b, rusqlite::TransactionBehavior::Immediate)?;
+    if !eski_tekrar_anahtari_var(&islem)? {
+        return islem.commit();
+    }
+    let sayac: Option<i64> = islem
+        .query_row("SELECT seq FROM sqlite_sequence WHERE name = 'alarmlar'", [], |s| {
+            s.get(0)
+        })
+        .optional()?;
+    let once: i64 = islem.query_row("SELECT COUNT(*) FROM alarmlar", [], |s| s.get(0))?;
+    islem.execute_batch(
+        "CREATE TABLE alarmlar_goc (
+             id          INTEGER PRIMARY KEY AUTOINCREMENT,
+             tur         TEXT NOT NULL,
+             ip          TEXT NOT NULL,
+             zaman       TEXT NOT NULL,
+             aciklama    TEXT NOT NULL,
+             kaydedilme  TEXT NOT NULL DEFAULT (datetime('now')),
+             durum       TEXT NOT NULL DEFAULT 'yeni',
+             onceki_hash TEXT,
+             hash        TEXT,
+             UNIQUE (tur, ip, zaman, aciklama)
+         );
+         INSERT INTO alarmlar_goc (id, tur, ip, zaman, aciklama, kaydedilme, durum, onceki_hash, hash)
+         SELECT id, tur, ip, zaman, aciklama, kaydedilme, durum, onceki_hash, hash FROM alarmlar ORDER BY id;",
+    )?;
+    ara("kopyalandi")?;
+    islem.execute_batch(
+        "DROP TRIGGER IF EXISTS alarmlar_silinemez;
+         DROP TRIGGER IF EXISTS alarmlar_degistirilemez;
+         DROP TABLE alarmlar;",
+    )?;
+    ara("eski_tablo_silindi")?;
+    islem.execute_batch(
+        "ALTER TABLE alarmlar_goc RENAME TO alarmlar;
+         CREATE INDEX IF NOT EXISTS idx_alarmlar_ip ON alarmlar(ip);",
+    )?;
+    if let Some(sayac) = sayac {
+        islem.execute(
+            "UPDATE sqlite_sequence SET seq = max(seq, ?1) WHERE name = 'alarmlar'",
+            [sayac],
+        )?;
+    }
+    let sonra: i64 = islem.query_row("SELECT COUNT(*) FROM alarmlar", [], |s| s.get(0))?;
+    if sonra != once {
+        // Olmaması gerekir (aynı satırlar kopyalandı); olursa işlem geri alınır.
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    islem.commit()
+}
+
 /// Depo aynı zamanda bir alarm kanalı: alarmlar konsola yazılırken buraya da kaydedilir.
 impl AlarmKanali for OlayDeposu {
     fn ad(&self) -> &'static str {
@@ -389,10 +493,180 @@ mod testler {
 
     #[test]
     fn ayni_alarm_iki_kez_kaydedilmez() {
+        // Aynı log yeniden taranınca aynı alarm (aynı içerik) ikinci kez yazılmaz.
         let depo = OlayDeposu::bellekte().unwrap();
-        depo.kaydet(&alarm("ilk tarama")).unwrap();
-        depo.kaydet(&alarm("ikinci tarama")).unwrap();
+        depo.kaydet(&alarm("aynı olay")).unwrap();
+        depo.kaydet(&alarm("aynı olay")).unwrap();
         assert_eq!(depo.alarm_sayisi().unwrap(), 1);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+    }
+
+    #[test]
+    fn ayni_saniyede_farkli_olaylar_ayri_kaydedilir() {
+        // Aynı IP, aynı saniye, aynı tür ama farklı olay: ikisi de denetim kaydında kalmalı (delil kaybı yok).
+        let depo = OlayDeposu::bellekte().unwrap();
+        depo.kaydet(&alarm("script etiketi | GET /a?q=***")).unwrap();
+        depo.kaydet(&alarm("iframe etiketi | GET /b?q=***")).unwrap();
+        assert_eq!(depo.alarm_sayisi().unwrap(), 2);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+    }
+
+    /// 7.5 öncesi şema (UNIQUE (tur, ip, zaman)), sütunları ve tetikleyicileri tam, zinciri geçerli 3 kayıt.
+    fn eski_anahtarli_db(yol: &Path) {
+        let b = Connection::open(yol).unwrap();
+        b.execute_batch(
+            "CREATE TABLE alarmlar (id INTEGER PRIMARY KEY AUTOINCREMENT, tur TEXT NOT NULL,
+               ip TEXT NOT NULL, zaman TEXT NOT NULL, aciklama TEXT NOT NULL,
+               kaydedilme TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE (tur, ip, zaman));
+             CREATE INDEX idx_alarmlar_ip ON alarmlar(ip);
+             ALTER TABLE alarmlar ADD COLUMN durum TEXT NOT NULL DEFAULT 'yeni';
+             ALTER TABLE alarmlar ADD COLUMN onceki_hash TEXT;
+             ALTER TABLE alarmlar ADD COLUMN hash TEXT;",
+        )
+        .unwrap();
+        let mut onceki = baslangic_hash();
+        for i in 1..=3 {
+            let zaman = format!("2026-11-27T06:11:4{i}+03:00");
+            let aciklama = format!("eski kayıt {i}");
+            let hash = kayit_hash(&onceki, "xss", "192.0.2.4", &zaman, &aciklama);
+            b.execute(
+                "INSERT INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash) VALUES ('xss', '192.0.2.4', ?1, ?2, ?3, ?4)",
+                params![zaman, aciklama, onceki, hash],
+            )
+            .unwrap();
+            onceki = hash;
+        }
+        b.execute("UPDATE alarmlar SET durum = 'incelendi' WHERE id = 2", [])
+            .unwrap();
+        b.execute_batch(
+            "CREATE TRIGGER alarmlar_silinemez BEFORE DELETE ON alarmlar
+             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarmlar silinemez'); END;
+             CREATE TRIGGER alarmlar_degistirilemez
+             BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash ON alarmlar
+             WHEN OLD.hash IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;",
+        )
+        .unwrap();
+    }
+
+    fn gecici_db(ad: &str) -> std::path::PathBuf {
+        let dizin = std::env::temp_dir().join(format!("pg-goc-{}-{ad}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        dizin.join("olaylar.db")
+    }
+
+    /// (id, tur, ip, zaman, aciklama, kaydedilme, durum, onceki_hash, hash): göç öncesi ve sonrası karşılaştırma.
+    fn butun_kayitlar(b: &Connection) -> Vec<Vec<Option<String>>> {
+        let mut s = b
+            .prepare(
+                "SELECT CAST(id AS TEXT), tur, ip, zaman, aciklama, kaydedilme, durum, onceki_hash, hash
+                   FROM alarmlar ORDER BY id",
+            )
+            .unwrap();
+        s.query_map([], |r| (0..9).map(|i| r.get(i)).collect())
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn sema(b: &Connection) -> Vec<String> {
+        let mut s = b
+            .prepare("SELECT type || ' ' || name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY 1")
+            .unwrap();
+        s.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn eski_anahtarli_db_guvenli_goc_eder() {
+        let yol = gecici_db("goc");
+        eski_anahtarli_db(&yol);
+        let once = butun_kayitlar(&Connection::open(&yol).unwrap());
+        let once_son = OlayDeposu::salt_okunur_ac(&yol).unwrap().son_kayit().unwrap();
+
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        assert_eq!(
+            butun_kayitlar(&depo.baglanti),
+            once,
+            "kayıtlar, hash'ler ve durumlar korunmalı"
+        );
+        assert_eq!(depo.son_kayit().unwrap(), once_son);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        // Tetikleyiciler yerinde.
+        assert!(depo.baglanti.execute("DELETE FROM alarmlar WHERE id = 1", []).is_err());
+        assert!(depo
+            .baglanti
+            .execute("UPDATE alarmlar SET aciklama = 'x' WHERE id = 1", [])
+            .is_err());
+        // Yeni anahtar: aynı saniye/IP/tür, farklı açıklama artık kaydedilir; zincir devam eder.
+        depo.kaydet(&Alarm {
+            tur: "xss",
+            ip: String::from("192.0.2.4"),
+            zaman: DateTime::parse_from_rfc3339("2026-11-27T06:11:41+03:00").unwrap(),
+            aciklama: String::from("aynı saniyede başka olay"),
+            kanit: Vec::new(),
+        })
+        .unwrap();
+        assert_eq!(depo.alarm_sayisi().unwrap(), 4);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        // Göç öncesi yedek alındı ve eski şemayı taşıyor.
+        let yedekler: Vec<_> = std::fs::read_dir(yol.parent().unwrap())
+            .unwrap()
+            .filter_map(|g| g.ok().map(|g| g.file_name().to_string_lossy().into_owned()))
+            .filter(|ad| ad.contains("goc-yedek"))
+            .collect();
+        assert_eq!(yedekler.len(), 1, "{yedekler:?}");
+        let yedek = Connection::open(yol.parent().unwrap().join(&yedekler[0])).unwrap();
+        assert_eq!(butun_kayitlar(&yedek), once);
+        // İkinci açılış göç etmez, yeni yedek almaz.
+        drop(depo);
+        drop(OlayDeposu::ac(&yol).unwrap());
+        let yedek_sayisi = std::fs::read_dir(yol.parent().unwrap())
+            .unwrap()
+            .filter(|g| {
+                g.as_ref()
+                    .is_ok_and(|g| g.file_name().to_string_lossy().contains("goc-yedek"))
+            })
+            .count();
+        assert_eq!(yedek_sayisi, 1);
+        // `--dogrula` (salt-okunur) göç edilmiş dosyada SAĞLAM.
+        let capa = yol.with_extension("capa");
+        let mut cikti = Vec::new();
+        assert_eq!(crate::denetim::dogrula_komutu(&yol, &capa, &mut cikti), 0);
+        assert!(String::from_utf8_lossy(&cikti).contains("SAĞLAM: 4 kayıt"));
+        let _ = std::fs::remove_dir_all(yol.parent().unwrap());
+    }
+
+    #[test]
+    fn yarida_kesilen_goc_eski_dbyi_bozmaz() {
+        let yol = gecici_db("kesik");
+        eski_anahtarli_db(&yol);
+        let b = Connection::open(&yol).unwrap();
+        let once_kayit = butun_kayitlar(&b);
+        let once_sema = sema(&b);
+        // Eski tablo silindikten SONRA hata: işlem geri alınmalı.
+        let sonuc = tekrar_anahtari_gocu(&b, &|adim| {
+            if adim == "eski_tablo_silindi" {
+                Err(rusqlite::Error::InvalidQuery)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(sonuc.is_err());
+        drop(b);
+        let b = Connection::open(&yol).unwrap();
+        assert_eq!(butun_kayitlar(&b), once_kayit);
+        assert_eq!(sema(&b), once_sema);
+        drop(b);
+        // Sonraki normal açılış göçü tamamlar.
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        assert_eq!(butun_kayitlar(&depo.baglanti), once_kayit);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        drop(depo);
+        let _ = std::fs::remove_dir_all(yol.parent().unwrap());
     }
 
     #[test]

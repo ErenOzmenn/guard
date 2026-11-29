@@ -449,3 +449,22 @@ Kararlar:
 Kabul: 2 yeni test (eşzamanlı üç bölüm: eski ölçüde üçü de fark edildi, yeni ölçüde yalnızca başlangıcı en yakın
 tür uyumlu bölüm; tür uyumsuz tek kaynaklı alarm yalnızca "fark edildi"). Önce derlenmiyordu (alanlar yoktu).
 5 tohum yeniden koşturuldu (olcumler.md "Faz 7.4"); ilk 10 CSV sütunu birebir aynı.
+
+### 7.5 Alarm tekrar anahtarı olay içeriğine bağlı
+Plan: `UNIQUE (tur, ip, zaman)` → `UNIQUE (tur, ip, zaman, aciklama)`; eski dosyalar için yedekli, tek işlemli göç.
+Tasarım ve gerekçe: `docs/tasarim-olay-kimligi.md`.
+Kararlar:
+- Anahtar olarak açıklama seçildi (kaynak olay kimliği alarm yapısında yok; dağıtık alarmın tek kaynak satırı yok).
+  Hash'e giren alanlar değişmedi.
+- Göç yalnızca yazılabilir açılışta (`OlayDeposu::ac`); `--dogrula`/`--capa-yaz` salt-okunur kalır ve eski
+  anahtarlı dosyayı da doğrular (7.1 ile uyumlu: göç gerektiren tek durum eksik sütun).
+- Yedek `VACUUM INTO` ile `<ad>.goc-yedek-<zaman>.db`; silinmez. Göç `BEGIN IMMEDIATE` + kilit altında yeniden
+  kontrol (servis ve panel aynı dosyayı açıyor).
+- Testte göçü yarıda kesmek için adımlar arasında çağrılan bir kanca (`ara`); üretimde her zaman `Ok`.
+- İlk denemede yeni tablo tanımında UNIQUE kısıtı sütunlardan önce yazılmıştı (SQLite sözdizimi hatası); testler
+  yakaladı, düzeltildi.
+- Kullanıcının gerçek `olaylar.db`'sine dokunulmadı; servis bir sonraki açılışta onu göç ettirecek (yanında yedek
+  oluşur). Bu, faz raporunda belirtildi.
+Kabul: 4 test (farklı olay iki kayıt; aynı alarm tek kayıt; göç: satırlar/hash'ler/`son_hash`/durum aynı,
+tetikleyiciler çalışıyor, `--dogrula` SAĞLAM, yedek doğru, ikinci açılışta göç/yedek yok; yarıda kesilen göç
+eski dosyayı ve şemayı değiştirmiyor, sonraki açılış tamamlıyor). Değişiklikten önce üçü kırmızıydı.
