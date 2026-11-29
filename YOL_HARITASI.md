@@ -41,7 +41,7 @@
 - [x] **Faz 4 Mimari:** 4.1 ortak olay tipi, 4.2 TLS denetçisi, 4.3 hash çapası, 4.4 kurallar veri olarak
 - [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), 5.3 korelasyon, 5.4 Sigma alt kümesi
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
-- [ ] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7C tamam, 7D sürüyor)
+- [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
 
 Hızlı yol (kullanıcı isterse): 0.1'den sonra doğrudan 1.1 ve 1.2'ye geçilebilir.
 

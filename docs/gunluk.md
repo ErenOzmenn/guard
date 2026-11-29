@@ -672,3 +672,22 @@ Yapılanlar:
   ilerleme tablosuna Faz 7 bağlantısı.
 Kabul: `grep` ile eski ifadeler (Telegram "ileride", 175 test, 90/100, 40/50 yakalama iddiası) yalnızca bilinçli
 "düzeltildi" açıklamalarında kalıyor; bellek iddiası koddaki sınırlarla tek tek karşılaştırıldı.
+
+### 7.17 Demo site düzeltmeleri (ayrı depo `../portfoy-demo`, commit 2bdc5fe)
+Önce doğrulandı: demo'da `cargo fmt --check` farklı, `clippy -D warnings` tek hata (`erisim_logu.rs:92` elle aralık
+kontrolü); oturum sorgusunda süre denetimi yok; şifre değişimi iki ayrı yazım ve DİĞER oturumları KAPATMIYORDU
+(ne `db::sifre_guncelle` ne çağıran `sayfalar::sifre_degistir` oturumlara dokunuyordu).
+Kararlar:
+- Oturum TTL 12 saat (şema değişmedi: `olusturulma` ISO 8601 UTC metni, aynı biçimle karşılaştırılıyor). Süresi
+  dolan oturum sorguda yok sayılıp siliniyor; girişte süresi dolanlar toplu temizleniyor.
+- Şifre değişimi tek işlem: şifre güncelleme + `sifre_degisiklikleri` kaydı + kullanıcının BU oturum dışındaki
+  oturumlarının silinmesi (guard paneliyle aynı ilke). Olay yazılamazsa hepsi geri alınıyor.
+- Clippy önerisi (`!(0x20..0x7f).contains(&b)`, aynı mantık), `cargo fmt` (yalnızca biçim), README güvenlik listesi.
+- Sözleşme korundu: tablo/sütun adları ve log biçimi (oturum özeti alanı) değişmedi.
+Kabul: demo'da fmt, clippy -D warnings, test yeşil (9 → 12 test). Önce kırmızı: süresi dolmuş oturum kabul
+ediliyordu (şifre testleri yeni imza nedeniyle derleme düzeyinde kırmızıydı). Testler: süresi dolmuş oturum reddedilip
+siliniyor; şifre değişiminde diğer oturum kapanıyor, bu oturum kalıyor, olay kaydı 1; olay yazımı tetikleyiciyle
+zorla bozulunca şifre DEĞİŞMİYOR ve oturumlar da geri alınıyor. Uçtan uca (geçici dizinde ayrı demo örneği, port
+3199, kendi site.db'si): 6 hatalı giriş, iki oturum, A'dan şifre değişimi → B 401, A 200; guard tek seferlik tarama
+12 satırın hepsini ayrıştırdı (0 bozuk), brute force alarmı verdi; `--hesap-acikla ayse` "şifre değiştirildi"
+olayını gördü. Kullanıcının demo `site.db` ve `logs/` dosyalarına dokunulmadı.
