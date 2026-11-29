@@ -42,7 +42,7 @@
 - [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), [x] 5.3 korelasyon, [x] 5.4 Sigma alt kümesi
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 - [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
-- [ ] **Faz 8-14 SOC (plan, onay bekliyor):** şema ve depo, yeni kaynaklar, triage/vaka, arama, tespit mühendisliği, istihbarat, müdahale. Ayrıntı `docs/soc-yol-haritasi.md`
+- [ ] **Faz 8-14 SOC (plan, onay bekliyor):** şema ve depo, yeni kaynaklar, triage/vaka, arama, tespit mühendisliği, istihbarat, müdahale. Ayrıntı `docs/soc-yol-haritasi.md`, sıra ve kararlar `docs/soc-ilerleme-listesi.md`
 
 Hızlı yol (kullanıcı isterse): 0.1'den sonra doğrudan 1.1 ve 1.2'ye geçilebilir.
 
