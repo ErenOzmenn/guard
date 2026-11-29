@@ -18,7 +18,7 @@
 use crate::detectors::injection::guvenli_ozet;
 use crate::detectors::Alarm;
 use crate::olay::{Katman, Kaynak, Olay, OlayDedektoru, SahipliOlay};
-use chrono::{DateTime, FixedOffset, Local, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, Local, TimeDelta, TimeZone, Utc};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -46,9 +46,39 @@ pub struct TlsGozlemi {
     pub ad_uyuyor: bool,
 }
 
+/// Sertifika bitişinin gözlem anına göre durumu (7.14).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BitisDurumu {
+    /// Süresi doldu; ne kadar önce.
+    Doldu(TimeDelta),
+    /// Henüz dolmadı; ne kadar kaldı.
+    Kaldi(TimeDelta),
+}
+
 impl TlsGozlemi {
-    pub fn kalan_gun(&self) -> Option<i64> {
-        self.bitis.map(|b| (b - self.zaman).num_days())
+    /// Karar bitiş ANI ile gözlem anının doğrudan karşılaştırmasıyla verilir (`bitis <= zaman` → doldu). Gün
+    /// sayısı yalnızca gösterimdir: `num_days()` sıfıra doğru kestiği için birkaç saat önce dolan sertifika
+    /// "0 gün" görünüp "doluyor" diye tarif ediliyordu.
+    pub fn bitis_durumu(&self) -> Option<BitisDurumu> {
+        let bitis = self.bitis?;
+        Some(if bitis <= self.zaman {
+            BitisDurumu::Doldu(self.zaman - bitis)
+        } else {
+            BitisDurumu::Kaldi(bitis - self.zaman)
+        })
+    }
+}
+
+/// Süre gösterimi: bir günden azsa saat/dakika, değilse gün.
+fn sure_metni(sure: TimeDelta) -> String {
+    if sure >= TimeDelta::days(1) {
+        format!("{} gün", sure.num_days())
+    } else if sure >= TimeDelta::hours(1) {
+        format!("{} saat", sure.num_hours())
+    } else if sure >= TimeDelta::minutes(1) {
+        format!("{} dakika", sure.num_minutes())
+    } else {
+        String::from("1 dakikadan az")
     }
 }
 
@@ -280,13 +310,14 @@ impl TlsDedektoru {
             b.push(format!("bağlantı/el sıkışma: {h}"));
             return b;
         }
-        match g.kalan_gun() {
-            Some(gun) if gun < 0 => b.push(format!("sertifikanın süresi {} gün önce doldu", -gun)),
-            Some(gun) if gun <= self.uyari_gun => b.push(format!(
-                "sertifika {gun} gün içinde doluyor (uyarı eşiği {} gün)",
+        match g.bitis_durumu() {
+            Some(BitisDurumu::Doldu(once)) => b.push(format!("sertifikanın süresi doldu ({} önce)", sure_metni(once))),
+            Some(BitisDurumu::Kaldi(kalan)) if kalan <= TimeDelta::days(self.uyari_gun) => b.push(format!(
+                "sertifika {} içinde doluyor (uyarı eşiği {} gün)",
+                sure_metni(kalan),
                 self.uyari_gun
             )),
-            Some(_) => {}
+            Some(BitisDurumu::Kaldi(_)) => {}
             None => b.push(String::from("sertifika bitiş tarihi okunamadı")),
         }
         if !g.ad_uyuyor {
@@ -383,11 +414,15 @@ pub fn tls_ozeti(g: &TlsGozlemi) -> Vec<String> {
             g.sifre_takimi.clone().unwrap_or_else(yok)
         ),
         format!(
-            "bitiş: {} (kalan {} gün)",
+            "bitiş: {} ({})",
             g.bitis
                 .map(|b| b.format("%Y-%m-%d %H:%M").to_string())
                 .unwrap_or_else(yok),
-            g.kalan_gun().map(|d| d.to_string()).unwrap_or_else(yok)
+            match g.bitis_durumu() {
+                Some(BitisDurumu::Doldu(once)) => format!("süresi doldu, {} önce", sure_metni(once)),
+                Some(BitisDurumu::Kaldi(kalan)) => format!("kalan {}", sure_metni(kalan)),
+                None => yok(),
+            }
         ),
         format!("konu: {}", guvenli_ozet(&g.konu.clone().unwrap_or_else(yok))),
         format!("yayıncı: {}", guvenli_ozet(&g.yayinci.clone().unwrap_or_else(yok))),
@@ -452,8 +487,10 @@ mod testler {
         assert_eq!(g.hata, None);
         assert_eq!(g.protokol.as_deref(), Some("TLSv1_3"));
         assert!(g.sifre_takimi.is_some());
-        let kalan = g.kalan_gun().unwrap();
-        assert!((88..=90).contains(&kalan), "kalan gün {kalan}");
+        let Some(BitisDurumu::Kaldi(kalan)) = g.bitis_durumu() else {
+            panic!("geçerli sertifika dolmuş görünüyor")
+        };
+        assert!((88..=90).contains(&kalan.num_days()), "kalan {kalan}");
         assert!(g.adlar.contains(&String::from("127.0.0.1")));
         assert!(g.ad_uyuyor);
         assert!(
@@ -505,5 +542,48 @@ mod testler {
         assert!(!ad_uyar("*.ornek.com", "ornek.com"));
         assert!(ad_uyar("WWW.Ornek.com", "www.ornek.com"));
         assert_eq!(hedef_coz("[::1]:8443").unwrap(), (String::from("::1"), 8443));
+    }
+
+    /// Ağsız gözlem: bitiş = gözlem zamanı + `fark`.
+    fn bitisli(fark: chrono::TimeDelta) -> TlsGozlemi {
+        let zaman = DateTime::parse_from_rfc3339("2026-11-29T12:00:00+03:00").unwrap();
+        TlsGozlemi {
+            hedef: String::from("127.0.0.1:443"),
+            zaman,
+            hata: None,
+            protokol: Some(String::from("TLSv1_3")),
+            sifre_takimi: Some(String::from("TLS13_AES_128_GCM_SHA256")),
+            bitis: Some(zaman + fark),
+            konu: None,
+            yayinci: None,
+            adlar: vec![String::from("127.0.0.1")],
+            ad_uyuyor: true,
+        }
+    }
+
+    fn aciklama(fark: chrono::TimeDelta) -> String {
+        TlsDedektoru::new(14)
+            .isle_olay(&Olay::Tls(&bitisli(fark)))
+            .map(|a| a.aciklama)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn bitis_karari_anla_verilir_gun_yalniz_gosterim() {
+        use chrono::TimeDelta;
+        // Birkaç saat önce dolan: "0 gün içinde doluyor" DEĞİL, süresi doldu.
+        let a = aciklama(-TimeDelta::hours(5));
+        assert!(a.contains("süresi doldu") && a.contains("5 saat önce"), "{a}");
+        let a = aciklama(-TimeDelta::days(3));
+        assert!(a.contains("süresi doldu") && a.contains("3 gün önce"), "{a}");
+        // 23 saat kalan: yakında doluyor, dolmuş değil.
+        let a = aciklama(TimeDelta::hours(23));
+        assert!(a.contains("23 saat içinde doluyor") && !a.contains("doldu"), "{a}");
+        // Sınır: bitiş anı = gözlem anı → doldu; 1 sn kala → doluyor.
+        assert!(aciklama(TimeDelta::zero()).contains("süresi doldu"));
+        let a = aciklama(TimeDelta::seconds(1));
+        assert!(a.contains("doluyor") && !a.contains("doldu"), "{a}");
+        // Uyarı eşiği (14 gün) dışında alarm yok.
+        assert_eq!(aciklama(TimeDelta::days(15)), "");
     }
 }

@@ -613,3 +613,16 @@ Kabul: önce kırmızı: Windows'ta eşit ve büyük yeni dosya senaryoları esk
 mevcut yeniden adlandırma testleri geçiyor; (d) normal eklemede yeniden açılmıyor (her satır bir kez). Zamanlamaya
 bağlı testler 4 kez tekrarlandı, kararlı. Linux yolu yerelde denenmedi; aynı testler CI'da (ubuntu) push
 sonrasında koşacak.
+
+### 7.14 TLS bitiş kararı anla verilir
+Plan: `kalan_gun()` `(bitis - zaman).num_days()` sıfıra doğru kesiyordu; birkaç saat önce dolan sertifika "0 gün
+içinde doluyor" diye tarif ediliyordu.
+Kararlar:
+- `bitis_durumu()`: `bitis <= zaman` → `Doldu(ne kadar önce)`, değilse `Kaldi(ne kadar)`. Karar ve uyarı eşiği
+  karşılaştırması `TimeDelta` ile (`kalan <= uyari_gun gün`); `kalan_gun()` kaldırıldı.
+- Gösterim: bir günden azsa saat ya da dakika ("5 saat önce", "23 saat içinde"), değilse gün. Tam sınır anı
+  (bitiş = gözlem) tanımlı: doldu.
+Kabul: önce kırmızı: 5 saat önce dolan sertifika "0 gün içinde doluyor" diyordu. Test (ağsız gözlemle): 5 saat
+önce ve 3 gün önce dolan → "süresi doldu"; 23 saat kalan → "23 saat içinde doluyor", "doldu" değil; sınır anında
+doldu, 1 sn kala doluyor; 15 gün kala alarm yok. Gerçek yerel TLS sunucusuyla mevcut testler (90 gün, 5 gün,
+-3 gün) geçiyor.

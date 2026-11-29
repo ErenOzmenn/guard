@@ -22,7 +22,7 @@
 
 - [x] **7A Doğruluk ve güven:** 7.1 salt-okunur doğrulama, 7.2 tek tespit yolu, 7.3 URL maskeleme, 7.4 ölçüt netleştirme, 7.5 olay kimliği, 7.6 ID eşiği
 - [x] **7B Panel:** 7.7 açık akışlar oturuma bağlı, 7.8 denetim durumu ve arka plan doğrulama, 7.9 kanıtı kalıcı saklama (isteğe bağlı)
-- [ ] **7C Dayanıklılık:** 7.10 sınırlı kuyruklar ve satır sınırı, 7.11 brute force kuyruk sınırı, 7.12 tek seferlik tarama, 7.13 Windows log rotasyonu, 7.14 TLS süre hesabı
+- [x] **7C Dayanıklılık:** 7.10 sınırlı kuyruklar ve satır sınırı, 7.11 brute force kuyruk sınırı, 7.12 tek seferlik tarama, 7.13 Windows log rotasyonu, 7.14 TLS süre hesabı
 - [ ] **7D Yapı ve dokümanlar:** 7.15 çalışma modu enum'u, 7.16 doküman güncellemeleri, 7.17 demo site düzeltmeleri (ayrı depo)
 
 ---
