@@ -54,6 +54,11 @@ pub const SALDIRI_TURLERI: [&str; 6] = [
 /// - stuffing: 150-400 IP, IP başına 1-2 deneme, 30-120 dk, hepsi aynı tarayıcı user-agent'ı
 pub const DAGITIK_TURLER: [&str; 2] = ["spray", "stuffing"];
 
+/// Çok aşamalı saldırı (Faz 5.3 korelasyon ölçümü): tek IP önce hassas yolları tarar, 5-30 dk sonra SQL
+/// enjeksiyonu dener, 5-30 dk sonra giriş formuna kaba kuvvet uygular. Varsayılan üretimde ve "hepsi"de YOK
+/// (önceki ölçüm komutlarının çıktısı değişmesin); `--turler zincir` ile açılır.
+pub const ZINCIR_TURU: &str = "zincir";
+
 #[derive(Debug, Clone)]
 pub struct UretecAyari {
     /// Üretilecek saldırı türleri (SALDIRI_TURLERI ve DAGITIK_TURLER'den).
@@ -472,6 +477,28 @@ fn saldiri_bolumu(r: &mut Rastgele, tur: &'static str, bolum: u32, baslangic: u6
                 let yol = format!("/{}{}", r.sec(&SOZLUK), r.aralik(0, 999));
                 ekle(r, t, "GET", yol, 404, ua);
                 t += r.aralik(100, 1_000);
+            }
+        }
+        "zincir" => {
+            // Keşif: hassas yollar (404).
+            for _ in 0..r.aralik(8, 15) {
+                let yol = String::from(*r.sec(&HASSAS));
+                ekle(r, t, "GET", yol, 404, ua);
+                t += r.aralik(200, 2_000);
+            }
+            // İlk erişim denemesi: SQL enjeksiyonu (yalnızca kurallarımızın tanıdığı ilk beş yük).
+            t += r.aralik(5, 30) * 60_000;
+            for _ in 0..r.aralik(4, 10) {
+                let durum = if r.olasilik(0.3) { 500 } else { 200 };
+                let yol = String::from(*r.sec(&SQLI[..5]));
+                ekle(r, t, "GET", yol, durum, ua);
+                t += r.aralik(1_000, 10_000);
+            }
+            // Kimlik bilgisi: kaba kuvvet.
+            t += r.aralik(5, 30) * 60_000;
+            for _ in 0..r.aralik(15, 40) {
+                ekle(r, t, "POST", String::from("/giris"), 401, ua);
+                t += r.aralik(500, 3_000);
             }
         }
         "spray" => {

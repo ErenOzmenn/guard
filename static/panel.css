@@ -238,3 +238,20 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
   .akis li .metin-acik { grid-column: 1 / -1; }
   .ayar-formu { grid-template-columns: 1fr; }
 }
+
+/* Zincirler (Faz 5.3) */
+.zincir-ust { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.soluk { color: var(--soluk); font-size: 13px; }
+.zincir-liste { display: grid; gap: 12px; }
+.zincir { background: var(--yuzey); border: 1px solid var(--kenar); border-radius: 10px; padding: 14px 16px; box-shadow: var(--golge); }
+.zincir-baslik { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin-bottom: 10px; }
+.zincir-kaynak { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; overflow-wrap: anywhere; }
+.ilerleyen { font-size: 12px; font-weight: 600; color: var(--tehlike); border: 1px solid currentColor; border-radius: 10px; padding: 0 8px; }
+.asama-serit { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-bottom: 10px; }
+.asama { font-size: 12px; text-align: center; padding: 4px 2px; border-radius: 6px; background: var(--zemin); color: var(--soluk); border: 1px dashed var(--kenar); }
+.asama.gorulen { background: var(--vurgu-acik); color: var(--vurgu); border: 1px solid var(--vurgu); font-weight: 600; }
+.adimlar { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--kenar); display: grid; gap: 4px; }
+.adimlar li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; position: relative; }
+.adimlar li::before { content: ""; position: absolute; left: -19px; width: 8px; height: 8px; border-radius: 50%; background: var(--vurgu); }
+.adim-asama { color: var(--soluk); }
+@media (max-width: 600px) { .asama-serit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

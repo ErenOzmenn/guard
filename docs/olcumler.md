@@ -226,3 +226,38 @@ matris) 7.2 çıktısıyla aynı; `kiyas.csv`'nin ilk 10 sütunu öncekiyle bire
 - `dagitik_giris` tür uyumlu precision her tohumda 1.000 (her dağıtık alarm tür uyumlu bir kampanyaya eşlendi).
 - Rakam düştüğü için README, kiyas.md (+ kiyas.svg), tespit-katalogu.md ve ozgecmis-maddesi.md düzeltildi
   (90/100 → 88/100, spray 40/50 → 38/50, spray gecikmesi 17-27 → 17-25 dk).
+
+## Faz 5.3: korelasyon (5 tohum, 2026-11-29)
+
+Yeni veri: Faz 1 türlerine (`hepsi`) ek olarak `zincir` bölümleri (tek IP: tarama → 5-30 dk → SQLi → 5-30 dk →
+kaba kuvvet; tanım [tasarim-korelasyon.md](tasarim-korelasyon.md)). Release ikilisi, varsayılan ayar, Ryzen 5 7500F.
+
+```powershell
+foreach ($t in 42,7,2026,11,99) {
+  target\release\loggen.exe --satir 1000000 --tohum $t --turler brute_force,sql_injection,xss,tarama,cok_404,saldiri_araci,spray,stuffing,zincir --cikti uretilen\f53-$t\access.log
+  target\release\portfoy-guard.exe --degerlendir uretilen\f53-$t\access.log uretilen\f53-$t\etiketler.csv --ayarlar uretilen\yok.json
+}
+```
+
+| Tohum | Zincir bölümü | Yakalanan | Zincir | Saf zincir | Normal satır alarmlı | İki+ bölümlü | İlerleyen |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 42 | 50 | 50 | 50 | 49 | 0 | 1 | 50 |
+| 7 | 50 | 50 | 51 | 47 | 0 | 4 | 51 |
+| 2026 | 50 | 50 | 51 | 50 | 0 | 1 | 51 |
+| 11 | 50 | 50 | 50 | 50 | 0 | 0 | 50 |
+| 99 | 50 | 50 | 50 | 49 | 0 | 1 | 50 |
+| **Toplam** | **250** | **250** | **252** | **245** | **0** | **7** | **252** |
+
+- Saf olmayan 7 zincirin hepsi iki saldırı bölümünün aynı IP'yi paylaşmasından: üreteç 370 bölümü 254 adrese
+  (`203.0.113.1-254`) dağıtıyor, aynı IP'yi 60 dk içinde iki farklı saldırı kullanınca tek zincir oluşuyor. Gerçekte
+  paylaşılan IP (NAT) aynı etkiyi yapar.
+- Normal satırın tetiklediği alarm (ör. `zor:arama` SQLi yanlış pozitifleri) hiçbir zincire girmedi: o kaynaklar
+  ikinci bir aşama üretmiyor.
+- Yakalama döngüsel: zincir bölümü, dedektörlerin zaten 50/50 yakaladığı üç türden kuruldu. Ölçülen şey
+  dedektörler değil, bağlamanın doğru bölümü bir arada tutup başkalarını karıştırmaması.
+- Zincirsiz Faz 1 verisinde (`uretilen\f1-<tohum>`, 320 bölüm) 5 tohumda toplam 2 zincir oluştu; ikisi de iki
+  saldırının aynı IP'yi paylaşması (normal satır alarmlı 0).
+- Değerlendirme çıktısının önceki bölümleri değişmedi: f6b26bd ikilisiyle (geçici worktree) Faz 1 verisinde 5
+  tohumun çıktıları, yeni çıktının ilk satırlarıyla birebir aynı; yalnızca sona 9 satırlık "Korelasyon" bölümü
+  eklendi. `zincir` bölümündeki tarama/SQLi/kaba kuvvet alarmları tür uyumlu sayılır (yalnızca `zincir`
+  kullanıldığında etkili).

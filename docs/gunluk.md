@@ -704,3 +704,25 @@ Kararlar:
 - IP SAYISI (brute force ve tarama) hâlâ sayıca sınırsız; README ve tehdit modeli buna göre güncellendi.
 Kabul: önce kırmızı: tek IP'den 1 milyon 404'te kuyruk 1 milyona büyüyordu; şimdi ≤ 10 000 ve alarm veriliyor.
 Eşik = sınır kabul, +1 ret; panel.js'de elle sınır yok. 5 tohum değerlendirme çıktısı 7.4 çıktısıyla bayt bayt aynı.
+
+### 2026-11-29 Faz 5.3: korelasyon motoru
+Plan: kaydedilmiş alarmları kaynağa göre aşama zincirlerine bağlayan saf bir modül; panel sekmesi, CLI komutu ve
+değerlendirme raporunda ölçüm. Tasarım `docs/tasarim-korelasyon.md`.
+Kararlar:
+- Olay değil **alarm** bağlanır, **sorgu anında**: dedektörlere ve hash zincirine dokunulmaz, kural değişince
+  geçmiş yeniden yorumlanır. Anahtar `ip_anahtari` (IPv6 /64); "dağıtık" gibi IP olmayan kaynak girmez.
+- Zincir: ardışık alarmlar arası ≤ 60 dk, en az 2 farklı aşama. Sabit (ayar değil), ölçüm bu değerle.
+- Aşamalar ve yaklaşık ATT&CK taktikleri (TA0043, TA0001, TA0006, TA0040); `oturum_ele_gecirme` kimlik bilgisi,
+  `id_tarama` ve `hesap_riski` etki. TLS alarmları zincire girmez.
+- Hesap üzerinden bağlama YAPILMADI: alarmda hesap alanı yok, maskeli açıklamayı ayrıştırmak kırılgan. Sınır
+  olarak belgelendi.
+- Sınırlar: son 5000 alarm, zincir başına 50 adım (gerisi sayılır). Panel ucu `spawn_blocking` içinde, DB
+  salt-okunur; `--korelasyon` da salt-okunur (dosya yoksa oluşturmaz, çıkış 1).
+- Ölçüm için üreteçte isteğe bağlı `zincir` bölümü (varsayılan ve "hepsi" dışında, eski çıktılar değişmesin).
+Kabul: önce kırmızı (motor boş dönerken 5 test, değerlendirme alanı yokken derleme hatası, panel ucu yokken 404).
+Testler: ilerleyen zincir, tek aşama zincir değil, 60/90 dk sınırı, /64 birleşme, IP olmayan kaynak, karışık sıra
+ve sıralama, adım sınırı, DB'den son N + bozuk zaman sayımı, panel 401/200 JSON, CLI uçtan uca (DB baytları
+değişmiyor), üreteç bölümü, değerlendirme (saf / normal alarmlı). 5 tohum: 250/250, saf 245/252 (7'si IP paylaşımı).
+Panel geçici dizinde (port 8093, kendi DB'si) karanlık/aydınlık ve telefon genişliğinde gözle kontrol edildi.
+Yan bulgu: BOM'lu `ayarlar.json` ("expected value at line 1 column 1") okunamıyor; PowerShell 5.1
+`Set-Content -Encoding utf8` BOM yazar. Düzeltilmedi, not edildi.

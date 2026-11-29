@@ -16,6 +16,7 @@
     <nav class="sekmeler" role="tablist">
       <button class="sekme etkin" data-sekme="genel" role="tab">Genel</button>
       <button class="sekme" data-sekme="alarmlar" role="tab">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></button>
+      <button class="sekme" data-sekme="zincirler" role="tab">Zincirler</button>
       <button class="sekme" data-sekme="ayarlar" role="tab">Ayarlar</button>
     </nav>
     <div id="baglanti" class="baglanti" title="Canlı bağlantı durumu">
@@ -95,6 +96,19 @@
         </table>
       </div>
       <p id="alarm-bos" class="bos gizli">Bu filtreye uyan alarm yok.</p>
+    </section>
+
+    <!-- ZİNCİRLER (Faz 5.3) -->
+    <section id="zincirler" class="bolum">
+      <p class="aciklama">Aynı kaynağın (IP; IPv6'da /64) en az iki farklı aşamaya yayılan alarmları, aralarında
+        <span id="zincir-bosluk">60</span> dakikadan uzun sessizlik yoksa tek zincirde gösterilir:
+        keşif → ilk erişim → kimlik bilgisi erişimi → etki. Zincir yeni alarm üretmez; bir öncelik ipucudur.</p>
+      <div class="zincir-ust">
+        <span id="zincir-ozet" class="soluk"></span>
+        <button id="zincir-yenile" class="kucuk" type="button">Yenile</button>
+      </div>
+      <div id="zincir-liste" class="zincir-liste"></div>
+      <p id="zincir-bos" class="bos gizli">Çok aşamalı zincir yok.</p>
     </section>
 
     <!-- AYARLAR -->

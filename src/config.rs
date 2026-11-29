@@ -12,6 +12,7 @@
 //   --site-db YOL  Sitenin veritabanı (ayarlar dosyasındakinin yerine geçer).
 //   --dogrula      Alarm veritabanının hash zincirini ve çapalarını doğrula ve çık (bozuksa çıkış kodu 1).
 //   --capa-yaz     Zincirin şu anki halini çapa dosyasına ekle ve çık.
+//   --korelasyon   Olay veritabanındaki alarmlardan saldırı zincirlerini yaz (salt-okunur) ve çık.
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
@@ -50,6 +51,8 @@ pub enum Komut {
     Acikla(String),
     HesapAcikla(String),
     TlsDenetle(String),
+    /// `--korelasyon`: olay veritabanındaki alarmlardan saldırı zincirleri (5.3), salt-okunur.
+    Korelasyon,
 }
 
 impl Komut {
@@ -68,6 +71,7 @@ impl Komut {
             Komut::Acikla(_) => "--acikla",
             Komut::HesapAcikla(_) => "--hesap-acikla",
             Komut::TlsDenetle(_) => "--tls-denetle",
+            Komut::Korelasyon => "--korelasyon",
         }
     }
 
@@ -88,7 +92,7 @@ impl Komut {
     fn izinli(&self) -> (bool, bool, bool) {
         match self {
             Komut::TekSeferlik | Komut::Servis { .. } => (true, true, true),
-            Komut::Dogrula | Komut::CapaYaz => (false, true, false),
+            Komut::Dogrula | Komut::CapaYaz | Komut::Korelasyon => (false, true, false),
             Komut::HesapAcikla(_) => (false, false, true),
             Komut::SifreSifirla
             | Komut::Benchmark(_)
@@ -130,6 +134,7 @@ impl Argumanlar {
                 "--bastan" => bastan = true,
                 "--dogrula" => komutlar.push(Komut::Dogrula),
                 "--capa-yaz" => komutlar.push(Komut::CapaYaz),
+                "--korelasyon" => komutlar.push(Komut::Korelasyon),
                 "--panel-sifresi-sifirla" => komutlar.push(Komut::SifreSifirla),
                 "--db" => db_yolu = Some(PathBuf::from(d("--db")?)),
                 "--site-db" => site_db = Some(PathBuf::from(d("--site-db")?)),
@@ -296,6 +301,7 @@ mod testler {
             ),
             (&["--dogrula", "--db", "x.db", "--ayarlar", "a.json"], Komut::Dogrula),
             (&["--capa-yaz", "--db", "x.db"], Komut::CapaYaz),
+            (&["--korelasyon", "--db", "x.db"], Komut::Korelasyon),
             (&["--panel-sifresi-sifirla", "--ayarlar", "a.json"], Komut::SifreSifirla),
             (
                 &["--benchmark", "a.log", "--ayarlar", "a.json"],
@@ -357,6 +363,8 @@ mod testler {
             &["--dogrula", "--takip"],
             &["--dogrula", "--capa-yaz"],
             &["--capa-yaz", "--panel"],
+            &["--korelasyon", "--dogrula"],
+            &["--korelasyon", "--site-db", "s.db"],
             &["--panel-sifresi-sifirla", "--takip"],
             &["--panel-sifresi-sifirla", "--dogrula"],
             &["--dogrula", "a.log"],

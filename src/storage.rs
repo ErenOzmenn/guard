@@ -17,6 +17,8 @@
 
 use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
+use crate::korelasyon::ZincirGirdisi;
+use chrono::DateTime;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -363,6 +365,39 @@ impl OlayDeposu {
         self.baglanti
             .query_row("SELECT COUNT(*) FROM alarmlar", [], |satir| satir.get(0))
     }
+
+    /// Korelasyon girdisi (5.3): en yeni `limit` alarm, eskiden yeniye. Zamanı okunamayan (elle
+    /// kurcalanmış) kayıt atlanır ve ikinci değerde sayılır; liste düşmez.
+    pub fn zincir_girdileri(&self, limit: i64) -> rusqlite::Result<(Vec<ZincirGirdisi>, usize)> {
+        let mut sorgu = self.baglanti.prepare(
+            "SELECT id, tur, ip, zaman FROM
+               (SELECT id, tur, ip, zaman FROM alarmlar ORDER BY id DESC LIMIT ?1)
+              ORDER BY id",
+        )?;
+        let satirlar = sorgu.query_map(params![limit], |s| {
+            Ok((
+                s.get::<_, i64>(0)?,
+                s.get::<_, String>(1)?,
+                s.get::<_, String>(2)?,
+                s.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut girdiler = Vec::new();
+        let mut okunamayan = 0;
+        for satir in satirlar {
+            let (id, tur, ip, zaman) = satir?;
+            match DateTime::parse_from_rfc3339(&zaman) {
+                Ok(zaman) => girdiler.push(ZincirGirdisi {
+                    id: Some(id),
+                    tur,
+                    ip,
+                    zaman,
+                }),
+                Err(_) => okunamayan += 1,
+            }
+        }
+        Ok((girdiler, okunamayan))
+    }
 }
 
 /// Hash'i olmayan (zincirden önceki sürümde yazılmış) kayıtları sırayla zincire ekler.
@@ -522,6 +557,34 @@ mod testler {
         depo.kaydet(&alarm_zamanli("test 2", "2026-11-27T06:11:41+03:00"))
             .unwrap();
         assert_eq!(depo.alarm_sayisi().unwrap(), 2);
+    }
+
+    #[test]
+    fn zincir_girdileri_en_yeni_n_eskiden_yeniye_bozuk_zaman_sayilir() {
+        let depo = OlayDeposu::bellekte().unwrap();
+        for (i, zaman) in [
+            "2026-11-27T06:00:00+03:00",
+            "2026-11-27T06:01:00+03:00",
+            "2026-11-27T06:02:00+03:00",
+        ]
+        .iter()
+        .enumerate()
+        {
+            depo.kaydet(&alarm_zamanli(&format!("a{i}"), zaman)).unwrap();
+        }
+        depo.baglanti
+            .execute(
+                "INSERT INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash)
+                 VALUES ('tarama', '203.0.113.1', 'bozuk', 'x', 'o', 'h')",
+                [],
+            )
+            .unwrap();
+        let (girdiler, okunamayan) = depo.zincir_girdileri(3).unwrap();
+        assert_eq!(okunamayan, 1);
+        let idler: Vec<Option<i64>> = girdiler.iter().map(|g| g.id).collect();
+        assert_eq!(idler, vec![Some(2), Some(3)]);
+        assert_eq!(girdiler[0].ip, "198.51.100.77");
+        assert_eq!(girdiler[0].tur, "sql_injection");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //!   --cikti      log dosyası (varsayılan uretilen/access.log)
 //!   --etiketler  etiket dosyası (varsayılan: log dosyasının yanında etiketler.csv)
 //!   --turler     saldırı türleri: virgüllü liste, "varsayilan" (6 tür) ya da "hepsi" (+ spray, stuffing)
+//!                "zincir" (Faz 5.3, çok aşamalı tek IP) yalnızca adıyla seçilir, "hepsi"ye dahil değil
 //!   --dagitik-yogunluk  spray/stuffing için 100 000 satırda bölüm sayısı (varsayılan 1)
 //!
 //! etiketler.csv sütunları: satir,etiket,tur,bolum,ip,not
@@ -29,7 +30,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
-use uretec::{uret, UretecAyari, DAGITIK_TURLER, SALDIRI_TURLERI};
+use uretec::{uret, UretecAyari, DAGITIK_TURLER, SALDIRI_TURLERI, ZINCIR_TURU};
 
 fn main() {
     if let Err(hata) = calistir() {
@@ -134,8 +135,14 @@ fn turleri_oku(metin: &str) -> Result<Vec<&'static str>, String> {
         let tur = bilinen
             .iter()
             .copied()
+            .chain(std::iter::once(ZINCIR_TURU))
             .find(|t| *t == ad)
-            .ok_or_else(|| format!("bilinmeyen tür: {ad} (bilinenler: {})", bilinen.join(", ")))?;
+            .ok_or_else(|| {
+                format!(
+                    "bilinmeyen tür: {ad} (bilinenler: {}, {ZINCIR_TURU})",
+                    bilinen.join(", ")
+                )
+            })?;
         if !secilen.contains(&tur) {
             secilen.push(tur);
         }

@@ -342,9 +342,15 @@ struct Bolum {
     uyumlu_alarmlar: BTreeMap<&'static str, DateTime<FixedOffset>>,
 }
 
-/// Alarm türü bölüm türüyle uyumlu mu: aynı ad, ya da dağıtık giriş senaryolarında `dagitik_giris`.
+/// Üretecin çok aşamalı bölüm türü (`uretec::ZINCIR_TURU`; üreteç ana ikilide yalnızca testte derlenir).
+const ZINCIR_BOLUMU: &str = "zincir";
+
+/// Alarm türü bölüm türüyle uyumlu mu: aynı ad, dağıtık giriş senaryolarında `dagitik_giris`, çok aşamalı
+/// `zincir` bölümünde bölümün içerdiği aşamaların türleri.
 fn tur_uyumlu(alarm_turu: &str, bolum_turu: &str) -> bool {
-    alarm_turu == bolum_turu || (alarm_turu == "dagitik_giris" && matches!(bolum_turu, "stuffing" | "spray"))
+    alarm_turu == bolum_turu
+        || (alarm_turu == "dagitik_giris" && matches!(bolum_turu, "stuffing" | "spray"))
+        || (bolum_turu == ZINCIR_BOLUMU && matches!(alarm_turu, "tarama" | "cok_404" | "sql_injection" | "brute_force"))
 }
 
 /// Alarmı üreten kuralın rapordaki etiketi: `dagitik_giris` iki ayrı kuraldan gelir.
@@ -413,6 +419,85 @@ pub struct Degerlendirme {
     pub kampanya: BTreeMap<String, KampanyaSonucu>,
     /// Üretilen bütün alarmlar, üretim sırasıyla (replay ile karşılaştırma ve inceleme için).
     pub alarmlar: Vec<crate::detectors::Alarm>,
+    /// Korelasyon (5.3) ölçüsü.
+    pub korelasyon: KorelasyonSonucu,
+}
+
+/// Korelasyon motorunun üretilen alarmlar üzerindeki sonucu (5.3).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct KorelasyonSonucu {
+    /// `zincir` türünden saldırı bölümü.
+    pub zincir_bolumu: u64,
+    /// En az iki aşaması AYNI korelasyon zincirinde görünen zincir bölümü.
+    pub yakalanan_zincir_bolumu: u64,
+    /// Üretilen korelasyon zinciri.
+    pub zincir: u64,
+    /// Bütün alarmları tek bir saldırı bölümünün satırlarından gelen zincir.
+    pub saf_zincir: u64,
+    pub ilerleyen: u64,
+    /// Saf olmayanların nedeni: normal satırın (ya da dağıtık) alarmını içeren zincir.
+    pub normal_alarmli: u64,
+    /// Saf olmayanların nedeni: iki ya da daha çok saldırı bölümünü karıştıran zincir (ör. paylaşılan IP).
+    pub karisik_bolumlu: u64,
+}
+
+/// Alarmlar (ve her alarmı tetikleyen satırın bölümü; normal satır ve dağıtık alarm 0) üzerinde korelasyon.
+fn korelasyon_olc(
+    alarmlar: &[crate::detectors::Alarm],
+    alarm_bolumleri: &[u32],
+    bolum_turleri: &HashMap<u32, String>,
+) -> KorelasyonSonucu {
+    use crate::korelasyon::{zincirle, ZincirGirdisi, ZINCIR_BOSLUGU_DK};
+    let girdiler: Vec<ZincirGirdisi> = alarmlar
+        .iter()
+        .map(|a| ZincirGirdisi {
+            id: None,
+            tur: a.tur.to_string(),
+            ip: a.ip.clone(),
+            zaman: a.zaman,
+        })
+        .collect();
+    let zincirler = zincirle(&girdiler, chrono::TimeDelta::minutes(ZINCIR_BOSLUGU_DK));
+    let mut k = KorelasyonSonucu {
+        zincir_bolumu: bolum_turleri.values().filter(|t| t.as_str() == ZINCIR_BOLUMU).count() as u64,
+        zincir: zincirler.len() as u64,
+        ..Default::default()
+    };
+    let mut yakalanan: HashSet<u32> = HashSet::new();
+    for z in &zincirler {
+        if z.ilerleyen {
+            k.ilerleyen += 1;
+        }
+        let bolumler: Vec<u32> = z
+            .girdi_sirasi
+            .iter()
+            .map(|i| alarm_bolumleri.get(*i).copied().unwrap_or(0))
+            .collect();
+        if bolumler.first().is_some_and(|b| *b > 0) && bolumler.windows(2).all(|w| w[0] == w[1]) {
+            k.saf_zincir += 1;
+        }
+        if bolumler.contains(&0) {
+            k.normal_alarmli += 1;
+        }
+        let farkli: HashSet<u32> = bolumler.iter().copied().filter(|b| *b > 0).collect();
+        if farkli.len() >= 2 {
+            k.karisik_bolumlu += 1;
+        }
+        // Bölüm başına bu zincirde görülen aşamalar.
+        let mut asamalar: HashMap<u32, HashSet<crate::korelasyon::Asama>> = HashMap::new();
+        for (i, b) in z.girdi_sirasi.iter().zip(&bolumler) {
+            if let Some(a) = girdiler.get(*i).and_then(|g| crate::korelasyon::asama(&g.tur)) {
+                asamalar.entry(*b).or_default().insert(a);
+            }
+        }
+        for (b, a) in asamalar {
+            if a.len() >= 2 && bolum_turleri.get(&b).is_some_and(|t| t == ZINCIR_BOLUMU) {
+                yakalanan.insert(b);
+            }
+        }
+    }
+    k.yakalanan_zincir_bolumu = yakalanan.len() as u64;
+    k
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -452,6 +537,8 @@ pub fn degerlendir_hesapla(
     let mut bolumler: HashMap<u32, Bolum> = HashMap::new();
     let mut yp_ipler: HashMap<&'static str, HashSet<String>> = HashMap::new();
     let mut ertelenen: Vec<(&'static str, DateTime<FixedOffset>)> = Vec::new();
+    // Her alarmı tetikleyen satırın bölümü (normal satır ve dağıtık alarm 0): korelasyon ölçüsü için.
+    let mut alarm_bolumleri: Vec<u32> = Vec::new();
 
     for (satir, etiket) in satirlar.iter().zip(etiketler) {
         d.satir += 1;
@@ -495,6 +582,11 @@ pub fn degerlendir_hesapla(
                 yp_ipler.entry(alarm.tur).or_default().insert(alarm.ip.clone());
                 *d.yp_notlar.entry(etiket.not.clone()).or_insert(0) += 1;
             }
+            alarm_bolumleri.push(if etiket.saldiri && alarm.ip != DAGITIK_IP {
+                etiket.bolum
+            } else {
+                0
+            });
             d.alarmlar.push(alarm);
         }
     }
@@ -592,6 +684,8 @@ pub fn degerlendir_hesapla(
         gecikmeler.sort();
         t.gecikme_ortanca_sn = gecikmeler.get(gecikmeler.len() / 2).copied();
     }
+    let bolum_turleri: HashMap<u32, String> = bolumler.iter().map(|(no, b)| (*no, b.tur.clone())).collect();
+    d.korelasyon = korelasyon_olc(&d.alarmlar, &alarm_bolumleri, &bolum_turleri);
     Ok(d)
 }
 
@@ -724,6 +818,32 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
             println!("| {ad} | {adet} |");
         }
     }
+    let k = &d.korelasyon;
+    println!();
+    println!(
+        "Korelasyon (Faz 5.3; aynı kaynak, en az iki aşama, ardışık alarmlar arası en çok {} dk):",
+        crate::korelasyon::ZINCIR_BOSLUGU_DK
+    );
+    println!();
+    println!(
+        "- Zincir bölümü yakalama: `zincir` bölümlerinden en az iki aşaması aynı korelasyon zincirinde görünenler."
+    );
+    println!("- Saf zincir: bütün alarmları tek bir saldırı bölümünün satırlarından gelen zincir.");
+    println!();
+    println!("| Zincir bölümü | Yakalanan | Oran | Zincir | Saf zincir | Saf oranı | İlerleyen | Normal satır alarmlı | İki+ bölümlü |");
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    println!(
+        "| {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+        k.zincir_bolumu,
+        k.yakalanan_zincir_bolumu,
+        oran(k.yakalanan_zincir_bolumu, k.zincir_bolumu),
+        k.zincir,
+        k.saf_zincir,
+        oran(k.saf_zincir, k.zincir),
+        k.ilerleyen,
+        k.normal_alarmli,
+        k.karisik_bolumlu
+    );
     Ok(())
 }
 
@@ -930,5 +1050,76 @@ mod testler {
     fn satir_sayisi_uyusmazsa_hata() {
         let sonuc = degerlendir_hesapla(&[String::from("x")], &[], &Ayarlar::default());
         assert!(sonuc.is_err());
+    }
+
+    /// Saat:dakika:saniye verilen satır (korelasyon testleri dakikalara yayılır).
+    fn satir_hms(ip: &str, sa: u32, dk: u32, sn: u32, metot: &str, yol: &str, durum: u16) -> String {
+        format!(
+            "{ip} - - [27/Nov/2026:{sa:02}:{dk:02}:{sn:02} +0300] \"{metot} {yol} HTTP/1.1\" {durum} 10 \"-\" \"x\""
+        )
+    }
+
+    /// Zincir bölümü: tarama, 10 dk sonra SQLi, 10 dk sonra kaba kuvvet; tek kaynak.
+    fn zincir_bolumu(ip: &str, sa: u32, bolum: u32, satirlar: &mut Vec<String>, etiketler: &mut Vec<EtiketSatiri>) {
+        let mut ekle = |s: String| {
+            satirlar.push(s);
+            etiketler.push(etiket(true, "zincir", bolum, ""));
+        };
+        ekle(satir_hms(ip, sa, 0, 1, "GET", "/.env", 404));
+        ekle(satir_hms(ip, sa, 0, 2, "GET", "/.git/config", 404));
+        ekle(satir_hms(
+            ip,
+            sa,
+            10,
+            0,
+            "GET",
+            "/islemler?id=1%27%20OR%20%271%27%3D%271",
+            200,
+        ));
+        for sn in 0..30 {
+            ekle(satir_hms(ip, sa, 20, sn, "POST", "/giris", 401));
+        }
+    }
+
+    #[test]
+    fn korelasyon_zincir_bolumunu_yakalar_saf_zinciri_sayar() {
+        let mut satirlar = Vec::new();
+        let mut etiketler = Vec::new();
+        zincir_bolumu("203.0.113.1", 10, 1, &mut satirlar, &mut etiketler);
+        // Bölüm 2: zincir ama yalnızca tarama aşaması alarm alır (SQLi/kaba kuvvet yok): yakalanmaz.
+        satirlar.push(satir_hms("203.0.113.2", 12, 0, 0, "GET", "/.env", 404));
+        etiketler.push(etiket(true, "zincir", 2, ""));
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
+        let k = &d.korelasyon;
+        assert_eq!(k.zincir_bolumu, 2);
+        assert_eq!(k.yakalanan_zincir_bolumu, 1);
+        assert_eq!(k.zincir, 1);
+        assert_eq!(k.saf_zincir, 1);
+        assert_eq!(k.ilerleyen, 1);
+        // Zincir bölümündeki tarama/SQLi/kaba kuvvet alarmları tür uyumlu sayılır.
+        assert_eq!(d.turler["tarama"].tur_uyumlu, d.turler["tarama"].alarm);
+        assert_eq!(d.turler["brute_force"].tur_uyumlu, d.turler["brute_force"].alarm);
+    }
+
+    #[test]
+    fn korelasyon_normal_satir_alarmi_iceren_zincir_saf_degil() {
+        // Aynı IP'den önce normal etiketli (ör. paylaşılan NAT) bir tarama, sonra ayrı bir saldırı bölümü.
+        let ip = "203.0.113.3";
+        let satirlar = vec![
+            satir_hms(ip, 10, 0, 0, "GET", "/.env", 404),
+            satir_hms(ip, 10, 5, 0, "GET", "/islemler?id=1%27%20OR%20%271%27%3D%271", 200),
+        ];
+        let etiketler = vec![etiket(false, "normal", 0, ""), etiket(true, "sql_injection", 1, "")];
+        let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
+        assert_eq!(d.korelasyon.zincir, 1);
+        assert_eq!(d.korelasyon.saf_zincir, 0);
+        assert_eq!(d.korelasyon.normal_alarmli, 1);
+        assert_eq!(d.korelasyon.karisik_bolumlu, 0);
+        assert_eq!(d.korelasyon.zincir_bolumu, 0);
+    }
+
+    #[test]
+    fn zincir_bolum_adi_uretecle_ayni() {
+        assert_eq!(ZINCIR_BOLUMU, crate::uretec::ZINCIR_TURU);
     }
 }

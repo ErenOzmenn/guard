@@ -117,3 +117,62 @@ fn rastgele_aralik_sinirlari() {
     }
     assert_eq!(r.aralik(9, 2), 9);
 }
+
+#[test]
+fn zincir_bolumu_tek_ip_uc_asama_sirali_ve_varsayilanda_yok() {
+    let (varsayilan, _) = hepsi(&kucuk(9));
+    assert!(varsayilan.iter().all(|s| s.etiket.tur != ZINCIR_TURU));
+
+    let ayar = UretecAyari {
+        turler: vec![ZINCIR_TURU],
+        ..kucuk(9)
+    };
+    let (satirlar, ozet) = hepsi(&ayar);
+    assert_eq!(ozet.saldirilar.len(), 1);
+    let parser = Parser::new();
+    let mut bolumler: std::collections::BTreeMap<u32, Vec<crate::parser::LogKaydi>> = Default::default();
+    for s in satirlar.iter().filter(|s| s.etiket.tur == ZINCIR_TURU) {
+        bolumler
+            .entry(s.etiket.bolum)
+            .or_default()
+            .push(parser.parse(&s.metin).unwrap());
+    }
+    assert!(bolumler.len() >= 2);
+    for (b, kayitlar) in &bolumler {
+        assert!(
+            kayitlar.iter().all(|k| k.ip == kayitlar[0].ip),
+            "bölüm {b}: birden çok IP"
+        );
+        // Aşama: 0 tarama (404), 1 SQLi (GET, 404 değil), 2 kaba kuvvet (POST /giris 401).
+        let asama = |k: &crate::parser::LogKaydi| match (k.metot.as_str(), k.durum) {
+            (_, 404) => 0,
+            ("POST", 401) => 2,
+            _ => 1,
+        };
+        let sira: Vec<u8> = kayitlar.iter().map(asama).collect();
+        assert!(sira.windows(2).all(|w| w[0] <= w[1]), "bölüm {b}: aşamalar sırasız");
+        for a in 0..3u8 {
+            assert!(sira.contains(&a), "bölüm {b}: aşama {a} yok");
+        }
+        // Aşamalar arası en az 5 dk.
+        for a in 0..2u8 {
+            let son = kayitlar
+                .iter()
+                .filter(|k| asama(k) == a)
+                .map(|k| k.zaman)
+                .max()
+                .unwrap();
+            let ilk = kayitlar
+                .iter()
+                .filter(|k| asama(k) == a + 1)
+                .map(|k| k.zaman)
+                .min()
+                .unwrap();
+            assert!(
+                (ilk - son).num_minutes() >= 5,
+                "bölüm {b}: aşama {a}->{} arası kısa",
+                a + 1
+            );
+        }
+    }
+}

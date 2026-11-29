@@ -59,3 +59,54 @@ fn dogrula_olmayan_veritabaninda_1() {
     assert!(!d.join("yok.db").exists());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Tek seferlik tarama alarmları geçici veritabanına yazar; `--korelasyon` onları tek saldırı zincirine bağlar
+/// ve veritabanını değiştirmez (salt-okunur).
+#[test]
+fn korelasyon_taramadan_kaba_kuvvete_zinciri_gosterir() {
+    let d = dizin("korelasyon");
+    let ip = "203.0.113.44";
+    let satir = |dk: u32, sn: u32, metot: &str, yol: &str, durum: u16| {
+        format!("{ip} - - [29/Nov/2026:10:{dk:02}:{sn:02} +0300] \"{metot} {yol} HTTP/1.1\" {durum} 10 \"-\" \"curl/8.10.1\"\n")
+    };
+    let mut log = String::new();
+    log += &satir(0, 1, "GET", "/.env", 404);
+    log += &satir(0, 2, "GET", "/.git/config", 404);
+    log += &satir(10, 0, "GET", "/islemler?id=1%27%20OR%20%271%27%3D%271", 200);
+    for sn in 0..40 {
+        log += &satir(30, sn, "POST", "/giris", 401);
+    }
+    // Ayrı bir kaynak yalnızca tarar: zincir değil.
+    log += "198.51.100.9 - - [29/Nov/2026:10:05:00 +0300] \"GET /.env HTTP/1.1\" 404 10 \"-\" \"curl/8.10.1\"\n";
+    std::fs::write(d.join("access.log"), log).unwrap();
+
+    let c = calistir(&d, &["access.log", "--db", "olaylar.db", "--ayarlar", "yok.json"]);
+    assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
+    let once = std::fs::read(d.join("olaylar.db")).unwrap();
+
+    let c = calistir(&d, &["--korelasyon", "--db", "olaylar.db", "--ayarlar", "yok.json"]);
+    let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+    assert_eq!(
+        c.status.code(),
+        Some(0),
+        "{cikti}{}",
+        String::from_utf8_lossy(&c.stderr)
+    );
+    assert!(cikti.contains("1 zincir"), "{cikti}");
+    assert!(cikti.contains(ip), "{cikti}");
+    assert!(
+        cikti.contains("keşif → ilk erişim → kimlik bilgisi erişimi (ilerleyen)"),
+        "{cikti}"
+    );
+    assert!(!cikti.contains("198.51.100.9"), "{cikti}");
+    assert_eq!(
+        std::fs::read(d.join("olaylar.db")).unwrap(),
+        once,
+        "korelasyon veritabanını değiştirdi"
+    );
+
+    let c = calistir(&d, &["--korelasyon", "--db", "yok.db", "--ayarlar", "yok.json"]);
+    assert_eq!(c.status.code(), Some(1));
+    assert!(!d.join("yok.db").exists());
+    let _ = std::fs::remove_dir_all(&d);
+}

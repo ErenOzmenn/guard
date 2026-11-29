@@ -14,6 +14,7 @@ mod denetim;
 mod detectors;
 mod giris;
 mod isleyici;
+mod korelasyon;
 mod kurallar;
 mod maske;
 mod olay;
@@ -100,6 +101,7 @@ async fn main() {
             let capa = capa::capa_yolu(&arg.db_yolu, &ayarlar.capa);
             denetim::capa_yaz_komutu(&arg.db_yolu, &capa, &mut io::stdout())
         }
+        Komut::Korelasyon => korelasyon::komut(&arg.db_yolu, &mut io::stdout()),
         Komut::Servis { panel, bastan } => servis_komutu(&arg, ayarlar, *panel, *bastan).await,
         _ => tek_seferlik_komutu(&arg, &ayarlar),
     };

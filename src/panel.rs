@@ -91,6 +91,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/denetim/dogrula", post(api_denetim_dogrula))
         .route("/api/durum", get(api_durum))
         .route("/api/alarmlar", get(api_alarmlar))
+        .route("/api/zincirler", get(api_zincirler))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route(
@@ -343,6 +344,20 @@ async fn api_alarmlar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<AlarmSo
     match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarmlari_listele(&filtre)) {
         Ok(liste) => Json(liste).into_response(),
         Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
+}
+
+/// Korelasyon (5.3): son alarmlardan saldırı zincirleri. Veritabanı salt-okunur açılır; iş engelleyici
+/// olduğu için (5000 satır okuma) tokio iş parçacığını bloklamasın.
+async fn api_zincirler(State(d): State<Arc<PanelDurumu>>) -> Response {
+    let yol = d.db_yolu.clone();
+    match tokio::task::spawn_blocking(move || crate::korelasyon::rapor(&yol)).await {
+        Ok(Ok(r)) => Json(r).into_response(),
+        Ok(Err(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("korelasyon: {h}")),
+        Err(_) => hata(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            String::from("korelasyon görevi tamamlanamadı"),
+        ),
     }
 }
 
@@ -679,5 +694,50 @@ mod testler {
         let sonra = durum.denetim.calisma_sayisi.load(Ordering::SeqCst);
         assert!(kabul >= 1, "hiç tetik kabul edilmedi");
         assert_eq!(sonra - once, kabul);
+    }
+
+    #[tokio::test]
+    async fn zincirler_girissiz_401_girisle_zincir_doner() {
+        let (adres, durum, sifre) = sunucu("zincirler").await;
+        let depo = OlayDeposu::ac(&durum.db_yolu).unwrap();
+        let z = |dk: i64| {
+            DateTime::parse_from_rfc3339("2026-11-29T10:00:00+03:00").unwrap() + chrono::TimeDelta::minutes(dk)
+        };
+        for (tur, dk) in [("tarama", 0), ("sql_injection", 10), ("brute_force", 20)] {
+            depo.kaydet(&crate::detectors::Alarm {
+                tur,
+                ip: String::from("203.0.113.50"),
+                zaman: z(dk),
+                aciklama: format!("{tur} örneği"),
+                kanit: Vec::new(),
+            })
+            .unwrap();
+        }
+        drop(depo);
+
+        let c = istemci().get(format!("{adres}/api/zincirler")).send().await.unwrap();
+        assert_eq!(c.status(), 401);
+
+        let cerez = giris_yap(&adres, &sifre).await;
+        let r: serde_json::Value = istemci()
+            .get(format!("{adres}/api/zincirler"))
+            .header(header::COOKIE, &cerez)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(r["degerlendirilen"], 3);
+        let zincirler = r["zincirler"].as_array().unwrap();
+        assert_eq!(zincirler.len(), 1);
+        assert_eq!(zincirler[0]["kaynak"], "203.0.113.50");
+        assert_eq!(zincirler[0]["ilerleyen"], true);
+        assert_eq!(
+            zincirler[0]["asamalar"],
+            json!(["kesif", "ilk_erisim", "kimlik_erisimi"])
+        );
+        assert_eq!(zincirler[0]["adimlar"][0]["id"], 1);
+        assert!(zincirler[0].get("girdi_sirasi").is_none());
     }
 }

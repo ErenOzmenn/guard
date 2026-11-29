@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~15k lines, 224 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~16k lines, 239 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -83,6 +83,11 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi eşik"): panelde "Neden?",
 `--acikla` ve replay çıktısında görünür.
 
+**Korelasyon (Faz 5.3):** aynı kaynağın en az iki farklı aşamaya yayılan alarmları (keşif → ilk erişim → kimlik
+bilgisi erişimi → etki, aralarında en çok 60 dk) tek bir saldırı zincirinde gösterilir: panelde "Zincirler"
+sekmesi, komut satırında `--korelasyon`. Sorgu anında hesaplanır, denetim kaydına yazmaz. Tasarım:
+[docs/tasarim-korelasyon.md](docs/tasarim-korelasyon.md).
+
 ## Kurulum
 
 Gereksinim: Rust (stable, 2021 edition). Windows'ta geliştirildi; Linux'ta derlenmesi beklenir (CI dosyası
@@ -113,6 +118,7 @@ portfoy-guard --tls-denetle ornek.com:443                   # yalnızca kendi su
 # Denetim kaydı
 portfoy-guard --dogrula        # hash zinciri + çapalar (bozuksa çıkış kodu 1)
 portfoy-guard --capa-yaz       # zincirin şu anki halini çapa dosyasına ekle
+portfoy-guard --korelasyon     # son alarmlardan saldırı zincirleri (salt-okunur)
 
 # Ölçüm
 loggen --satir 1000000 --tohum 42 --turler hepsi --cikti uretilen/access.log
@@ -121,8 +127,8 @@ cargo build --release --features olcum && portfoy-guard --benchmark uretilen/acc
 ```
 
 Her çağrı tek bir komut çalıştırır: iki komut birlikte (`--dogrula --panel`) ya da komutun kullanmadığı bir
-seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula` ve `--capa-yaz` veritabanını
-salt-okunur açar; dosya yoksa oluşturmaz, hata verir.
+seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula`, `--capa-yaz` ve
+`--korelasyon` veritabanını salt-okunur açar; dosya yoksa oluşturmaz, hata verir.
 
 Ayarlar `ayarlar.json`'da (yoksa varsayılanlar); panelden değiştirilince yeniden başlatmadan uygulanır, her
 değer doğrulanır. Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
@@ -158,6 +164,7 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 | Password spraying (50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **38/50** (36'sı yavaş tek-IP kuralıyla, 5'i popülasyon kuralıyla; herhangi bir alarmla fark edilen 40/50) |
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
+| Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
 
 Yakalama, "tür ve kampanya uyumlu" ölçüdür: alarm türü bölümün türüne uyar ve dağıtık bir alarm en çok bir
 saldırı bölümüne sayılır. Daha gevşek "fark edildi" ölçüsü (herhangi bir alarm, zamanı örtüşen her bölüme)
@@ -185,6 +192,8 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - Alarm metninde URL'nin sorgu değerleri ve token benzeri yol parçaları `***` olur; kural dışı bir yerde duran sır
   (ör. kullanıcı adı alanı) maskelenmez. Maskelemeden önce kaydedilmiş alarmlar değiştirilmedi (zincir korunur).
 - Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force ve tarama dedektörlerinin IP sayısı).
+- Korelasyon yalnızca kaynak IP üzerinden bağlar: saldırgan IP değiştirirse zincir kopar, paylaşılan IP (NAT)
+  farklı kişileri tek zincirde gösterebilir; hesap üzerinden bağlama yok.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
 - Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
 
@@ -238,6 +247,7 @@ src/
   satir.rs, takip.rs          okurken sınırlı satır okuma, canlı log takibi (dosya kimliğiyle değişim tespiti)
   storage.rs, capa.rs         hash zincirli denetim kaydı, kalıcı kanıt, çapa
   denetim.rs                  salt-okunur zincir/çapa doğrulaması (CLI ve panel ortak)
+  korelasyon.rs               alarmlardan saldırı zincirleri (keşif → ... → etki)
   panel.rs, giris.rs          yerel panel ve girişi
   telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
   olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain

@@ -18,11 +18,28 @@ başarımı göstermez.
 | `xss` | `injection.rs` | Yolda 4 XSS kalıbı (`<script`, `javascript:`, `on*=`, `<iframe`) | L7 | T1190 (en yakın; XSS'in kendisi kullanıcıya yönelik) | Precision 1.000, recall 1.000 (döngüsel) | Kodlama/atlatma çeşitleri sınırlı; gövde görülmez |
 | `tarama` | `tarama.rs` + `kurallar/varsayilan.json` | Hassas yol öneki (`/.env`, `/.git`...), yedek uzantısı, dizin atlama | L7 | T1595.003 Active Scanning: Wordlist Scanning | Her tohumda 50/50, precision 1.000 | Kural listesiyle sınırlı (dosyadan genişletilebilir); aynı kaynak için 600 sn'de bir alarm |
 | `saldiri_araci` | `tarama.rs` | User-agent'ta bilinen araç adı (sqlmap, nikto, nuclei...) | L7 | T1595.002 Active Scanning: Vulnerability Scanning | Her tohumda 50/50, precision 1.000 | UA kolayca değiştirilir; yalnızca "dürüst" araçları yakalar |
-| `cok_404` | `tarama.rs` | Aynı kaynaktan 60 sn'de ≥ 20 adet 404 | L7 | T1595.003 Active Scanning: Wordlist Scanning | Her tohumda 50/50, precision 1.000 | Yavaş dizin taraması kaçar; IDOR taramasıyla birlikte de tetiklenir (korelasyon yok) |
+| `cok_404` | `tarama.rs` | Aynı kaynaktan 60 sn'de ≥ 20 adet 404 | L7 | T1595.003 Active Scanning: Wordlist Scanning | Her tohumda 50/50, precision 1.000 | Yavaş dizin taraması kaçar; IDOR taramasıyla birlikte de tetiklenir |
 | `oturum_ele_gecirme` | `oturum.rs` | Aynı oturum 30 dk içinde yeni kaynak + yeni UA ile; ya da çıkıştan sonra yeniden kullanım | L5 (sinyal L7 logundan) | T1550.004 Use Alternate Authentication Material: Web Session Cookie (çalınan çerezin **kullanımı**; çalınmanın kendisi T1539 Steal Web Session Cookie, guard'ın görüş alanı dışında) | Demo sitede senaryo: çalınan çerez ve çıkış sonrası kullanım yakalandı, meşru ağ geçişi alarm vermedi | Log'da oturum özeti alanı gerekir; UA kopyalanırsa varsayılan modda kaçar; aynı ağdan kullanım görünmez; YP oranı ölçülemedi (sentetik logda oturum yok) |
 | `id_tarama` | `id_tarama.rs` | Aynı oturum/kaynak 300 sn'de ≥ 20 farklı ID ve (red oranı ≥ %50 ya da ardışık oran ≥ %80) | L7 | **Doğrudan karşılık yok** (OWASP A01 Broken Access Control, CWE-639). ATT&CK'te en yakın T1190 | Demo sitede 40 sıralı ID → 20. ID'de alarm; 5 tohumda ~50 000 rastgele ID isteğinde YP 0 | Sayısal sorgu parametreleriyle sınırlı (yol içindeki ID, UUID yok); yavaş tarama kaçar |
 | `hesap_riski` | `hesap.rs` (site DB, salt-okunur) | Kullanıcı başına etken puanları: başarısızlar sonrası giriş, yeni IP, eşzamanlı IP, şifre değişikliği, olağan dışı işlem, şifre sonrası büyük işlem | L7 (uygulama) | T1078 Valid Accounts; şifre değişikliği etkeni T1098 Account Manipulation | Birim testleri ve demo; ölçüm yok | Siteye özel şema; eşikler el ile; IP'ler adres düzeyinde (/64 değil) |
 | `tls_sertifika` | `tls.rs` (`--tls-denetle`) | Sertifika süresi dolmuş ya da dolmak üzere (14 gün), ad uyuşmuyor, el sıkışma başarısız | L6 | Saldırı tekniği değil: yapılandırma hijyeni | Yerel test sertifikalarıyla (geçerli, 5 gün, dolmuş, ad uyuşmazlığı) | Zayıf şifre takımı yalnızca dolaylı; zincirin güvenilir köke bağlanması denetlenmiyor; yalnızca CLI |
+
+## Korelasyon (Faz 5.3)
+
+Alarmlar ayrıca kaynağa (IP, IPv6 /64) göre saldırı zincirlerine bağlanır (panel "Zincirler", `--korelasyon`).
+Aşama eşlemesi ATT&CK taktiklerine **yaklaşık** karşılık gelir ve projenin kararıdır; ayrıntı ve gerekçe
+[tasarim-korelasyon.md](tasarim-korelasyon.md).
+
+| Aşama | Taktik (yaklaşık) | Alarm türleri |
+|---|---|---|
+| Keşif | TA0043 Reconnaissance | `tarama`, `saldiri_araci`, `cok_404` |
+| İlk erişim | TA0001 Initial Access | `sql_injection`, `xss` |
+| Kimlik bilgisi erişimi | TA0006 Credential Access | `brute_force`, `dagitik_giris`, `oturum_ele_gecirme` |
+| Etki | TA0040 Impact | `hesap_riski`, `id_tarama` |
+
+Ölçüm (5 tohum, sentetik çok aşamalı bölüm): 250/250 bölüm tek zincirde en az iki aşamayla görüldü; 252 zincirin
+245'i tek bir saldırıya ait, 7'si iki saldırının aynı IP'yi paylaşmasından karışık; normal trafik alarmı içeren
+zincir 0. Sınır: yalnızca IP ile bağlar (IP değiştiren saldırgan zinciri koparır, NAT farklı kişileri birleştirir).
 
 ## Guard'ın kendi bütünlüğü
 
