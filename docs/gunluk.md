@@ -815,3 +815,16 @@ ayrı dosya, varsayılan açık, auto_vacuum INCREMENTAL; sır ayıklama `OlayKa
 değeri görür; kalıcılık sırası alarm → (ham olaylar + konum tek işlem), iki dosya arası atomiklik varsayılmaz
 (SQLite ATTACH belgesi); ikinci uygulama PowerShell HttpListener. Bulgu: `LogKaydi` referer taşımıyor, 8.3 testi
 "referer depoda yok" biçiminde sınanacak.
+
+### 2026-11-30 Faz 8.2: ortak olay kaydı
+Plan: `OlayKaydi` (src/olay_kaydi.rs) ve her olay yolunun ondan geçmesi; dedektörler değişmez.
+Yapılanlar: deterministik `OlayKimligi` (SHA-256(kaynak ‖ 0 ‖ konum) ilk 16 bayt), `DosyaParmakIzi` (ilk tam satır,
+en çok 1 KiB; yarımsa yok), `Konum` (dosya/satır/db/tls). `SatirOkuyucu` satır başı konumunu tutar; canlı takip
+(rotasyon dahil), servis kanalı ve tek seferlik tarama satırı dosya konumuyla verir; değerlendirme ve replay
+`satir:<n>` kullanır. `Kaynak::oku` artık konumlu olay döner; site DB tablo + satır id'sini verir. Yeni ayar
+`kaynaklar.uygulama` (varsayılan `site`, doğrulanır). `--acikla` olay kaydının ortak alanlarını gösterir.
+Kategoriler: yetkilendirme ve oturum 8.8'e kadar kodda yok (kullanılmayan varyant uyarısı); TLS sonucu hata →
+başarısız (sözlük düzeltildi).
+Kabul: önce kırmızı (5 test). 5 tohum değerlendirme çıktısı aynı; servis kanal testi canlı yolda konumları
+(parmak izi + bayt) doğruluyor; satır başı konumu testi (\r\n, boş satır, son satır, başlangıç ofseti). Hız ≈ %10
+düştü (olcumler.md).

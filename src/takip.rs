@@ -7,6 +7,7 @@
 // atlanır ve `uzun_satir` sayacı artar; tamamlanmış dev bir satır bile belleğe alınmaz.
 // Geri çağırım bir future döner: alıcı yavaşsa (sınırlı kanal doluysa) okuma bekler (geri basınç), satır düşmez.
 
+use crate::olay_kaydi::{DosyaParmakIzi, Konum};
 use crate::satir::{SatirOkuyucu, Sonuc, MAKS_SATIR};
 use same_file::Handle;
 use std::io;
@@ -22,10 +23,11 @@ const BEKLEME: Duration = Duration::from_millis(250);
 
 /// `yol`daki dosyayı takip eder, her tam satır için `her_satir`ı çağırır (ve bekler).
 /// `bastan` false ise sadece bundan sonra eklenen satırları okur. Atlanan uzun satırlar `uzun_satir`a sayılır.
+/// Her satırla dosyadaki konumu (parmak izi + satır başı baytı) verilir: kalıcı olay kimliği (8.2).
 /// Normalde hiç bitmez; sadece dosya açılamazsa / okunamazsa `Err` döner.
 pub async fn takip_et<F, G>(yol: &Path, bastan: bool, uzun_satir: &AtomicU64, mut her_satir: F) -> io::Result<()>
 where
-    F: FnMut(String) -> G,
+    F: FnMut(String, Konum) -> G,
     G: std::future::Future<Output = ()>,
 {
     let (mut okuyucu, mut kimlik) = ac(yol).await?;
@@ -34,7 +36,9 @@ where
     } else {
         okuyucu.seek(SeekFrom::End(0)).await?
     };
+    let mut parmak = parmak_izi_oku(yol).await;
     let mut satir = SatirOkuyucu::default();
+    satir.konumdan_basla(konum);
 
     loop {
         let veri = okuyucu.fill_buf().await?;
@@ -62,14 +66,28 @@ where
                     }
                     let b = satir.besle(veri);
                     okuyucu.consume(b.tuketilen);
-                    satir_isle(&mut satir, b.sonuc, b.uzun_basladi, uzun_satir, &mut her_satir).await;
+                    // Yol artık yeni dosyayı gösterebilir: parmak izi tembel hesaplanmaz.
+                    satir_isle(
+                        &mut satir,
+                        b.sonuc,
+                        b.uzun_basladi,
+                        uzun_satir,
+                        &mut parmak,
+                        None,
+                        &mut her_satir,
+                    )
+                    .await;
                 }
                 match satir.bitir() {
-                    Some(crate::satir::Okunan::Satir(s)) => her_satir(s).await,
+                    Some(crate::satir::Okunan::Satir(s)) => {
+                        her_satir(s, Konum::dosya(parmak, satir.son_satir_basi())).await
+                    }
                     Some(crate::satir::Okunan::Uzun) | None => {}
                 }
                 (okuyucu, kimlik) = ac(yol).await?;
                 konum = 0;
+                satir.konumdan_basla(0);
+                parmak = parmak_izi_oku(yol).await;
             }
             continue;
         }
@@ -77,16 +95,28 @@ where
         let b = satir.besle(veri);
         okuyucu.consume(b.tuketilen);
         konum += b.tuketilen as u64;
-        satir_isle(&mut satir, b.sonuc, b.uzun_basladi, uzun_satir, &mut her_satir).await;
+        satir_isle(
+            &mut satir,
+            b.sonuc,
+            b.uzun_basladi,
+            uzun_satir,
+            &mut parmak,
+            Some(yol),
+            &mut her_satir,
+        )
+        .await;
     }
 }
 
 /// Bir besleme adımının sonucunu uygular: tamamlanan satırı verir, aşılan sınırı sayar.
-async fn satir_isle<F: FnMut(String) -> G, G: std::future::Future<Output = ()>>(
+/// `tembel_yol`: parmak izi henüz yoksa (ilk satır yarımdı) bu yoldan yeniden hesaplanır.
+async fn satir_isle<F: FnMut(String, Konum) -> G, G: std::future::Future<Output = ()>>(
     satir: &mut SatirOkuyucu,
     sonuc: Sonuc,
     uzun_basladi: bool,
     uzun_satir: &AtomicU64,
+    parmak: &mut Option<DosyaParmakIzi>,
+    tembel_yol: Option<&Path>,
     her_satir: &mut F,
 ) {
     if uzun_basladi {
@@ -94,8 +124,22 @@ async fn satir_isle<F: FnMut(String) -> G, G: std::future::Future<Output = ()>>(
         eprintln!("Uyarı: {MAKS_SATIR} bayttan uzun satır atlandı");
     }
     if sonuc == Sonuc::Satir {
-        her_satir(satir.al()).await;
+        if let (None, Some(yol)) = (*parmak, tembel_yol) {
+            *parmak = parmak_izi_oku(yol).await;
+        }
+        let konum = Konum::dosya(*parmak, satir.son_satir_basi());
+        her_satir(satir.al(), konum).await;
     }
+}
+
+/// Dosyanın parmak izi (8.2). Okunamazsa ya da ilk satır yarımsa `None` (konumda `-` görünür).
+async fn parmak_izi_oku(yol: &Path) -> Option<DosyaParmakIzi> {
+    let yol = yol.to_path_buf();
+    tokio::task::spawn_blocking(move || DosyaParmakIzi::dosyadan(&yol))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
 }
 
 /// Dosyayı açar ve kimliğini alır. Kimlik (`same_file::Handle`, 7.13): Unix'te aygıt + inode (önceki
@@ -152,7 +196,7 @@ mod testler {
     ) -> (Vec<String>, u64) {
         let mut satirlar = Vec::new();
         let uzun = AtomicU64::new(0);
-        let takip = takip_et(yol, bastan, &uzun, |s: String| {
+        let takip = takip_et(yol, bastan, &uzun, |s: String, _konum| {
             satirlar.push(s);
             async {}
         });

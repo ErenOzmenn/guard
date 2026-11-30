@@ -46,6 +46,12 @@ pub struct SatirOkuyucu {
     atliyor: bool,
     /// Bu okuyucunun atladığı uzun satır sayısı.
     pub uzun_satir: u64,
+    /// Akışta tüketilen toplam bayt (başlangıç konumu dahil).
+    okunan: u64,
+    /// Şu anki (bitmemiş) satırın başlangıç konumu.
+    bas: u64,
+    /// Son tamamlanan satırın başlangıç konumu (kalıcı olay kimliği, 8.2).
+    son_satir_basi: u64,
 }
 
 impl SatirOkuyucu {
@@ -76,11 +82,28 @@ impl SatirOkuyucu {
                 Sonuc::UzunBitti
             }
         };
+        self.okunan += parca.len() as u64;
+        if satir_bitti {
+            self.son_satir_basi = self.bas;
+            self.bas = self.okunan;
+        }
         Besleme {
             tuketilen: parca.len(),
             sonuc,
             uzun_basladi,
         }
+    }
+
+    /// Akışın dosyadaki başlangıç konumu (ör. takip dosya sonundan başlıyorsa). Konumlar bundan sayılır.
+    pub fn konumdan_basla(&mut self, konum: u64) {
+        self.okunan = konum;
+        self.bas = konum;
+        self.son_satir_basi = konum;
+    }
+
+    /// Son tamamlanan satırın (ya da `bitir`in verdiği son satırın) dosyadaki başlangıç baytı.
+    pub fn son_satir_basi(&self) -> u64 {
+        self.son_satir_basi
     }
 
     /// Tamamlanan satırı (sondaki `\r\n` atılmış, geçersiz UTF-8 � ile) verir, tamponu boşaltır.
@@ -94,6 +117,8 @@ impl SatirOkuyucu {
 
     /// Dosya sonu: yeni satır karakteriyle bitmeyen son satır (varsa) ya da yarım kalan uzun satır.
     pub fn bitir(&mut self) -> Option<Okunan> {
+        self.son_satir_basi = self.bas;
+        self.bas = self.okunan;
         if self.atliyor {
             self.atliyor = false;
             return Some(Okunan::Uzun);
@@ -185,5 +210,32 @@ mod testler {
         assert_eq!(s.sonraki(&mut okuyucu).unwrap(), Some(Okunan::Uzun));
         assert_eq!(s.sonraki(&mut okuyucu).unwrap(), None);
         assert_eq!(s.uzun_satir, 1);
+    }
+
+    #[test]
+    fn satir_baslangic_konumlari() {
+        let veri = b"ab\r\nccc\n\nson";
+        let mut okuyucu = BufReader::with_capacity(2, Cursor::new(&veri[..]));
+        let mut o = SatirOkuyucu::default();
+        let mut konumlar = Vec::new();
+        while let Some(s) = o.sonraki(&mut okuyucu).unwrap() {
+            konumlar.push((s, o.son_satir_basi()));
+        }
+        assert_eq!(
+            konumlar,
+            vec![
+                (Okunan::Satir("ab".into()), 0),
+                (Okunan::Satir("ccc".into()), 4),
+                (Okunan::Satir(String::new()), 8),
+                (Okunan::Satir("son".into()), 9),
+            ]
+        );
+        // Başlangıç konumu verilirse ona göre sayılır.
+        let mut o = SatirOkuyucu::default();
+        o.konumdan_basla(100);
+        let mut okuyucu = Cursor::new(&b"x\ny\n"[..]);
+        o.sonraki(&mut okuyucu).unwrap();
+        o.sonraki(&mut okuyucu).unwrap();
+        assert_eq!(o.son_satir_basi(), 102);
     }
 }

@@ -33,6 +33,14 @@ pub enum HesapOlayi {
     },
 }
 
+/// Site veritabanından okunan olay ve kaynağı (tablo + satır id): kalıcı olay kimliğinin girdisi (8.2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteOlayi {
+    pub tablo: &'static str,
+    pub id: i64,
+    pub olay: HesapOlayi,
+}
+
 impl HesapOlayi {
     pub fn zaman(&self) -> DateTime<FixedOffset> {
         match self {
@@ -81,7 +89,7 @@ impl SiteVeritabani {
     /// - Değeri okunamayan satır (NULL, yanlış tür, bozuk zaman) uyarıyla ATLANIR, id ilerler.
     /// - Sorgu düzeyinde hata (kilit, tablo yok) olursa `Err` döner ve HİÇBİR id ilerlemez;
     ///   bir sonraki turda aynı satırlar yeniden okunur.
-    pub fn yeni_olaylar(&mut self) -> rusqlite::Result<Vec<HesapOlayi>> {
+    pub fn yeni_olaylar(&mut self) -> rusqlite::Result<Vec<SiteOlayi>> {
         let mut olaylar = Vec::new();
 
         let son_giris = tablo_oku(
@@ -154,7 +162,7 @@ impl SiteVeritabani {
         self.son_islem_id = son_islem;
 
         // Kararlı sıralama: aynı saniyedeki olaylar giriş -> şifre -> işlem sırasında kalır.
-        olaylar.sort_by_key(|o| o.zaman());
+        olaylar.sort_by_key(|o| o.olay.zaman());
         Ok(olaylar)
     }
 }
@@ -164,10 +172,10 @@ impl SiteVeritabani {
 /// Sorgunun ilk sütunu `id` olmalı.
 fn tablo_oku<F>(
     baglanti: &Connection,
-    tablo: &str,
+    tablo: &'static str,
     sql: &str,
     son_id: i64,
-    olaylar: &mut Vec<HesapOlayi>,
+    olaylar: &mut Vec<SiteOlayi>,
     donustur: F,
 ) -> rusqlite::Result<i64>
 where
@@ -180,7 +188,7 @@ where
         let id: i64 = satir.get(0)?;
         en_son = id;
         match donustur(satir) {
-            Ok(Some(olay)) => olaylar.push(olay),
+            Ok(Some(olay)) => olaylar.push(SiteOlayi { tablo, id, olay }),
             Ok(None) => {}
             Err(hata) => eprintln!("Uyarı: site veritabanında okunamayan satır atlandı ({tablo} id={id}): {hata}"),
         }
@@ -232,9 +240,11 @@ mod testler {
 
         let olaylar = site.yeni_olaylar().unwrap();
         assert_eq!(olaylar.len(), 3);
-        assert!(matches!(olaylar[0], HesapOlayi::Giris { .. }));
-        assert!(matches!(olaylar[1], HesapOlayi::SifreDegisikligi { .. }));
-        assert!(matches!(olaylar[2], HesapOlayi::Islem { tutar, .. } if tutar == 1000.0));
+        assert!(matches!(olaylar[0].olay, HesapOlayi::Giris { .. }));
+        assert_eq!((olaylar[0].tablo, olaylar[0].id), ("giris_denemeleri", 1));
+        assert!(matches!(olaylar[1].olay, HesapOlayi::SifreDegisikligi { .. }));
+        assert!(matches!(olaylar[2].olay, HesapOlayi::Islem { tutar, .. } if tutar == 1000.0));
+        assert_eq!(olaylar[2].tablo, "islemler");
 
         // Yeni satır yoksa boş; yeni satır eklenince sadece o gelir.
         assert!(site.yeni_olaylar().unwrap().is_empty());

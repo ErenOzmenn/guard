@@ -11,7 +11,7 @@ eşlemesi) yalnızca bu değerleri üretebilir; bilinmeyen değer eşleme doğru
 |---|---|
 | `basarili` | İşlem gerçekleşti (giriş kabul edildi, istek 2xx/3xx) |
 | `basarisiz` | İşlem reddedildi (yanlış şifre, yetki reddi, 401/403) |
-| `bilinmiyor` | Kaynak sonucu söylemiyor ya da anlamsız (404, 5xx, TLS gözlemi) |
+| `bilinmiyor` | Kaynak sonucu söylemiyor ya da anlamsız (404, 5xx) |
 
 ## Kategoriler ve eylemler
 
@@ -29,7 +29,7 @@ eşlemesi) yalnızca bu değerleri üretebilir; bilinmeyen değer eşleme doğru
 | `oturum` | `session_terminated` | Oturum kapandı (çıkış) | JSON |
 | `oturum` | `session_expired` | Oturum süresi doldu | JSON |
 | `islem` | `islem_olusturuldu` | Uygulamaya özgü iş işlemi (portföyde alım/satım) | Site DB (`islemler`) |
-| `tls` | `tls_gozlem` | Sertifika/el sıkışma gözlemi | TLS denetçisi |
+| `tls` | `tls_gozlem` | Sertifika/el sıkışma gözlemi (el sıkışma hatası → `basarisiz`, değilse `basarili`) | TLS denetçisi |
 
 ## Eşleme kuralı
 

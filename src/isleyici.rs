@@ -17,12 +17,16 @@ use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::Alarm;
 use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
-use crate::parser::{LogKaydi, Parser};
+use crate::olay_kaydi::{Konum, OlayKaydi};
+use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
 use chrono::{Local, TimeDelta};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Erişim logu toplayıcısının olay kaydındaki adı.
+pub const KAYNAK_ERISIM_LOGU: &str = "erisim_logu";
 
 /// Servisin anlık durumu. Panel bunu ayrı bir görevden okur; o yüzden `Arc` ile paylaşılır
 /// ve içindeki her alan kendi başına güvenli (atomik sayaç ya da Mutex).
@@ -84,6 +88,10 @@ pub struct Isleyici {
     beyaz_liste: BeyazListe,
     kanallar: Vec<Box<dyn AlarmKanali>>,
     pub durum: Arc<CalismaDurumu>,
+    /// İzlenen uygulamanın adı (olay kaydında; hesap varlığı = uygulama + kullanıcı, 8.2).
+    uygulama: String,
+    /// Konumu verilmeyen satırların (`satir_isle`) sıra numarası: `satir:<n>` konumu.
+    satir_no: u64,
 }
 
 /// Ayarlar doğrulanmış olmalı; yine de geçersiz kural varsa uyarıp boş liste kullanır (servis durmasın).
@@ -191,6 +199,8 @@ impl Isleyici {
             beyaz_liste: beyaz_listeyi_kur(ayarlar),
             kanallar,
             durum: Arc::new(CalismaDurumu::default()),
+            uygulama: ayarlar.kaynaklar.uygulama.clone(),
+            satir_no: 0,
         }
     }
 
@@ -224,6 +234,7 @@ impl Isleyici {
             }
         }
         self.beyaz_liste = beyaz_listeyi_kur(ayarlar);
+        self.uygulama.clone_from(&ayarlar.kaynaklar.uygulama);
         yenilenen
     }
 
@@ -260,15 +271,29 @@ impl Isleyici {
     /// Bir kaynağın bütün yeni olaylarını işler. Dönüş: işlenen olay sayısı.
     pub fn kaynaktan_isle(&mut self, kaynak: &mut dyn Kaynak, ogren: bool) -> Result<usize, String> {
         let olaylar = kaynak.oku().map_err(|h| format!("{}: {h}", kaynak.ad()))?;
-        for o in &olaylar {
-            self.olay_isle(&o.olay(), ogren);
+        let adet = olaylar.len();
+        for o in olaylar {
+            let kayit = OlayKaydi::kaynaktan(o, kaynak.ad(), &self.uygulama);
+            self.kayit_isle(&kayit, ogren);
         }
-        Ok(olaylar.len())
+        Ok(adet)
     }
 
-    /// Satırı parse edip dedektörlerden geçirir.
-    /// Geçerliyse kaydı geri verir (çağıran istatistik için saklamak isteyebilir).
-    pub fn satir_isle(&mut self, satir: &str) -> Option<LogKaydi> {
+    /// Ortak olay kaydını dedektörlerden geçirir (8.2: her olay buradan geçer).
+    pub fn kayit_isle(&mut self, kayit: &OlayKaydi, ogren: bool) {
+        self.olay_isle(&kayit.olay(), ogren);
+    }
+
+    /// Konumu bilinmeyen satır (bellekteki satırlar, testler): `satir:<sıra no>` konumuyla işlenir.
+    pub fn satir_isle(&mut self, satir: &str) -> Option<OlayKaydi> {
+        self.satir_no += 1;
+        let konum = Konum::satir(self.satir_no);
+        self.satir_isle_konumlu(satir, &konum)
+    }
+
+    /// Satırı parse edip ortak olay kaydına çevirir ve dedektörlerden geçirir. `konum`: satırın dosyadaki
+    /// yeri (kalıcı olay kimliği, 8.2). Geçerliyse kaydı geri verir (çağıran istatistik için kullanabilir).
+    pub fn satir_isle_konumlu(&mut self, satir: &str, konum: &Konum) -> Option<OlayKaydi> {
         if satir.is_empty() {
             return None;
         }
@@ -288,7 +313,8 @@ impl Isleyici {
         if let Ok(mut son) = self.durum.son_satir.lock() {
             *son = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
         }
-        self.olay_isle(&Olay::Log(&kayit), false);
+        let kayit = OlayKaydi::logdan(kayit, KAYNAK_ERISIM_LOGU, &self.uygulama, konum);
+        self.kayit_isle(&kayit, false);
         Some(kayit)
     }
 

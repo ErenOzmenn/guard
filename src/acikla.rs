@@ -12,8 +12,9 @@ use crate::alert::kontrol_kacir;
 use crate::ayarlar::Ayarlar;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::hesap::HesapRiskAnalizcisi;
-use crate::isleyici::dedektorleri_kur;
+use crate::isleyici::{dedektorleri_kur, KAYNAK_ERISIM_LOGU};
 use crate::olay::Olay;
+use crate::olay_kaydi::{Konum, OlayKaydi};
 use crate::parser::Parser;
 use crate::site_db::SiteVeritabani;
 use chrono::Local;
@@ -67,6 +68,28 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         crate::maske::yol_ozeti(&kayit.yol),
         kayit.durum,
         kontrol_kacir(&kayit.user_agent)
+    );
+    // Ortak olay kaydı (8.2): satırın dosyadaki sırası konum olarak kullanılır.
+    let ortak = OlayKaydi::logdan(
+        kayit.clone(),
+        KAYNAK_ERISIM_LOGU,
+        &ayarlar.kaynaklar.uygulama,
+        &Konum::satir(baglam.len() as u64 + 1),
+    );
+    let _ = writeln!(
+        m,
+        "Olay kaydı: kimlik={} ({}) kaynak={} uygulama={} zaman={} kategori={} eylem={} sonuç={} kaynak_ip={} kullanıcı={} makine={}",
+        ortak.kimlik,
+        Konum::satir(baglam.len() as u64 + 1).metin(),
+        ortak.kaynak,
+        kontrol_kacir(&ortak.uygulama),
+        ortak.zaman.to_rfc3339(),
+        ortak.kategori.ad(),
+        ortak.eylem,
+        ortak.sonuc.ad(),
+        kontrol_kacir(ortak.kaynak_ip.as_deref().unwrap_or("-")),
+        kontrol_kacir(ortak.kullanici.as_deref().unwrap_or("-")),
+        kontrol_kacir(ortak.makine.as_deref().unwrap_or("-")),
     );
     if let Some(beyaz) = &beyaz {
         if let Some(kural) = beyaz.eslesen(&kayit) {
@@ -142,7 +165,12 @@ pub fn hesap_calistir(kullanici: &str, ayarlar: &Ayarlar) -> Result<(), String> 
         ));
     }
     let mut site = SiteVeritabani::ac(Path::new(yol)).map_err(|h| format!("{yol}: {h}"))?;
-    let olaylar = site.yeni_olaylar().map_err(|h| format!("{yol}: {h}"))?;
+    let olaylar: Vec<_> = site
+        .yeni_olaylar()
+        .map_err(|h| format!("{yol}: {h}"))?
+        .into_iter()
+        .map(|o| o.olay)
+        .collect();
     let mut analizci = HesapRiskAnalizcisi::new(ayarlar.hesap.clone());
     let mut alarmlar = Vec::new();
     for o in &olaylar {

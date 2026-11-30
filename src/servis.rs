@@ -7,6 +7,7 @@
 use crate::ayarlar::Ayarlar;
 use crate::isleyici::{CalismaDurumu, Isleyici};
 use crate::olay::{Kaynak, SahipliOlay};
+use crate::olay_kaydi::{KaynakOlayi, Konum};
 use crate::site_db::SiteVeritabani;
 use crate::takip;
 use chrono::Local;
@@ -73,12 +74,18 @@ impl Kaynak for SiteDbKaynagi {
         "site_db"
     }
 
-    fn oku(&mut self) -> Result<Vec<SahipliOlay>, String> {
+    fn oku(&mut self) -> Result<Vec<KaynakOlayi>, String> {
         match self.site.yeni_olaylar() {
             Ok(olaylar) => {
                 let zaman = Local::now().format("%H:%M:%S");
                 CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("izleniyor (son kontrol {zaman})"));
-                Ok(olaylar.into_iter().map(SahipliOlay::Hesap).collect())
+                Ok(olaylar
+                    .into_iter()
+                    .map(|o| KaynakOlayi {
+                        konum: Konum::db(o.tablo, o.id),
+                        olay: SahipliOlay::Hesap(o.olay),
+                    })
+                    .collect())
             }
             // Site o an veritabanını kilitlemiş olabilir: bir sonraki turda yeniden denenir.
             Err(hata) => {
@@ -95,16 +102,20 @@ pub const LOG_KUYRUK_SINIRI: usize = 10_000;
 
 /// Log takibini ayrı bir görevde (task) başlatır; satırlar SINIRLI kanal üzerinden gelir (7.10).
 /// İşleyici yetişemezse kanal dolar ve okuma bekler (geri basınç): satır düşmez, veri zaten diskte.
-fn log_takibini_baslat(yol: &str, bastan: bool, durum: &Arc<CalismaDurumu>) -> (LogGorevi, mpsc::Receiver<String>) {
-    let (gonderici, alici) = mpsc::channel::<String>(LOG_KUYRUK_SINIRI);
+fn log_takibini_baslat(
+    yol: &str,
+    bastan: bool,
+    durum: &Arc<CalismaDurumu>,
+) -> (LogGorevi, mpsc::Receiver<(String, Konum)>) {
+    let (gonderici, alici) = mpsc::channel::<(String, Konum)>(LOG_KUYRUK_SINIRI);
     let yol = PathBuf::from(yol);
     CalismaDurumu::yaz(&durum.log_durumu, "izleniyor");
     let durum = durum.clone();
     let gorev = tokio::spawn(async move {
-        takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String| {
+        takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String, konum: Konum| {
             let g = gonderici.clone();
             async move {
-                let _ = g.send(satir).await;
+                let _ = g.send((satir, konum)).await;
             }
         })
         .await
@@ -144,8 +155,8 @@ pub async fn calistir(
         tokio::select! {
             // Yeni log satırı. `if log_acik`: takip durduysa bu dal beklenmez.
             satir = alici.recv(), if log_acik => match satir {
-                Some(satir) => {
-                    isleyici.satir_isle(&satir);
+                Some((satir, konum)) => {
+                    isleyici.satir_isle_konumlu(&satir, &konum);
                 }
                 // Gönderen taraf kapandı: log görevi bitti, yani bir hata oluştu.
                 None => {
@@ -226,13 +237,18 @@ mod testler {
         assert!(alici.len() <= LOG_KUYRUK_SINIRI, "kuyruk {} satıra büyüdü", alici.len());
         assert_eq!(alici.len(), LOG_KUYRUK_SINIRI, "okuyucu kuyruğu doldurup beklemeli");
 
+        // Konum (8.2): dosya parmak izi ("satir 0" satırı) + satır başının bayt konumu.
+        let parmak = crate::olay_kaydi::DosyaParmakIzi::bastan(b"satir 0\n");
         let mut okunan = 0;
+        let mut bayt = 0u64;
         while okunan < toplam {
-            let satir = tokio::time::timeout(Duration::from_secs(5), alici.recv())
+            let (satir, konum) = tokio::time::timeout(Duration::from_secs(5), alici.recv())
                 .await
                 .unwrap()
                 .unwrap();
             assert_eq!(satir, format!("satir {okunan}"));
+            assert_eq!(konum, Konum::dosya(parmak, bayt));
+            bayt += satir.len() as u64 + 1;
             okunan += 1;
         }
         gorev.abort();

@@ -289,8 +289,15 @@ impl Kaynak for TlsKaynagi {
         "tls"
     }
 
-    fn oku(&mut self) -> Result<Vec<SahipliOlay>, String> {
-        Ok(self.gozlemler.drain(..).map(SahipliOlay::Tls).collect())
+    fn oku(&mut self) -> Result<Vec<crate::olay_kaydi::KaynakOlayi>, String> {
+        Ok(self
+            .gozlemler
+            .drain(..)
+            .map(|g| crate::olay_kaydi::KaynakOlayi {
+                konum: crate::olay_kaydi::Konum::tls(&g.hedef, &g.zaman),
+                olay: SahipliOlay::Tls(g),
+            })
+            .collect())
     }
 }
 

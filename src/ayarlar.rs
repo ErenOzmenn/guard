@@ -328,6 +328,8 @@ pub struct KaynakAyarlari {
     pub site_db: String,
     /// Site veritabanının kaç saniyede bir kontrol edileceği.
     pub site_db_kontrol_sn: u64,
+    /// İzlenen uygulamanın adı (olay kayıtlarında; hesap varlığı uygulama + kullanıcıdır, 8.2).
+    pub uygulama: String,
 }
 
 impl Default for KaynakAyarlari {
@@ -336,6 +338,7 @@ impl Default for KaynakAyarlari {
             log_yolu: String::from("test-data/sample.log"),
             site_db: String::new(),
             site_db_kontrol_sn: 5,
+            uygulama: String::from("site"),
         }
     }
 }
@@ -480,6 +483,15 @@ impl Ayarlar {
         }
         if !(1..=3600).contains(&k.site_db_kontrol_sn) {
             h.push("Site DB kontrol aralığı 1-3600 sn olmalı.".to_string());
+        }
+        // Uygulama adı olay kimliğine ve hesap varlığına girer: kısa, boşluksuz, küçük harf.
+        if !(1..=64).contains(&k.uygulama.len())
+            || !k
+                .uygulama
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+        {
+            h.push("Uygulama adı 1-64 karakter olmalı (küçük harf, rakam, - _ .).".to_string());
         }
 
         let b = &self.brute_force;

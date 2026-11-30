@@ -18,6 +18,7 @@ mod korelasyon;
 mod kurallar;
 mod maske;
 mod olay;
+mod olay_kaydi;
 mod olcum;
 mod panel;
 mod parser;
@@ -304,7 +305,9 @@ fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
 /// Dosyayı baştan sona bir kez okur, sonunda en çok 401/403 alan IP'leri yazdırır.
 fn tek_seferlik_tara(yol: &Path, isleyici: &mut Isleyici) -> io::Result<()> {
     println!("Alarmlar:");
-    let sayac = satirlari_tara(BufReader::new(File::open(yol)?), isleyici)?;
+    // Kalıcı olay kimliği için dosyanın parmak izi (8.2; servisle aynı konum biçimi).
+    let parmak_izi = olay_kaydi::DosyaParmakIzi::dosyadan(yol)?;
+    let sayac = satirlari_tara(BufReader::new(File::open(yol)?), parmak_izi, isleyici)?;
     println!("\nEn çok 401/403 alan IP'ler:");
     for (sira, (ip, adet)) in sayac.en_cok(10).iter().enumerate() {
         println!("{:>2}. {:<16} {}", sira + 1, ip, adet);
@@ -313,15 +316,20 @@ fn tek_seferlik_tara(yol: &Path, isleyici: &mut Isleyici) -> io::Result<()> {
 }
 
 /// Satırları tek geçişte işler; 401/403 sayacını OKURKEN tutar (7.12: kayıtlar biriktirilmez).
-fn satirlari_tara(mut okuyucu: impl io::BufRead, isleyici: &mut Isleyici) -> io::Result<analiz::RedSayaci> {
+fn satirlari_tara(
+    mut okuyucu: impl io::BufRead,
+    parmak_izi: Option<olay_kaydi::DosyaParmakIzi>,
+    isleyici: &mut Isleyici,
+) -> io::Result<analiz::RedSayaci> {
     let mut okuma = satir::SatirOkuyucu::default();
     let mut sayac = analiz::RedSayaci::default();
     // Bayt bayt, satır sınırlı okuma: geçersiz UTF-8 taramayı durdurmaz, dev satır belleğe alınmaz (7.10).
     while let Some(o) = okuma.sonraki(&mut okuyucu)? {
         match o {
             satir::Okunan::Satir(s) => {
-                if let Some(kayit) = isleyici.satir_isle(&s) {
-                    sayac.ekle(&kayit);
+                let konum = olay_kaydi::Konum::dosya(parmak_izi, okuma.son_satir_basi());
+                if let Some(log) = isleyici.satir_isle_konumlu(&s, &konum).as_ref().and_then(|k| k.log()) {
+                    sayac.ekle(log);
                 }
             }
             satir::Okunan::Uzun => {
@@ -353,7 +361,7 @@ mod testler {
         let mut ayarlar = Ayarlar::default();
         ayarlar.brute_force.aktif = false; // yalnızca sayaç ölçülüyor
         let mut isleyici = Isleyici::new(&ayarlar, Vec::new());
-        let sayac = satirlari_tara(log.as_bytes(), &mut isleyici).unwrap();
+        let sayac = satirlari_tara(log.as_bytes(), None, &mut isleyici).unwrap();
         assert_eq!(sayac.ip_sayisi(), 3);
         assert_eq!(
             sayac.en_cok(10),

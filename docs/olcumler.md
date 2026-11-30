@@ -292,3 +292,11 @@ target\release\portfoy-guard.exe --benchmark uretilen\f1-42\access.log --ayarlar
   214 828 / 213 800 satır/sn (≈ +1,4 µs/satır). Satır başına alan önbelleği öncesi 208 421 / 201 288 satır/sn.
 - SigmaHQ deposundaki gerçek web kurallarıyla uyumluluk (kaçı yüklenir, kaçı reddedilir) ÖLÇÜLMEDİ: depoyu
   indirmek gerekiyor (DRL 1.1 lisansı; projeye kopyalanmaz).
+
+## Faz 8.2: ortak olay kaydı (2026-11-30)
+
+- Değerlendirme çıktısı (Faz 1 verisi, 5 tohum, varsayılan ayar): 8.2 öncesiyle **satır satır aynı**.
+- Hız (tohum 42, 1 M satır, `--benchmark`, iki ölçüm): uçtan uca kanalsız 308 874-310 024 → **276 762-276 817
+  satır/sn** (≈ %10, ≈ +0,37 µs/satır); SQLite kayıtlı 165 969-168 286 → 153 714-154 538 satır/sn. Neden: her
+  satır için kalıcı olay kimliği (SHA-256) ve konum metni. Şimdilik kabul; gerekirse konum metni ayırmadan
+  hesaplanabilir.

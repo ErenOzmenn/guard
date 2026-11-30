@@ -75,6 +75,7 @@ pub enum SahipliOlay {
 }
 
 impl SahipliOlay {
+    #[cfg(test)]
     pub fn olay(&self) -> Olay<'_> {
         match self {
             SahipliOlay::Hesap(h) => Olay::Hesap(h),
@@ -88,7 +89,8 @@ impl SahipliOlay {
 pub trait Kaynak {
     fn ad(&self) -> &'static str;
     /// Son okumadan beri oluşan olaylar. Hata kaynağı durdurmaz; çağıran bir sonraki turda yeniden dener.
-    fn oku(&mut self) -> Result<Vec<SahipliOlay>, String>;
+    /// Her olay kaynak içindeki konumuyla (kalıcı olay kimliği bundan türetilir, 8.2).
+    fn oku(&mut self) -> Result<Vec<crate::olay_kaydi::KaynakOlayi>, String>;
 }
 
 /// Olay işleyen dedektör. Metot adları `Dedektor`'dan farklı: iki trait'i birden uygulayan tiplerde
@@ -154,8 +156,16 @@ mod testler {
         fn ad(&self) -> &'static str {
             "sso_denetim"
         }
-        fn oku(&mut self) -> Result<Vec<SahipliOlay>, String> {
-            Ok(self.bekleyen.drain(..).map(SahipliOlay::Hesap).collect())
+        fn oku(&mut self) -> Result<Vec<crate::olay_kaydi::KaynakOlayi>, String> {
+            Ok(self
+                .bekleyen
+                .drain(..)
+                .enumerate()
+                .map(|(i, h)| crate::olay_kaydi::KaynakOlayi {
+                    olay: SahipliOlay::Hesap(h),
+                    konum: crate::olay_kaydi::Konum::satir(i as u64 + 1),
+                })
+                .collect())
         }
     }
 
