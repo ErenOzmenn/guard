@@ -846,3 +846,19 @@ Düzeltme (aynı gün): 1a75a43 commit'i kontrol KIRMIZIYKEN atıldı (komutlar 
 ihlali). Kırmızının nedeni gerçekti: `--acikla`'nın "saklanacak hali" satırı, 7.3'ün testli garantisine (açıklama
 çıktısında sorgu değeri yok) aykırı olarak sıradan adlı kısa sırrı gösteriyordu. Satır artık gösterim kuralıyla
 maskeli ("Saklanacak alanlar"). Bundan sonra commit yalnızca kontrolün çıkış kodu 0 ise atılıyor.
+
+### 2026-11-30 Faz 8.4: ham olay deposu
+Yapılanlar: `src/ham_depo.rs` (ayrı dosya, varsayılan `<olay db>-ham.db`, INSERT OR IGNORE ile idempotent yazma,
+süre + kota temizliği, kullanılan boyut ve "gerçekte tutulan gün", kimlikle okuma), `ham_depo` ayarları (aktif
+varsayılan açık, 30 gün, 2048 MB, ek sır parametreleri; doğrulanır), işleyicide tampon (1000 olay ya da servis
+2 sn'de bir; alarm yazımından SONRA, D9), açılışta ve 10 dk'da bir temizlik, kapanışta (Drop) boşaltma, özet
+satırı, benchmark adımı.
+Bulgular ve düzeltmeler (hepsi testle ya da ölçümle):
+- Kota silmesi her şeyi siliyordu: (1) adım (5000) test verisinden büyüktü → adım taşmayla orantılı; (2) rastgele
+  birincil anahtarda silinen satırlar sayfaları boşaltmıyordu → satırlar ekleme sırasıyla (rowid).
+- WAL'a geçmek auto_vacuum'u etkisiz bırakıyordu (dosya küçülmedi) → auto_vacuum WAL'dan önce.
+- Yazma 20 kat yavaştı (7 000 satır/sn): rastgele özet kimliğin UNIQUE indeksi. Kimliğe zaman öneki (üst 48 bit
+  ms) eklendi, IP/hesap indeksleri kaldırıldı → 79 000 satır/sn. Tasarım D3 ve D7 güncellendi.
+Kabul: önce kırmızı (kota testi). Yazma/okuma/tekrar yok, süre sınırı, kota en eskiden siler ve dosya küçülür,
+sır dosya baytlarında yok (saldırı yükü var), işleyici yeniden işlemede çoğaltmıyor, kapanışta tampon yazılıyor.
+5 tohum aynı.

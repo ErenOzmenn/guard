@@ -135,7 +135,7 @@
   Denetim zincirinden ayrı. Varsayılan 8.1 kararına göre (öneri: açık); kapalıyken dayanak olayların ve 8.12
   toparlanmasının olmayacağı panelde ve belgede açıkça yazılır.
 - **Kabul (testli):**
-  - Süre ve kota sınırının ikisi de ayrı testte siliyor.
+  - Süre ve kota sınırının ikisi de ayrı testte siliyor. ✅ (ham_depo testleri)
   - Silme yalnızca bu iki yolla ya da yönetici komutuyla yapılabiliyor.
   - 1 M satırda depo boyutu ve hız etkisi ölçülüp `olcumler.md`'ye yazılıyor.
 - **Commit:** `feat: ham olay deposu ve saklama`

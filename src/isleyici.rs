@@ -5,6 +5,7 @@
 
 use crate::alert::AlarmKanali;
 use crate::ayarlar::Ayarlar;
+use crate::ayarlar::HamDepoAyarlari;
 use crate::beyaz_liste::BeyazListe;
 use crate::detectors::bruteforce::BruteForceDedektoru;
 use crate::detectors::hesap::HesapRiskAnalizcisi;
@@ -15,15 +16,17 @@ use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::sigma::SigmaDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::Alarm;
+use crate::ham_depo::{HamDepo, HamDepoDurumu};
 use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
-use crate::olay_kaydi::{Konum, OlayKaydi};
+use crate::olay_kaydi::{Konum, OlayKaydi, SaklananOlay};
 use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
 use chrono::{Local, TimeDelta};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Erişim logu toplayıcısının olay kaydındaki adı.
 pub const KAYNAK_ERISIM_LOGU: &str = "erisim_logu";
@@ -38,6 +41,8 @@ pub struct CalismaDurumu {
     pub uzun_satir: AtomicU64,
     /// Telegram kuyruğu taştığı için atılan mesajlar (7.10).
     pub telegram_dusen: AtomicU64,
+    /// Ham olay deposuna yazılamayıp atılan olaylar (8.4; sessiz kayıp yok).
+    pub ham_yazilamayan: AtomicU64,
     /// Dedektör adı -> ürettiği alarm sayısı (bu çalıştırmada).
     pub alarm_sayilari: Mutex<BTreeMap<&'static str, u64>>,
     /// Son işlenen log satırının zamanı.
@@ -92,7 +97,22 @@ pub struct Isleyici {
     uygulama: String,
     /// Konumu verilmeyen satırların (`satir_isle`) sıra numarası: `satir:<n>` konumu.
     satir_no: u64,
+    /// Ham olay deposu (8.4; bağlıysa). Olaylar tamponlanır, alarmlarından SONRA toplu yazılır (D9).
+    ham: Option<HamYazici>,
 }
+
+/// Ham depoya toplu yazıcı.
+struct HamYazici {
+    depo: HamDepo,
+    tampon: Vec<SaklananOlay>,
+    ayar: HamDepoAyarlari,
+    son_temizlik: Option<Instant>,
+}
+
+/// Tampon bu kadar olay biriktirince yazılır (servis ayrıca periyodik boşaltır).
+const HAM_TAMPON: usize = 1_000;
+/// Ham depo saklama temizliği en çok bu aralıkla.
+const HAM_TEMIZLIK_ARALIGI: Duration = Duration::from_secs(600);
 
 /// Ayarlar doğrulanmış olmalı; yine de geçersiz kural varsa uyarıp boş liste kullanır (servis durmasın).
 fn beyaz_listeyi_kur(a: &Ayarlar) -> BeyazListe {
@@ -201,6 +221,7 @@ impl Isleyici {
             durum: Arc::new(CalismaDurumu::default()),
             uygulama: ayarlar.kaynaklar.uygulama.clone(),
             satir_no: 0,
+            ham: None,
         }
     }
 
@@ -235,6 +256,11 @@ impl Isleyici {
         }
         self.beyaz_liste = beyaz_listeyi_kur(ayarlar);
         self.uygulama.clone_from(&ayarlar.kaynaklar.uygulama);
+        if let Some(h) = self.ham.as_mut() {
+            // Açma/kapama ve yol yeniden başlatınca; süre, kota ve sır listesi hemen geçerli.
+            h.ayar.clone_from(&ayarlar.ham_depo);
+            h.son_temizlik = None;
+        }
         yenilenen
     }
 
@@ -282,6 +308,57 @@ impl Isleyici {
     /// Ortak olay kaydını dedektörlerden geçirir (8.2: her olay buradan geçer).
     pub fn kayit_isle(&mut self, kayit: &OlayKaydi, ogren: bool) {
         self.olay_isle(&kayit.olay(), ogren);
+        let dolu = match self.ham.as_mut() {
+            Some(h) => {
+                h.tampon.push(kayit.saklanacak(&h.ayar.ek_sir_parametreleri));
+                h.tampon.len() >= HAM_TAMPON
+            }
+            None => false,
+        };
+        if dolu {
+            self.ham_bosalt();
+        }
+    }
+
+    /// Ham olay deposunu bağlar (8.4). Açılışta bir kez saklama temizliği yapılır.
+    pub fn ham_depo_bagla(&mut self, depo: HamDepo, ayar: &HamDepoAyarlari) {
+        self.ham = Some(HamYazici {
+            depo,
+            tampon: Vec::new(),
+            ayar: ayar.clone(),
+            son_temizlik: None,
+        });
+        self.ham_bosalt();
+    }
+
+    /// Tampondaki olayları ham depoya yazar; zamanı geldiyse saklama temizliği yapar. Yazma hatası servisi
+    /// durdurmaz: uyarı + sayaç, o toplu iş atılır (bellek sınırlı kalsın).
+    pub fn ham_bosalt(&mut self) {
+        let Some(h) = self.ham.as_mut() else { return };
+        if !h.tampon.is_empty() {
+            let tampon = std::mem::take(&mut h.tampon);
+            if let Err(hata) = h.depo.yaz(&tampon) {
+                self.durum
+                    .ham_yazilamayan
+                    .fetch_add(tampon.len() as u64, Ordering::Relaxed);
+                eprintln!(
+                    "Uyarı: ham olay deposuna yazılamadı ({} olay atıldı): {hata}",
+                    tampon.len()
+                );
+            }
+        }
+        if h.son_temizlik.is_none_or(|t| t.elapsed() >= HAM_TEMIZLIK_ARALIGI) {
+            h.son_temizlik = Some(Instant::now());
+            let kota = h.ayar.kota_mb.saturating_mul(1024 * 1024);
+            if let Err(hata) = h.depo.temizle(Local::now().fixed_offset(), h.ayar.saklama_gun, kota) {
+                eprintln!("Uyarı: ham olay deposu temizlenemedi: {hata}");
+            }
+        }
+    }
+
+    /// Ham deponun durumu (bağlı değilse `None`).
+    pub fn ham_durumu(&self) -> Option<HamDepoDurumu> {
+        self.ham.as_ref().and_then(|h| h.depo.durum().ok())
     }
 
     /// Konumu bilinmeyen satır (bellekteki satırlar, testler): `satir:<sıra no>` konumuyla işlenir.
@@ -337,6 +414,19 @@ impl Isleyici {
         ] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
+        if let Some(d) = self.ham_durumu() {
+            println!(
+                "  ham depo     {} olay, {:.1} MB, {} günlük (en eski {}){}",
+                d.kayit,
+                d.boyut_bayt as f64 / (1024.0 * 1024.0),
+                d.kalan_gun,
+                d.en_eski.as_deref().unwrap_or("-"),
+                match self.durum.ham_yazilamayan.load(Ordering::Relaxed) {
+                    0 => String::new(),
+                    n => format!(", YAZILAMAYAN {n}"),
+                }
+            );
+        }
         let beyaz = self.durum.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default();
         for (kural, adet) in beyaz {
             println!("  beyaz liste  {adet} satır atlandı ({kural})");
@@ -347,6 +437,13 @@ impl Isleyici {
 /// Ayrı fonksiyon (metot değil): `satir_isle` içinde `self.dedektorler` ödünç alınmışken
 /// `self.kanallar`'ı ayrıca ödünç verebilmek için. Rust iki farklı alanı aynı anda ödünç
 /// vermeye izin verir, ama `&mut self` alan bir metodu çağırmaya izin vermez.
+/// İşleyici bırakılırken tamponda kalan ham olaylar yazılır (kayıp yok).
+impl Drop for Isleyici {
+    fn drop(&mut self) {
+        self.ham_bosalt();
+    }
+}
+
 fn kanallara_gonder(kanallar: &mut [Box<dyn AlarmKanali>], alarm: &Alarm) {
     for kanal in kanallar.iter_mut() {
         // Bir kanal başarısız olursa diğerleri yine denensin; program durmasın.
@@ -522,5 +619,36 @@ mod testler {
         ayarlar.populasyon.min_ip = 3;
         i.ayarlari_uygula(&ayarlar);
         assert_eq!(populasyon_alarmi(&mut i, 20), 1);
+    }
+
+    /// 8.4: olaylar ham depoya yazılır; aynı satırlar aynı konumlarla yeniden işlenince kayıt artmaz (D9).
+    #[test]
+    fn ham_depoya_yazar_yeniden_islemede_cogaltmaz() {
+        let yol = std::env::temp_dir().join(format!("pg-isleyici-ham-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&yol);
+        let satirlar: Vec<String> = (0..5)
+            .map(|i| {
+                format!("203.0.113.7 - - [30/Nov/2026:10:00:0{i} +0300] \"POST /giris HTTP/1.1\" 401 10 \"-\" \"x\"")
+            })
+            .collect();
+        let isle = || {
+            let mut i = Isleyici::new(&Ayarlar::default(), Vec::new());
+            i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &HamDepoAyarlari::default());
+            for (n, s) in satirlar.iter().enumerate() {
+                i.satir_isle_konumlu(s, &Konum::dosya(None, n as u64 * 100));
+            }
+            i.ham_bosalt();
+            i.ham_durumu().unwrap().kayit
+        };
+        assert_eq!(isle(), 5);
+        assert_eq!(isle(), 5, "yeniden işleme kayıt çoğalttı");
+        // Bırakılırken (drop) tamponda kalan da yazılır.
+        {
+            let mut i = Isleyici::new(&Ayarlar::default(), Vec::new());
+            i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &HamDepoAyarlari::default());
+            i.satir_isle_konumlu(&satirlar[0], &Konum::dosya(None, 999));
+        }
+        assert_eq!(HamDepo::ac(&yol).unwrap().durum().unwrap().kayit, 6);
+        let _ = std::fs::remove_file(&yol);
     }
 }

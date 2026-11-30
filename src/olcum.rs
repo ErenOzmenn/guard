@@ -270,6 +270,36 @@ pub fn benchmark(log: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<()
         &Olcum { sure, ek_bellek },
         usize::try_from(kayitli).ok(),
     );
+
+    // + ham olay deposu (8.4): her olay ayıklanıp ayrı dosyaya toplu yazılır.
+    let ham = std::env::temp_dir().join(format!("pg-benchmark-{}-ham.db", std::process::id()));
+    let _ = fs::remove_file(&db);
+    let _ = fs::remove_file(&ham);
+    let depo = OlayDeposu::ac(&db).map_err(|h| format!("geçici veritabanı: {h}"))?;
+    let mut isleyici = Isleyici::new(ayarlar, vec![Box::new(depo)]);
+    let ham_depo = crate::ham_depo::HamDepo::ac(&ham).map_err(|h| format!("geçici ham depo: {h}"))?;
+    isleyici.ham_depo_bagla(ham_depo, &ayarlar.ham_depo);
+    let taban = bellek_simdi();
+    bellek_tepe_sifirla();
+    let baslama = Instant::now();
+    for s in &satirlar {
+        isleyici.satir_isle(s);
+    }
+    isleyici.ham_bosalt();
+    let sure = baslama.elapsed();
+    let ek_bellek = taban.zip(bellek_tepe()).map(|(t, p)| p.saturating_sub(t));
+    let ham_kayit = isleyici.ham_durumu().map(|d| d.kayit).unwrap_or(-1);
+    drop(isleyici);
+    let ham_boyut = fs::metadata(&ham).map(|m| m.len()).unwrap_or(0);
+    let _ = fs::remove_file(&db);
+    let _ = fs::remove_file(&ham);
+    hiz_satiri("uçtan uca + SQLite + ham depo", n, &Olcum { sure, ek_bellek }, None);
+    println!();
+    println!(
+        "Ham depo: {ham_kayit} olay, dosya {:.1} MB ({:.0} bayt/olay).",
+        ham_boyut as f64 / (1024.0 * 1024.0),
+        ham_boyut as f64 / ham_kayit.max(1) as f64
+    );
     println!();
     println!("Not: SQLite satırındaki alarm sayısı veritabanına yazılan (tekrarları atılmış) kayıt sayısıdır.");
     Ok(())

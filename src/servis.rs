@@ -147,6 +147,8 @@ pub async fn calistir(
     }
     let mut zamanlayici = tokio::time::interval(Duration::from_secs(ayarlar.kaynaklar.site_db_kontrol_sn));
     let mut ayar_kanali_acik = true;
+    // Ham olay deposu tamponu: dolunca zaten yazılır; sakin trafikte de en geç 2 sn'de bir (8.4).
+    let mut ham_zamanlayici = tokio::time::interval(Duration::from_secs(2));
 
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -175,6 +177,7 @@ pub async fn calistir(
             },
 
             // Site veritabanı kontrol zamanı. `if hesap.is_some()`: kapalıysa beklenmez.
+            _ = ham_zamanlayici.tick() => isleyici.ham_bosalt(),
             _ = zamanlayici.tick(), if hesap.is_some() => {
                 if let Some(h) = hesap.as_mut() {
                     h.kontrol_et(isleyici);

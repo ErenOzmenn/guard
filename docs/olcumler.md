@@ -300,3 +300,19 @@ target\release\portfoy-guard.exe --benchmark uretilen\f1-42\access.log --ayarlar
   satır/sn** (≈ %10, ≈ +0,37 µs/satır); SQLite kayıtlı 165 969-168 286 → 153 714-154 538 satır/sn. Neden: her
   satır için kalıcı olay kimliği (SHA-256) ve konum metni. Şimdilik kabul; gerekirse konum metni ayırmadan
   hesaplanabilir.
+
+## Faz 8.4: ham olay deposu (2026-11-30)
+
+Tohum 42 Faz 1 verisi, 1 M satır, release, `--benchmark` (yeni satır "uçtan uca + SQLite + ham depo"), iki ölçüm.
+
+| Durum | Satır/sn | Ham depo |
+|---|---:|---|
+| Uçtan uca + SQLite kayıt (ham depo yok) | 155 051-155 396 | - |
+| İlk uygulama: rastgele özet kimlik, UNIQUE + 3 indeks, her toplu işte fsync | 7 053-7 263 | 416,7 MB (437 bayt/olay) |
+| + WAL, synchronous=NORMAL, 64 MB önbellek | 9 219 | 416,2 MB |
+| **Zaman önekli kimlik, yalnızca UNIQUE(kimlik) + ms indeksi** | **78 729-78 830** | **365,1 MB (383 bayt/olay)** |
+
+- Darboğaz deneyle bulundu (200 000 satırlık örnek): rastgele sıralı UNIQUE kimlik indeksi olay başına ~30 µs;
+  IP indeksi ~24 µs. Kimliğe zaman öneki eklenince eklemeler indeksin sonuna yapılıyor.
+- Ham depo olay başına ≈ 6 µs ekliyor. 2 GB kota ≈ 5,5 M olay; günde 100 000 istek alan bir site için ≈ 38 MB/gün.
+- Değerlendirme çıktısı (5 tohum) 8.3 sonrasıyla aynı (ham depo değerlendirmede kullanılmıyor).

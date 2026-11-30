@@ -57,6 +57,7 @@ pub struct Ayarlar {
     pub telegram: TelegramAyarlari,
     pub panel: PanelAyarlari,
     pub sigma: SigmaAyarlari,
+    pub ham_depo: HamDepoAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
@@ -204,6 +205,34 @@ impl Default for SigmaAyarlari {
             aktif: false,
             kural_dizini: String::new(),
             tekrar_sn: 600,
+        }
+    }
+}
+
+/// Ham olay deposu (Faz 8.4, K1): ayıklanmış olaylar ayrı dosyada; alarm dayanakları ve yeniden başlatmada
+/// durum kurma buradan okunur. Açma/kapama ve yol değişikliği yeniden başlatınca geçerli olur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HamDepoAyarlari {
+    pub aktif: bool,
+    /// Boşsa olay veritabanının yanında `<ad>-ham.db`.
+    pub yol: String,
+    /// Bundan eski olaylar silinir...
+    pub saklama_gun: i64,
+    /// ...ve dosya bu boyutu aşarsa en eskiden başlanarak silinir (hangisine önce ulaşılırsa).
+    pub kota_mb: u64,
+    /// Değeri her zaman maskelenecek ek sorgu parametre adları (küçük harf; K1b).
+    pub ek_sir_parametreleri: Vec<String>,
+}
+
+impl Default for HamDepoAyarlari {
+    fn default() -> Self {
+        HamDepoAyarlari {
+            aktif: true,
+            yol: String::new(),
+            saklama_gun: 30,
+            kota_mb: 2048,
+            ek_sir_parametreleri: Vec::new(),
         }
     }
 }
@@ -525,6 +554,20 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        let hd = &self.ham_depo;
+        if !(1..=3650).contains(&hd.saklama_gun) || !(10..=1_048_576).contains(&hd.kota_mb) || hd.yol.len() > 500 {
+            h.push("Ham depo: saklama 1-3650 gün, kota 10-1048576 MB, yol en fazla 500 karakter olmalı.".to_string());
+        }
+        if hd.ek_sir_parametreleri.len() > 100
+            || hd.ek_sir_parametreleri.iter().any(|p| {
+                !(1..=64).contains(&p.len())
+                    || !p
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+            })
+        {
+            h.push("Ek sır parametreleri: en çok 100 ad, her biri 1-64 karakter (küçük harf, rakam, _ -).".to_string());
+        }
         let s = &self.sigma;
         if !(0..=86_400).contains(&s.tekrar_sn) || s.kural_dizini.len() > 500 {
             h.push("Sigma tekrar süresi 0-86400 sn, kural dizini en fazla 500 karakter olmalı.".to_string());

@@ -16,17 +16,25 @@ use std::path::Path;
 /// Dosya parmak izi için okunan baş kısım (bayt).
 pub const PARMAK_IZI_BAYT: usize = 1024;
 
-/// Kalıcı, deterministik olay kimliği: `SHA-256(kaynak ‖ 0x00 ‖ konum)`'un ilk 16 baytı (D3).
+/// Kalıcı, deterministik olay kimliği (D3): üst 48 bit olay zamanı (UTC milisaniye), alt 80 bit
+/// `SHA-256(kaynak ‖ 0x00 ‖ konum)`'un ilk 10 baytı. Zaman önde olduğu için kimlikler zamana göre sıralanır:
+/// ham depoda kimlik indeksine eklemeler sona yapılır (rastgele özet indeksi yazmayı ~20 kat yavaşlatıyordu,
+/// 8.4 ölçümü). Aynı olay yeniden okunduğunda zamanı da konumu da aynıdır: kimlik değişmez.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OlayKimligi(pub u128);
 
 impl OlayKimligi {
-    pub fn hesapla(kaynak: &str, konum: &Konum) -> Self {
+    pub fn hesapla(kaynak: &str, konum: &Konum, zaman: &DateTime<FixedOffset>) -> Self {
         let mut h = Sha256::new();
         h.update(kaynak.as_bytes());
         h.update([0u8]);
         h.update(konum.0.as_bytes());
-        OlayKimligi(u128::from_be_bytes(ilk_16(&h.finalize())))
+        let ozet = u128::from_be_bytes(ilk_16(&h.finalize())) >> 48;
+        // 48 bit milisaniye: 1970'ten önce 0, ~10889 yılından sonra doygun.
+        let ms = u128::try_from(zaman.timestamp_millis().max(0))
+            .unwrap_or(0)
+            .min((1 << 48) - 1);
+        OlayKimligi((ms << 80) | ozet)
     }
 }
 
@@ -213,7 +221,7 @@ impl OlayKaydi {
             _ => Sonuc::Bilinmiyor,
         };
         OlayKaydi {
-            kimlik: OlayKimligi::hesapla(kaynak, konum),
+            kimlik: OlayKimligi::hesapla(kaynak, konum, &kayit.zaman),
             kaynak: kaynak.to_string(),
             uygulama: uygulama.to_string(),
             zaman: kayit.zaman,
@@ -229,7 +237,7 @@ impl OlayKaydi {
 
     /// Kaynak arayüzünden gelen olaydan (site DB, TLS).
     pub fn kaynaktan(o: KaynakOlayi, kaynak: &str, uygulama: &str) -> Self {
-        let kimlik = OlayKimligi::hesapla(kaynak, &o.konum);
+        let konum = o.konum;
         let (zaman, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, uygulama, govde) = match o.olay {
             SahipliOlay::Hesap(h) => {
                 let (kategori, eylem, sonuc, ip, kullanici) = match &h {
@@ -300,7 +308,7 @@ impl OlayKaydi {
             }
         };
         OlayKaydi {
-            kimlik,
+            kimlik: OlayKimligi::hesapla(kaynak, &konum, &zaman),
             kaynak: kaynak.to_string(),
             uygulama,
             zaman,
@@ -402,14 +410,22 @@ mod testler {
 
     #[test]
     fn kimlik_deterministik_ve_konuma_bagli() {
-        let a = OlayKimligi::hesapla("erisim_logu", &Konum::satir(1));
-        assert_eq!(a, OlayKimligi::hesapla("erisim_logu", &Konum::satir(1)));
-        assert_ne!(a, OlayKimligi::hesapla("erisim_logu", &Konum::satir(2)));
-        assert_ne!(a, OlayKimligi::hesapla("site_db", &Konum::satir(1)));
+        let a = OlayKimligi::hesapla("erisim_logu", &Konum::satir(1), &z());
+        assert_eq!(a, OlayKimligi::hesapla("erisim_logu", &Konum::satir(1), &z()));
+        assert_ne!(a, OlayKimligi::hesapla("erisim_logu", &Konum::satir(2), &z()));
+        assert_ne!(a, OlayKimligi::hesapla("site_db", &Konum::satir(1), &z()));
+        // Zaman önde: daha geç olay daha büyük kimlik (ham depoda sona ekleme).
+        let sonra = OlayKimligi::hesapla(
+            "erisim_logu",
+            &Konum::satir(1),
+            &(z() + chrono::TimeDelta::milliseconds(1)),
+        );
+        assert!(sonra > a);
+        assert!(sonra.to_string() > a.to_string(), "onaltılık gösterim de sıralı");
         // Ayırıcı: ("ab", "c") ile ("a", "bc") karışmaz.
         assert_ne!(
-            OlayKimligi::hesapla("ab", &Konum(String::from("c"))),
-            OlayKimligi::hesapla("a", &Konum(String::from("bc")))
+            OlayKimligi::hesapla("ab", &Konum(String::from("c")), &z()),
+            OlayKimligi::hesapla("a", &Konum(String::from("bc")), &z())
         );
         assert_eq!(a.to_string().len(), 32);
     }
@@ -448,7 +464,7 @@ mod testler {
     #[test]
     fn log_alanlari() {
         let k = OlayKaydi::logdan(log("203.0.113.1", 401), "erisim_logu", "site", &Konum::satir(3));
-        assert_eq!(k.kimlik, OlayKimligi::hesapla("erisim_logu", &Konum::satir(3)));
+        assert_eq!(k.kimlik, OlayKimligi::hesapla("erisim_logu", &Konum::satir(3), &z()));
         assert_eq!((k.kaynak.as_str(), k.uygulama.as_str()), ("erisim_logu", "site"));
         assert_eq!(
             (k.kategori, k.eylem, k.sonuc),
@@ -483,7 +499,7 @@ mod testler {
         );
         assert_eq!(
             k.kimlik,
-            OlayKimligi::hesapla("site_db", &Konum::db("giris_denemeleri", 7))
+            OlayKimligi::hesapla("site_db", &Konum::db("giris_denemeleri", 7), &z())
         );
         assert_eq!(
             (k.kategori, k.eylem, k.sonuc),

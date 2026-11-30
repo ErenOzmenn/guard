@@ -13,6 +13,7 @@ mod config;
 mod denetim;
 mod detectors;
 mod giris;
+mod ham_depo;
 mod isleyici;
 mod korelasyon;
 mod kurallar;
@@ -176,7 +177,9 @@ fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
         return 1;
     };
     let mut isleyici = Isleyici::new(ayarlar, kanallar);
+    ham_depoyu_bagla(arg, ayarlar, &mut isleyici);
     let sonuc = tek_seferlik(ayarlar, &mut isleyici);
+    isleyici.ham_bosalt();
     bitir(arg, ayarlar, &isleyici, sonuc)
 }
 
@@ -187,6 +190,7 @@ async fn servis_komutu(arg: &Argumanlar, ayarlar: Ayarlar, panel: bool, bastan: 
         return 1;
     };
     let mut isleyici = Isleyici::new(&ayarlar, kanallar);
+    ham_depoyu_bagla(arg, &ayarlar, &mut isleyici);
     let (ayar_gonderici, ayar_alici) = watch::channel(ayarlar.clone());
     // Telegram sadece canlı modda: tek seferlik taramada geçmiş alarmlar telefona yağmasın.
     let telegram = TelegramIstemci::yukle();
@@ -221,7 +225,30 @@ async fn servis_komutu(arg: &Argumanlar, ayarlar: Ayarlar, panel: bool, bastan: 
     }
     // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
     let sonuc = servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, bastan, panel).await;
+    isleyici.ham_bosalt();
     bitir(arg, &ayarlar, &isleyici, sonuc)
+}
+
+/// Ham olay deposu açıksa açar ve işleyiciye bağlar (8.4). Açılamazsa uyarır; izleme sürer (alarmlar yine
+/// denetim kaydına yazılır, yalnızca dayanak olaylar saklanmaz).
+fn ham_depoyu_bagla(arg: &Argumanlar, ayarlar: &Ayarlar, isleyici: &mut Isleyici) {
+    if !ayarlar.ham_depo.aktif {
+        println!("Ham olay deposu: kapalı (alarm dayanakları saklanmaz)");
+        return;
+    }
+    let yol = ham_depo::varsayilan_yol(&arg.db_yolu, &ayarlar.ham_depo.yol);
+    match ham_depo::HamDepo::ac(&yol) {
+        Ok(depo) => {
+            println!(
+                "Ham olay deposu: {} ({} gün ya da {} MB)",
+                yol.display(),
+                ayarlar.ham_depo.saklama_gun,
+                ayarlar.ham_depo.kota_mb
+            );
+            isleyici.ham_depo_bagla(depo, &ayarlar.ham_depo);
+        }
+        Err(hata) => eprintln!("Uyarı: ham olay deposu açılamadı ({}): {hata}", yol.display()),
+    }
 }
 
 /// Tarama/takip sonucu: hata varsa yazar, özet ve veritabanı toplamını gösterir; çıkış kodu.

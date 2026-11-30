@@ -62,7 +62,10 @@ OlayKaydi {
 
 ### D3. Deterministik olay kimliği
 
-`OlayKimligi = SHA-256(kaynak ‖ 0x00 ‖ konum_anahtari)` sonucunun ilk 16 baytı (u128; gösterimde 32 hex).
+`OlayKimligi` (u128; gösterimde 32 hex) = **üst 48 bit olay zamanı (UTC ms) + alt 80 bit `SHA-256(kaynak ‖ 0x00 ‖
+konum_anahtari)`**. Zaman öneki 8.4 ölçümüyle eklendi: tamamen rastgele kimliğin UNIQUE indeksine ekleme, ham
+depo yazımını ~20 kat yavaşlatıyordu (7 000 satır/sn); zaman önekli kimlikle eklemeler indeksin sonuna yapılır
+(79 000 satır/sn). Yeniden okunan olayın zamanı ve konumu aynıdır, kimlik deterministik kalır.
 
 | Kaynak | Konum anahtarı |
 |---|---|
@@ -133,8 +136,12 @@ Alarma eklenen alanlar:
   (kişisel veri ve boyut farklı; silme serbest, zincirde silme yok).
 - **Varsayılan açık.** Dayanak olaylar ve 8.12 toparlanması ona bağlı. Kapalıyken: alarm ayrıntısında "ham depo
   kapalı", açılışta durum kurma yapılmaz ve bu bildirilir.
-- Tablo: `olaylar(kimlik BLOB PRIMARY KEY, gun INTEGER, zaman, kaynak, uygulama, kategori, eylem, sonuc,
-  kaynak_ip, kullanici, makine, govde JSON)`; indeksler: `zaman`, `kaynak_ip`, `(uygulama, kullanici)`, `gun`.
+- Tablo (8.4 uygulaması): `olaylar(id INTEGER PRIMARY KEY, kimlik TEXT UNIQUE, ms, zaman, kaynak, uygulama, kategori, eylem, sonuc,
+  kaynak_ip, kullanici, makine, ayrinti JSON)`; satırlar ekleme sırasıyla (kota silmesi bitişik sayfaları boşaltır),
+  tek ek indeks `ms`. **IP ve hesap indeksi yok:** rastgele sıralı indeksler yazmayı belirgin yavaşlatıyor
+  (ölçüldü); bir varlığın son kayıtları zaman aralığıyla daraltılarak aranır. Gün bölümü sütunu yerine `ms`.
+- Dosya WAL + `synchronous=NORMAL` (denetim kaydı değil; elektrik kesintisinde son işlem kaybolabilir, D9'a göre
+  yeniden işlenir), önbellek 64 MB.
 - Yazma `INSERT OR IGNORE` (kimlik deterministik → yeniden işleme idempotent), toplu ve sınırlı kuyrukla.
 - **Saklama:** "30 gün ya da 2 GB, hangisine önce ulaşılırsa". Süre: `gun < bugün - 30` silinir. Kota: dosya
   boyutu sınırı aşınca en eski günden başlayarak silinir. Veritabanı oluşturulurken `auto_vacuum = INCREMENTAL`
