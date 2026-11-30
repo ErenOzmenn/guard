@@ -879,3 +879,22 @@ Kabul: tek entegrasyon testi beş türün (brute force, SQLi, tarama, çok 404, 
 okuyor, tetikleyenin IP ve zamanını doğruluyor, toplu sayıları (5/5, 20) ve parmak izinin yeniden işlemede aynı
 kaldığını sınıyor; hesap riski testi başarısız girişlerin dayanakta olduğunu sınıyor; Sigma etiketi testi. 5 tohum
 aynı; hız değişmedi (olay başına kimlik dedektör kuyruklarında 16 bayt + Option).
+
+### 2026-11-30 Faz 8.6: denetim zinciri sürüm 2 ve göç
+Yapılanlar: `alarmlar` tablosuna `ALTER TABLE ADD COLUMN` ile sürüm 2 sütunları (surum varsayılan 1, seviye, kural,
+teknik, varliklar, dayanak, dayanak_toplam, parmak_izi); yeni kayıtlar sürüm 2 hash'iyle (`[onceki, "v2", ...v1
+alanları, ...zengin alanlar]`), eski kayıtlar sürüm 1 formülüyle doğrulanır; salt-okunur açılış göç etmez ve
+sütunsuz dosyayı sürüm 1 sayarak doğrular. Tekrar anahtarı v2: `parmak_izi` üzerinde kısmi UNIQUE indeks (eski
+anahtar da duruyor). Göç 7.5 kalıbıyla: yedek (kayıt varsa ve aynı açılışta 7.5 göçü yedek almadıysa) → BEGIN
+IMMEDIATE → kilit altında yeniden kontrol → sütunlar → indeks → değiştirme tetikleyicisi yeni sütunlarla AYNI
+işlemde yeniden kurulur (tetikleyicisiz an yok) → sayı kontrolü → commit.
+Ek karar (tasarımda yoktu): **sürüm düşüşü** bozulma sayılır. Dosyaya yazabilen biri bir v2 kaydı v1'e çevirip v1
+formülüyle yeniden mühürlerse halka tutarlı kalır ama dayanak zincir dışına çıkar; v2'den sonra v1 görülürse
+zincir "geriye gitmiş" diye bozuk. (Bütün zinciri yeniden yazan saldırganı yine çapa yakalar.)
+Kabul: sürüm 1 dosya → bir yedek, eski kayıtlar ve hash'ler aynı, karışık zincir sağlam, yeni tetikleyici dayanak
+sütununu koruyor, ikinci açılış göç/yedek yok; salt-okunur açılış dosya baytlarını değiştirmeden sürüm 1 dosyayı
+doğruluyor; göç sütunlar eklendikten ya da tetikleyici silindikten sonra kesilince her şey geri alınıyor (eski
+tetikleyici dahil) ve sonraki açılış tamamlıyor; dayanak kurcalaması ve sürüm düşüşü yakalanıyor; aynı parmak izi
+ikinci kez yazılmıyor. Saldırganı taklit eden 3 eski test sürüm 2 formülüne geçirildi (test yardımcısı
+`satiri_yeniden_hashle`). Kullanıcının gerçek `olaylar.db`'si servis bir sonraki açılışta bir kez göç edecek, yanında
+`olaylar.goc-yedek-<zaman>.db` kalacak.

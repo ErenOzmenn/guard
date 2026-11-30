@@ -274,19 +274,13 @@ mod testler {
         let z: String = saldirgan
             .query_row("SELECT zaman FROM alarmlar WHERE id = 3", [], |s| s.get(0))
             .unwrap();
-        let veri = serde_json::json!([onceki, "brute_force", "203.0.113.1", z, "zararsız"]).to_string();
-        let yeni: String = {
-            use sha2::{Digest, Sha256};
-            Sha256::digest(veri.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect()
-        };
+        let _ = (onceki, z);
         saldirgan
-            .execute(
-                "UPDATE alarmlar SET aciklama = 'zararsız', hash = ?1 WHERE id = 3",
-                [&yeni],
-            )
+            .execute("UPDATE alarmlar SET aciklama = 'zararsız' WHERE id = 3", [])
+            .unwrap();
+        let yeni = crate::storage::satiri_yeniden_hashle(&saldirgan, 3);
+        saldirgan
+            .execute("UPDATE alarmlar SET hash = ?1 WHERE id = 3", [&yeni])
             .unwrap();
         drop(saldirgan);
         let depo = OlayDeposu::ac(&db).unwrap();

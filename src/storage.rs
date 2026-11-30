@@ -38,10 +38,69 @@ fn baslangic_hash() -> String {
 /// olsun (tırnak, virgül, yeni satır) iki farklı kayıt aynı metne dönüşemez.
 fn kayit_hash(onceki: &str, tur: &str, ip: &str, zaman: &str, aciklama: &str) -> String {
     let veri = serde_json::json!([onceki, tur, ip, zaman, aciklama]).to_string();
+    onaltilik_ozet(&veri)
+}
+
+fn onaltilik_ozet(veri: &str) -> String {
     Sha256::digest(veri.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// Zengin alarm alanlarının (8.5) kayıttaki metin hali. Hash'e ve tabloya aynı metinler girer.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct EkAlanlar {
+    seviye: Option<String>,
+    kural: Option<String>,
+    teknik: Option<String>,
+    /// JSON: `{"ip": .., "hesap": [uygulama, kullanıcı] | null, "makine": .. | null}`
+    varliklar: String,
+    /// JSON: olay kimlikleri (onaltılık) dizisi.
+    dayanak: String,
+    dayanak_toplam: i64,
+    parmak_izi: Option<String>,
+}
+
+impl EkAlanlar {
+    fn alarmdan(alarm: &Alarm) -> Self {
+        let ek = &alarm.ek;
+        EkAlanlar {
+            seviye: ek.seviye.map(|s| s.ad().to_string()),
+            kural: ek.kural.clone(),
+            teknik: ek.teknik.clone(),
+            varliklar: serde_json::json!({
+                "ip": alarm.ip,
+                "hesap": ek.hesap.as_ref().map(|(u, k)| [u, k]),
+                "makine": ek.makine,
+            })
+            .to_string(),
+            dayanak: serde_json::Value::from(ek.dayanak.iter().map(|k| k.to_string()).collect::<Vec<_>>()).to_string(),
+            dayanak_toplam: i64::try_from(ek.dayanak_toplam).unwrap_or(i64::MAX),
+            parmak_izi: ek.parmak_izi.map(|p| format!("{p:032x}")),
+        }
+    }
+}
+
+/// Sürüm 2 kaydın hash'i (8.6, tasarım D6): v1 alanları + zengin alanlar; `"v2"` etiketi v1 ile karışmayı önler.
+fn kayit_hash_v2(onceki: &str, tur: &str, ip: &str, zaman: &str, aciklama: &str, ek: &EkAlanlar) -> String {
+    let veri = serde_json::json!([
+        onceki,
+        "v2",
+        tur,
+        ip,
+        zaman,
+        aciklama,
+        ek.seviye,
+        ek.kural,
+        ek.teknik,
+        ek.varliklar,
+        ek.dayanak,
+        ek.dayanak_toplam,
+        ek.parmak_izi
+    ])
+    .to_string();
+    onaltilik_ozet(&veri)
 }
 
 /// Zincir doğrulama sonucu.
@@ -170,7 +229,9 @@ impl OlayDeposu {
             islem.commit()?;
         }
         // Şema göçü (7.5): eski tekrar anahtarı (tur, ip, zaman) → (tur, ip, zaman, aciklama).
-        tekrar_anahtari_gocu(&baglanti, &|_| Ok(()))?;
+        let yedeklendi = tekrar_anahtari_gocu(&baglanti, &|_| Ok(()))?;
+        // Şema göçü (8.6): zincir sürüm 2 sütunları; aynı açılışta yedek alındıysa ikinci yedek alınmaz.
+        surum2_gocu(&baglanti, yedeklendi, &|_| Ok(()))?;
         // Alarm kanıtı (7.9): zincir DIŞI tablo (hash'e girmez; zincir biçimi ve eski kayıtlar değişmez).
         // Bütünlüğü yalnızca tetikleyicilerle korunur: dosyaya yazabilen biri değiştirirse `--dogrula` görmez.
         baglanti.execute_batch(
@@ -189,7 +250,8 @@ impl OlayDeposu {
              BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarmlar silinemez'); END;
 
              CREATE TRIGGER IF NOT EXISTS alarmlar_degistirilemez
-             BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash ON alarmlar
+             BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash, surum, seviye, kural, teknik,
+                              varliklar, dayanak, dayanak_toplam, parmak_izi ON alarmlar
              WHEN OLD.hash IS NOT NULL
              BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;
 
@@ -206,12 +268,19 @@ impl OlayDeposu {
 
     /// Bütün zinciri baştan sona doğrular.
     pub fn zinciri_dogrula(&self) -> rusqlite::Result<ZincirRaporu> {
-        let mut sorgu = self
-            .baglanti
-            .prepare("SELECT id, tur, ip, zaman, aciklama, onceki_hash, hash FROM alarmlar ORDER BY id")?;
+        // Göç etmemiş (salt-okunur açılmış) dosyada sürüm 2 sütunları yok: hepsi sürüm 1 sayılır.
+        let sql = if surum_sutunu_var(&self.baglanti)? {
+            "SELECT id, tur, ip, zaman, aciklama, onceki_hash, hash, surum, seviye, kural, teknik, varliklar,
+                    dayanak, dayanak_toplam, parmak_izi FROM alarmlar ORDER BY id"
+        } else {
+            "SELECT id, tur, ip, zaman, aciklama, onceki_hash, hash, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+               FROM alarmlar ORDER BY id"
+        };
+        let mut sorgu = self.baglanti.prepare(sql)?;
         let mut satirlar = sorgu.query([])?;
         let mut beklenen_onceki = baslangic_hash();
         let mut sayi = 0;
+        let mut en_yuksek_surum = 1;
 
         while let Some(s) = satirlar.next()? {
             sayi += 1;
@@ -236,7 +305,30 @@ impl OlayDeposu {
                     "zincir kopuk: bu kayıttan önceki kayıt silinmiş ya da değiştirilmiş",
                 ));
             }
-            if kayit_hash(&onceki, &tur, &ip, &zaman, &aciklama) != hash {
+            let surum: i64 = s.get(7)?;
+            // Sürüm düşüşü (v2'den sonra v1) olamaz: aksi halde dosyaya yazabilen biri v2 kaydı v1'e çevirip
+            // zengin alanları (dayanak) zincir dışına itebilirdi.
+            if surum < en_yuksek_surum {
+                return Ok(bozuk("kayıt sürümü geriye gitmiş (sürüm 2'den sonra sürüm 1)"));
+            }
+            en_yuksek_surum = surum;
+            let hesaplanan = match surum {
+                1 => kayit_hash(&onceki, &tur, &ip, &zaman, &aciklama),
+                2 => {
+                    let ek = EkAlanlar {
+                        seviye: s.get(8)?,
+                        kural: s.get(9)?,
+                        teknik: s.get(10)?,
+                        varliklar: s.get::<_, Option<String>>(11)?.unwrap_or_default(),
+                        dayanak: s.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                        dayanak_toplam: s.get::<_, Option<i64>>(13)?.unwrap_or_default(),
+                        parmak_izi: s.get(14)?,
+                    };
+                    kayit_hash_v2(&onceki, &tur, &ip, &zaman, &aciklama, &ek)
+                }
+                _ => return Ok(bozuk("bilinmeyen kayıt sürümü")),
+            };
+            if hesaplanan != hash {
                 return Ok(bozuk("kayıt içeriği değiştirilmiş (hash uyuşmuyor)"));
             }
             beklenen_onceki = hash;
@@ -320,11 +412,29 @@ impl OlayDeposu {
             .optional()?
             .unwrap_or_else(baslangic_hash);
         let zaman = alarm.zaman.to_rfc3339();
-        let hash = kayit_hash(&onceki, alarm.tur, &alarm.ip, &zaman, &alarm.aciklama);
+        // Yeni kayıtlar sürüm 2 (8.6): zengin alanlar da zincire girer.
+        let ek = EkAlanlar::alarmdan(alarm);
+        let hash = kayit_hash_v2(&onceki, alarm.tur, &alarm.ip, &zaman, &alarm.aciklama, &ek);
         let eklenen = islem.execute(
-            "INSERT OR IGNORE INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![alarm.tur, alarm.ip, zaman, alarm.aciklama, onceki, hash],
+            "INSERT OR IGNORE INTO alarmlar
+               (tur, ip, zaman, aciklama, onceki_hash, hash, surum, seviye, kural, teknik, varliklar, dayanak,
+                dayanak_toplam, parmak_izi)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 2, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                alarm.tur,
+                alarm.ip,
+                zaman,
+                alarm.aciklama,
+                onceki,
+                hash,
+                ek.seviye,
+                ek.kural,
+                ek.teknik,
+                ek.varliklar,
+                ek.dayanak,
+                ek.dayanak_toplam,
+                ek.parmak_izi
+            ],
         )?;
         // Kanıt (7.9): zincir DIŞI tabloya, aynı işlemde. Dedektörler kanıtı zaten maskelenmiş üretir (7.3).
         // Tekrar eden (yok sayılan) alarmın kanıtı yazılmaz.
@@ -459,9 +569,10 @@ fn yedek_yolu(db: &Path) -> std::path::PathBuf {
 /// adlandırılır, AUTOINCREMENT sayacı korunur, (5) kayıt sayısı karşılaştırılır, commit. Herhangi bir adım
 /// hata verirse işlem geri alınır (eski tablo olduğu gibi kalır). Tetikleyiciler `hazirla`'da yeniden kurulur.
 /// `ara`: adımlar arasında çağrılır (testte göçü yarıda kesmek için; üretimde hep `Ok`).
-fn tekrar_anahtari_gocu(b: &Connection, ara: &dyn Fn(&str) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+/// Dönüş: göç yapıldı (ve dosya veritabanıysa yedek alındı) mı.
+fn tekrar_anahtari_gocu(b: &Connection, ara: &dyn Fn(&str) -> rusqlite::Result<()>) -> rusqlite::Result<bool> {
     if !eski_tekrar_anahtari_var(b)? {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(yol) = b.path().filter(|p| !p.is_empty()) {
         let yedek = yedek_yolu(Path::new(yol));
@@ -470,7 +581,8 @@ fn tekrar_anahtari_gocu(b: &Connection, ara: &dyn Fn(&str) -> rusqlite::Result<(
     ara("yedek_alindi")?;
     let islem = rusqlite::Transaction::new_unchecked(b, rusqlite::TransactionBehavior::Immediate)?;
     if !eski_tekrar_anahtari_var(&islem)? {
-        return islem.commit();
+        islem.commit()?;
+        return Ok(true);
     }
     let sayac: Option<i64> = islem
         .query_row("SELECT seq FROM sqlite_sequence WHERE name = 'alarmlar'", [], |s| {
@@ -516,7 +628,105 @@ fn tekrar_anahtari_gocu(b: &Connection, ara: &dyn Fn(&str) -> rusqlite::Result<(
         // Olmaması gerekir (aynı satırlar kopyalandı); olursa işlem geri alınır.
         return Err(rusqlite::Error::InvalidQuery);
     }
+    islem.commit()?;
+    Ok(true)
+}
+
+/// Sürüm 2 sütunları (8.6). Tablo yeniden kurulmaz: `ALTER TABLE ADD COLUMN` mevcut satırlara dokunmaz.
+const SURUM2_SUTUNLARI: [(&str, &str); 8] = [
+    ("surum", "INTEGER NOT NULL DEFAULT 1"),
+    ("seviye", "TEXT"),
+    ("kural", "TEXT"),
+    ("teknik", "TEXT"),
+    ("varliklar", "TEXT"),
+    ("dayanak", "TEXT"),
+    ("dayanak_toplam", "INTEGER"),
+    ("parmak_izi", "TEXT"),
+];
+
+fn surum_sutunu_var(b: &Connection) -> rusqlite::Result<bool> {
+    b.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('alarmlar') WHERE name = 'surum'",
+        [],
+        |s| s.get(0),
+    )
+}
+
+/// Zincir sürüm 2 göçü (8.6, tasarım D6). 7.5 göçünün kalıbı: yedek (dosya veritabanıysa ve içinde kayıt varsa,
+/// aynı açılışta başka göç yedek almadıysa) → `BEGIN IMMEDIATE` → kilit altında yeniden kontrol → sütunlar,
+/// tekrar anahtarı indeksi (parmak izi), tetikleyici yeniden kurulumu → kayıt sayısı kontrolü → commit. Yarıda
+/// kesilirse işlem geri alınır; eski kayıtlar (sürüm 1) eski formülle doğrulanmaya devam eder.
+fn surum2_gocu(b: &Connection, yedek_alindi: bool, ara: &dyn Fn(&str) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+    if surum_sutunu_var(b)? {
+        return Ok(());
+    }
+    let kayit: i64 = b.query_row("SELECT COUNT(*) FROM alarmlar", [], |s| s.get(0))?;
+    if !yedek_alindi && kayit > 0 {
+        if let Some(yol) = b.path().filter(|p| !p.is_empty()) {
+            let yedek = yedek_yolu(Path::new(yol));
+            b.execute("VACUUM INTO ?1", [yedek.to_string_lossy()])?;
+        }
+    }
+    ara("yedek_alindi")?;
+    let islem = rusqlite::Transaction::new_unchecked(b, rusqlite::TransactionBehavior::Immediate)?;
+    if surum_sutunu_var(&islem)? {
+        return islem.commit();
+    }
+    for (ad, tip) in SURUM2_SUTUNLARI {
+        islem.execute_batch(&format!("ALTER TABLE alarmlar ADD COLUMN {ad} {tip};"))?;
+    }
+    ara("sutunlar_eklendi")?;
+    // Tekrar anahtarı v2: aynı kural aynı olaydan ikinci alarm üretemez (yeniden işleme, D9). Eski kayıtlarda boş.
+    // Değiştirme tetikleyicisi yeni sütunları da kapsasın diye yeniden kurulur (`hazirla` yeni tanımla kurar).
+    islem.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_alarmlar_parmak_izi ON alarmlar(parmak_izi)
+           WHERE parmak_izi IS NOT NULL;
+         DROP TRIGGER IF EXISTS alarmlar_degistirilemez;",
+    )?;
+    ara("tetikleyici_silindi")?;
+    // Yeni tanımla aynı işlemde: tetikleyicisiz bir an olmasın (`hazirla` IF NOT EXISTS ile atlar).
+    islem.execute_batch(
+        "CREATE TRIGGER alarmlar_degistirilemez
+         BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash, surum, seviye, kural, teknik,
+                          varliklar, dayanak, dayanak_toplam, parmak_izi ON alarmlar
+         WHEN OLD.hash IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'denetim kaydı: alarm içeriği değiştirilemez'); END;",
+    )?;
+    let sonra: i64 = islem.query_row("SELECT COUNT(*) FROM alarmlar", [], |s| s.get(0))?;
+    if sonra != kayit {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     islem.commit()
+}
+
+/// Testler için (saldırganı taklit): satırın şu anki içeriğiyle, kendi sürümünün formülüyle hash'i.
+#[cfg(test)]
+pub(crate) fn satiri_yeniden_hashle(b: &Connection, id: i64) -> String {
+    b.query_row(
+        "SELECT onceki_hash, tur, ip, zaman, aciklama, surum, seviye, kural, teknik, varliklar, dayanak,
+                dayanak_toplam, parmak_izi FROM alarmlar WHERE id = ?1",
+        [id],
+        |s| {
+            let (onceki, tur, ip, zaman, aciklama): (String, String, String, String, String) =
+                (s.get(0)?, s.get(1)?, s.get(2)?, s.get(3)?, s.get(4)?);
+            Ok(match s.get::<_, i64>(5)? {
+                1 => kayit_hash(&onceki, &tur, &ip, &zaman, &aciklama),
+                _ => {
+                    let ek = EkAlanlar {
+                        seviye: s.get(6)?,
+                        kural: s.get(7)?,
+                        teknik: s.get(8)?,
+                        varliklar: s.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                        dayanak: s.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                        dayanak_toplam: s.get::<_, Option<i64>>(11)?.unwrap_or_default(),
+                        parmak_izi: s.get(12)?,
+                    };
+                    kayit_hash_v2(&onceki, &tur, &ip, &zaman, &aciklama, &ek)
+                }
+            })
+        },
+    )
+    .unwrap()
 }
 
 /// Depo aynı zamanda bir alarm kanalı: alarmlar konsola yazılırken buraya da kaydedilir.
@@ -946,12 +1156,13 @@ mod testler {
                 Ok((s.get(0)?, s.get(1)?, s.get(2)?))
             })
             .unwrap();
-        let sahte = kayit_hash(&onceki, &tur, "192.0.2.200", &zaman, "kayıt 2");
+        let _ = (onceki, tur, zaman);
         depo.baglanti
-            .execute(
-                "UPDATE alarmlar SET ip = '192.0.2.200', hash = ?1 WHERE id = 2",
-                params![sahte],
-            )
+            .execute("UPDATE alarmlar SET ip = '192.0.2.200' WHERE id = 2", [])
+            .unwrap();
+        let sahte = satiri_yeniden_hashle(&depo.baglanti, 2);
+        depo.baglanti
+            .execute("UPDATE alarmlar SET hash = ?1 WHERE id = 2", params![sahte])
             .unwrap();
         let rapor = depo.zinciri_dogrula().unwrap();
         assert_eq!(rapor.ilk_bozuk_id, Some(3));
@@ -1008,10 +1219,8 @@ mod testler {
                 |s| Ok((s.get(0)?, s.get(1)?)),
             )
             .unwrap();
-        assert_eq!(
-            hash,
-            kayit_hash(&onceki, &kanitli.tur, &kanitli.ip, &kanitli.zaman, &kanitli.aciklama)
-        );
+        let _ = onceki;
+        assert_eq!(hash, satiri_yeniden_hashle(&depo.baglanti, kanitli.id));
         // Kanıt da silinemez/değiştirilemez (tetikleyici).
         assert!(depo.baglanti.execute("DELETE FROM alarm_kanitlari", []).is_err());
         assert!(depo
@@ -1032,5 +1241,183 @@ mod testler {
         assert!(liste.iter().all(|a| a.kanit.is_none()));
         drop(depo);
         let _ = std::fs::remove_dir_all(yol.parent().unwrap());
+    }
+
+    /// 7.5 anahtarlı ama sürüm 2 sütunları olmayan (8.6 öncesi) veritabanı: 3 sürüm 1 kaydı, eski tetikleyiciler.
+    fn surum1_db(yol: &Path) {
+        let b = Connection::open(yol).unwrap();
+        b.execute_batch(
+            "CREATE TABLE alarmlar (id INTEGER PRIMARY KEY AUTOINCREMENT, tur TEXT NOT NULL,
+               ip TEXT NOT NULL, zaman TEXT NOT NULL, aciklama TEXT NOT NULL,
+               kaydedilme TEXT NOT NULL DEFAULT (datetime('now')), durum TEXT NOT NULL DEFAULT 'yeni',
+               onceki_hash TEXT, hash TEXT, UNIQUE (tur, ip, zaman, aciklama));
+             CREATE INDEX idx_alarmlar_ip ON alarmlar(ip);
+             CREATE TRIGGER alarmlar_silinemez BEFORE DELETE ON alarmlar
+             BEGIN SELECT RAISE(ABORT, 'x'); END;
+             CREATE TRIGGER alarmlar_degistirilemez
+             BEFORE UPDATE OF tur, ip, zaman, aciklama, kaydedilme, onceki_hash, hash ON alarmlar
+             WHEN OLD.hash IS NOT NULL BEGIN SELECT RAISE(ABORT, 'x'); END;",
+        )
+        .unwrap();
+        let mut onceki = baslangic_hash();
+        for i in 1..=3 {
+            let zaman = format!("2026-11-30T10:00:0{i}+03:00");
+            let aciklama = format!("sürüm 1 kaydı {i}");
+            let hash = kayit_hash(&onceki, "tarama", "203.0.113.9", &zaman, &aciklama);
+            b.execute(
+                "INSERT INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash)
+                 VALUES ('tarama', '203.0.113.9', ?1, ?2, ?3, ?4)",
+                params![zaman, aciklama, onceki, hash],
+            )
+            .unwrap();
+            onceki = hash;
+        }
+    }
+
+    fn yedek_sayisi(yol: &Path) -> usize {
+        std::fs::read_dir(yol.parent().unwrap())
+            .unwrap()
+            .filter(|g| {
+                g.as_ref()
+                    .is_ok_and(|g| g.file_name().to_string_lossy().contains("goc-yedek"))
+            })
+            .count()
+    }
+
+    fn zengin_alarm(aciklama: &str, parmak: u128) -> Alarm {
+        let mut a = alarm(aciklama);
+        a.ek = crate::detectors::AlarmEki {
+            seviye: Some(crate::detectors::Seviye::Yuksek),
+            kural: Some(String::from("guard:sql_injection")),
+            teknik: Some(String::from("T1190")),
+            hesap: Some((String::from("site"), String::from("ayse"))),
+            makine: None,
+            dayanak: vec![crate::olay_kaydi::OlayKimligi(7), crate::olay_kaydi::OlayKimligi(8)],
+            dayanak_toplam: 2,
+            parmak_izi: Some(parmak),
+        };
+        a
+    }
+
+    #[test]
+    fn surum1_db_yedekli_goc_eder_karisik_zincir_saglam() {
+        let yol = gecici_db("surum2");
+        surum1_db(&yol);
+        let once = butun_kayitlar(&Connection::open(&yol).unwrap());
+        // Salt-okunur açılış göç etmez, sürüm 1 dosyayı doğrular, dosyaya dokunmaz.
+        let baytlar = std::fs::read(&yol).unwrap();
+        assert!(
+            OlayDeposu::salt_okunur_ac(&yol)
+                .unwrap()
+                .zinciri_dogrula()
+                .unwrap()
+                .saglam
+        );
+        assert_eq!(std::fs::read(&yol).unwrap(), baytlar);
+
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        assert_eq!(yedek_sayisi(&yol), 1);
+        assert_eq!(
+            butun_kayitlar(&depo.baglanti),
+            once,
+            "eski kayıtlar ve hash'ler korunmalı"
+        );
+        let surumler: Vec<i64> = depo
+            .baglanti
+            .prepare("SELECT surum FROM alarmlar ORDER BY id")
+            .unwrap()
+            .query_map([], |s| s.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(surumler, vec![1, 1, 1]);
+        depo.kaydet(&zengin_alarm("sürüm 2 kaydı", 99)).unwrap();
+        let r = depo.zinciri_dogrula().unwrap();
+        assert!(r.saglam && r.kayit_sayisi == 4, "{r:?}");
+        // Yeni tetikleyici yeni sütunları da korur.
+        assert!(depo
+            .baglanti
+            .execute("UPDATE alarmlar SET dayanak = '[]' WHERE id = 4", [])
+            .is_err());
+        drop(depo);
+        // İkinci açılış göç etmez, yeni yedek almaz.
+        let depo = OlayDeposu::ac(&yol).unwrap();
+        assert_eq!(yedek_sayisi(&yol), 1);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        drop(depo);
+        let _ = std::fs::remove_dir_all(yol.parent().unwrap());
+    }
+
+    #[test]
+    fn yarida_kesilen_surum2_gocu_geri_alinir() {
+        for adim in ["sutunlar_eklendi", "tetikleyici_silindi"] {
+            let yol = gecici_db(&format!("surum2-kesik-{adim}"));
+            surum1_db(&yol);
+            let b = Connection::open(&yol).unwrap();
+            let (once_kayit, once_sema) = (butun_kayitlar(&b), sema(&b));
+            let sonuc = surum2_gocu(&b, false, &|a| {
+                if a == adim {
+                    Err(rusqlite::Error::InvalidQuery)
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(sonuc.is_err());
+            drop(b);
+            let b = Connection::open(&yol).unwrap();
+            assert_eq!(butun_kayitlar(&b), once_kayit, "{adim}");
+            assert_eq!(sema(&b), once_sema, "{adim}");
+            assert!(!surum_sutunu_var(&b).unwrap(), "{adim}: sütunlar geri alınmalı");
+            // Eski tetikleyici yerinde.
+            assert!(b
+                .execute("UPDATE alarmlar SET aciklama = 'x' WHERE id = 1", [])
+                .is_err());
+            drop(b);
+            let depo = OlayDeposu::ac(&yol).unwrap();
+            assert!(surum_sutunu_var(&depo.baglanti).unwrap());
+            assert!(depo.zinciri_dogrula().unwrap().saglam);
+            drop(depo);
+            let _ = std::fs::remove_dir_all(yol.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn surum2_alani_kurcalanirsa_ve_surum_dusurulurse_yakalanir() {
+        let depo = OlayDeposu::bellekte().unwrap();
+        depo.kaydet(&zengin_alarm("bir", 1)).unwrap();
+        depo.kaydet(&zengin_alarm("iki", 2)).unwrap();
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        tetikleyicileri_kaldir(&depo);
+        // Dayanak değiştirildi, hash yeniden hesaplanmadı.
+        depo.baglanti
+            .execute("UPDATE alarmlar SET dayanak = '[]' WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(depo.zinciri_dogrula().unwrap().ilk_bozuk_id, Some(1));
+        // Sürüm düşürme: 2. kayıt v1 formülüyle yeniden mühürlenir (zincir halkası tutarlı) ama v2'den sonra v1.
+        let depo = OlayDeposu::bellekte().unwrap();
+        depo.kaydet(&zengin_alarm("bir", 1)).unwrap();
+        depo.kaydet(&zengin_alarm("iki", 2)).unwrap();
+        tetikleyicileri_kaldir(&depo);
+        depo.baglanti
+            .execute("UPDATE alarmlar SET surum = 1 WHERE id = 2", [])
+            .unwrap();
+        let yeni = satiri_yeniden_hashle(&depo.baglanti, 2);
+        depo.baglanti
+            .execute("UPDATE alarmlar SET hash = ?1 WHERE id = 2", [&yeni])
+            .unwrap();
+        let r = depo.zinciri_dogrula().unwrap();
+        assert_eq!(r.ilk_bozuk_id, Some(2));
+        assert!(r.neden.unwrap().contains("geriye"));
+    }
+
+    #[test]
+    fn ayni_parmak_izi_ikinci_kez_yazilmaz() {
+        let depo = OlayDeposu::bellekte().unwrap();
+        depo.kaydet(&zengin_alarm("ilk metin", 42)).unwrap();
+        // Yeniden işlemede açıklama değişse de (ör. sayaç) aynı kural + aynı tetikleyen olay tek alarm.
+        depo.kaydet(&zengin_alarm("farklı metin", 42)).unwrap();
+        depo.kaydet(&zengin_alarm("başka olay", 43)).unwrap();
+        assert_eq!(depo.alarm_sayisi().unwrap(), 2);
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
     }
 }
