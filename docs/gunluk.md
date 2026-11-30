@@ -804,3 +804,14 @@ Kullanıcı, harici önerilerin sorgusuz kabul edilmemesini istedi. Kodla karş�
 - Madde 9'un iki kanıtı: zaten plandaydı (8.10 sabit dosya, 8.22 canlı); yalnızca raporlama ayrıntısı.
 - Kapsam: her inceleme turu pilota şart ekliyor. Bu turdan sonra görev listesi donduruluyor; yeni fikirler
   "Pilot 1 sonrası" bölümüne yazılır.
+
+### 2026-11-30 Faz 8.1: olay şeması tasarımı ve olay sözlüğü
+Plan: 8A'nın bütün kararlarını tek belgede vermek (`docs/tasarim-olay-semasi.md`), değerleri ayrı sözlükte
+(`docs/olay-sozlugu.md`). Kararlar: Türkçe yapı + ECS karşılık tablosu (OCSF değil); `OlayKaydi` = ortak alanlar +
+kaynağa özel gövde (dedektörler değişmez); deterministik olay kimliği (kaynak + dosya parmak izi + bayt konumu;
+içerik özeti değil, çünkü aynı saniyedeki iki aynı istek ayrı olaydır); hesap varlığı (uygulama, kullanıcı); alarm
+parmak izi = kural + tetikleyen olay, yeni tekrar anahtarı; zincir v2 (sürüm sütunu, v1 eski formülle); ham depo
+ayrı dosya, varsayılan açık, auto_vacuum INCREMENTAL; sır ayıklama `OlayKaydi` kurulurken, dedektörler ayıklanmamış
+değeri görür; kalıcılık sırası alarm → (ham olaylar + konum tek işlem), iki dosya arası atomiklik varsayılmaz
+(SQLite ATTACH belgesi); ikinci uygulama PowerShell HttpListener. Bulgu: `LogKaydi` referer taşımıyor, 8.3 testi
+"referer depoda yok" biçiminde sınanacak.
