@@ -124,7 +124,7 @@ Büyüklük: **S** birkaç saat, **M** bir-iki oturum, **L** birkaç oturum.
 |---|---|---|---|
 | K1 | Ham olay saklama | **Kabul edildi:** Yalnızca yerelde, maskesiz IP; 30 gün ya da 2 GB (hangisine önce ulaşılırsa); panelde kalan gün sayısı; silme yalnızca süre/boyutla ya da yönetici | P1.1 |
 | K1a | Vaka kanıtı | **Kabul edildi:** izin verilen alanlar ayrı tabloda, kapanıştan itibaren 1 yıl, ayarla değiştirilebilir; "ham kayıt silindikten sonra kanıt açılabilir" testiyle | P1.1 |
-| K1b | Sır ayıklama | **Kabul edildi (iki katman):** gösterimde (alarm, liste, bildirim, CLI, ayrıntının varsayılan yanıtı) mevcut tam maskeleme korunur; ham depo ve kanıtta izin listesi + sır adlı parametre + token benzeri değer maskesi, ham değer yalnızca denetlenen ayrı istekle; parola ve özeti hiçbir loga yazılmaz. Kalan risk: sıradan adlı parametredeki kısa sır ham depoda kalabilir (belgelenir) | P1.1 |
+| K1b | Sır ayıklama | **Kabul edildi (iki katman):** gösterimde (alarm, liste, bildirim, CLI, alarm ayrıntısı, vaka) mevcut tam maskeleme korunur; ham depo ve kanıtta izin listesi + sır adlı parametre + token benzeri değer maskesi; parola ve özeti hiçbir loga yazılmaz. Kalan risk: sıradan adlı parametredeki kısa sır ham depoda kalabilir (belgelenir) | P1.1 |
 | K2 | Panel teknolojisi | **Kabul edildi:** Mevcut JS modüllere bölünür; derleme adımı ve yeni bağımlılık yok | P1.6 |
 | K3 | Lab ortamı | Tek Linux VM; kurulumu kullanıcı yapar, adımlar yazılır | Aşama 6 |
 | K4 | Dış kaynak indirme (SigmaHQ, GeoIP, KEV) | Her biri ayrı onay; projeye kopyalanmaz | Aşama 5, 7 |

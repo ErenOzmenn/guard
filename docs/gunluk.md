@@ -788,3 +788,19 @@ testi eklendi, kalan risk yazıldı. (3) 8.12: ham depo kapalı/kota eksik pence
 seçilecek (sessiz eksiklik yok, uyarı); kalıcılık sırası tasarımı ve konum/alarm arası kesinti testi eklendi.
 (4) Vaka denetimi testi 8.15'ten 8.18'e taşındı. (5) 8.18'e kanıt saklama süresi testi (açık korunur, kapalı süre
 dolunca silinir). (6) Madde 9'un iki kanıtı (8.21 eşleme, 8.22 canlı) raporda ayrı.
+
+### 2026-11-30 Harici bulguların yeniden sorgulanması
+Kullanıcı, harici önerilerin sorgusuz kabul edilmemesini istedi. Kodla karşılaştırma:
+- Parola özeti (8.9): yerinde. Eski metin ("Şifre ve oturum kimliği yazılmaz, yalnızca özeti yazılır") parola
+  özetinin loga yazılmasına izin veriyordu.
+- URL maskeleme: **yarı doğru.** Eski K1b alarm metnindeki maskelemeyi değiştirmiyordu (`maske::yol_maskele`
+  bütün sorgu değerlerini gizlemeye devam edecekti). Asıl açık, 8.7'nin yeni bir gösterim yüzeyi (dayanak
+  olaylar) açmasıydı. Önceki turda eklenen "ham değeri göster + denetim" pilottan **çıkarıldı**: ayrıntı da maskeli
+  gösterir, "neden" sorusunu kural kanıtındaki eşleşen parça cevaplar. Daha az yüzey, daha az iş.
+- Kesinti sonrası toparlanma (8.12): yerinde. Bugün takip kalıcı konum tutmuyor (açılışta dosya sonundan
+  başlıyor), sorun planın getirdiği kalıcı konumla doğuyor. Önerinin atladığı ön şart eklendi: olay kimliği
+  deterministik ve ham yazma idempotent olmalı; iki SQLite dosyası arasında atomik işlem varsayılmaz.
+- 8.15 → 8.18 sıralaması ve kanıt süresi testi: yerinde (planın kendi bağımlılık hatası).
+- Madde 9'un iki kanıtı: zaten plandaydı (8.10 sabit dosya, 8.22 canlı); yalnızca raporlama ayrıntısı.
+- Kapsam: her inceleme turu pilota şart ekliyor. Bu turdan sonra görev listesi donduruluyor; yeni fikirler
+  "Pilot 1 sonrası" bölümüne yazılır.
