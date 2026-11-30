@@ -6,8 +6,9 @@
 // Bütün eşik ve puanlar ayarlardan (panel / ayarlar.json) gelir.
 
 use super::injection::guvenli_ozet;
-use super::Alarm;
+use super::{son_kimlikler, Alarm, AlarmEki};
 use crate::ayarlar::HesapAyarlari;
+use crate::olay_kaydi::OlayKimligi;
 use crate::site_db::HesapOlayi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -32,6 +33,8 @@ struct Etken {
     zaman: Zaman,
     puan: u32,
     neden: String,
+    /// Etkeni oluşturan olayların kalıcı kimlikleri (alarm dayanağı, 8.5).
+    olaylar: Vec<OlayKimligi>,
 }
 
 /// Bir kullanıcı hakkında hatırladıklarımız.
@@ -41,10 +44,12 @@ struct KullaniciDurumu {
     bilinen_ipler: HashSet<String>,
     son_ip: Option<String>,
     son_sifre_degisikligi: Option<Zaman>,
-    basarisiz_girisler: VecDeque<Zaman>,
+    basarisiz_girisler: VecDeque<(Zaman, Option<OlayKimligi>)>,
     basarili_girisler: VecDeque<(Zaman, String)>,
     etkenler: Vec<Etken>,
     son_alarm: Option<(Zaman, u32)>,
+    /// İşlenmekte olan olayın kalıcı kimliği (8.5).
+    su_anki: Option<OlayKimligi>,
 }
 
 impl KullaniciDurumu {
@@ -55,9 +60,20 @@ impl KullaniciDurumu {
     }
 
     fn etken_ekle(&mut self, zaman: Zaman, puan: u32, neden: String) {
+        self.etken_ekle_dayanakli(zaman, puan, neden, Vec::new());
+    }
+
+    /// Etken + onu oluşturan önceki olaylar (ör. başarısız girişler); şu anki olay da eklenir.
+    fn etken_ekle_dayanakli(&mut self, zaman: Zaman, puan: u32, neden: String, mut olaylar: Vec<OlayKimligi>) {
         // Puanı 0 yapılan etken kapatılmış sayılır.
         if puan > 0 {
-            self.etkenler.push(Etken { zaman, puan, neden });
+            olaylar.extend(self.su_anki);
+            self.etkenler.push(Etken {
+                zaman,
+                puan,
+                neden,
+                olaylar,
+            });
         }
     }
 }
@@ -68,6 +84,8 @@ pub struct HesapRiskAnalizcisi {
     islenen: u64,
     /// Kullanıcı sınırı dolu olduğu için işlenmeden atlanan olay sayısı.
     pub atlanan: u64,
+    /// İşlenmekte olan olayın kalıcı kimliği (`isle_kayit` süresince, 8.5).
+    su_anki: Option<OlayKimligi>,
 }
 
 impl HesapRiskAnalizcisi {
@@ -77,6 +95,7 @@ impl HesapRiskAnalizcisi {
             kullanicilar: HashMap::new(),
             islenen: 0,
             atlanan: 0,
+            su_anki: None,
         }
     }
 
@@ -86,7 +105,7 @@ impl HesapRiskAnalizcisi {
         let giris_penceresi = TimeDelta::minutes(self.ayarlar.giris_penceresi_dk);
         let pencere = TimeDelta::minutes(self.ayarlar.pencere_dk);
         self.kullanicilar.retain(|_, d| {
-            d.basarisiz_girisler.retain(|t| simdi - *t <= giris_penceresi);
+            d.basarisiz_girisler.retain(|(t, _)| simdi - *t <= giris_penceresi);
             d.etkenler.retain(|e| simdi - e.zaman <= pencere);
             let yakin_alarm = d.son_alarm.is_some_and(|(t, _)| simdi - t <= pencere);
             d.profil_var() || !d.basarisiz_girisler.is_empty() || !d.etkenler.is_empty() || yakin_alarm
@@ -134,15 +153,16 @@ impl HesapRiskAnalizcisi {
         let a = &self.ayarlar;
         let kullanici = olay.kullanici().to_string();
         let d = self.kullanicilar.entry(kullanici.clone()).or_default();
+        d.su_anki = self.su_anki;
 
         match olay {
             HesapOlayi::Giris { basarili: false, .. } => {
                 let giris_penceresi = TimeDelta::minutes(a.giris_penceresi_dk);
-                d.basarisiz_girisler.push_back(zaman);
+                d.basarisiz_girisler.push_back((zaman, d.su_anki));
                 while d.basarisiz_girisler.len() > MAKS_BASARISIZ
                     || d.basarisiz_girisler
                         .front()
-                        .is_some_and(|t| zaman - *t > giris_penceresi)
+                        .is_some_and(|(t, _)| zaman - *t > giris_penceresi)
                 {
                     d.basarisiz_girisler.pop_front();
                 }
@@ -163,16 +183,19 @@ impl HesapRiskAnalizcisi {
 fn giris_degerlendir(a: &HesapAyarlari, d: &mut KullaniciDurumu, zaman: Zaman, ip: &str) {
     let giris_penceresi = TimeDelta::minutes(a.giris_penceresi_dk);
 
-    let yakin_basarisiz = d
+    let yakin: Vec<Option<OlayKimligi>> = d
         .basarisiz_girisler
         .iter()
-        .filter(|t| zaman - **t <= giris_penceresi)
-        .count();
+        .filter(|(t, _)| zaman - *t <= giris_penceresi)
+        .map(|(_, k)| *k)
+        .collect();
+    let yakin_basarisiz = yakin.len();
     if yakin_basarisiz >= 3 {
-        d.etken_ekle(
+        d.etken_ekle_dayanakli(
             zaman,
             a.puanlar.basarisiz_sonrasi_giris,
             format!("{yakin_basarisiz} başarısız denemenin ardından başarılı giriş"),
+            yakin.into_iter().flatten().collect(),
         );
     }
 
@@ -278,6 +301,11 @@ fn skor_degerlendir(a: &HesapAyarlari, d: &mut KullaniciDurumu, kullanici: &str,
             guvenli_ozet(kullanici),
             nedenler.join("; ")
         ),
+        ek: AlarmEki {
+            dayanak: son_kimlikler(d.etkenler.iter().flat_map(|e| e.olaylar.iter().map(|k| Some(*k)))),
+            dayanak_toplam: d.etkenler.iter().map(|e| e.olaylar.len() as u64).sum(),
+            ..AlarmEki::default()
+        },
         kanit: etken_kaniti(a, d, skor),
     })
 }
@@ -307,6 +335,13 @@ impl crate::olay::OlayDedektoru for HesapRiskAnalizcisi {
             crate::olay::Olay::Hesap(h) => self.isle(h),
             _ => None,
         }
+    }
+
+    fn isle_kayit(&mut self, kayit: &crate::olay_kaydi::OlayKaydi) -> Option<Alarm> {
+        self.su_anki = Some(kayit.kimlik);
+        let alarm = self.isle_olay(&kayit.olay());
+        self.su_anki = None;
+        alarm
     }
 
     fn acikla_olay(&self, olay: &crate::olay::Olay) -> Vec<String> {
@@ -623,5 +658,40 @@ mod testler {
         assert_eq!(medyan(&VecDeque::from(vec![3.0, 1.0, 2.0])), Some(2.0));
         assert_eq!(medyan(&VecDeque::from(vec![4.0, 1.0, 2.0, 3.0])), Some(2.5));
         assert_eq!(medyan(&VecDeque::new()), None);
+    }
+
+    /// 8.5: kalıcı kimlikli yolda alarmın dayanağı, etkenleri oluşturan olaylar (başarısız girişler dahil).
+    #[test]
+    fn hesap_alarmi_dayanak_olaylari_tasir() {
+        use crate::olay::{OlayDedektoru, SahipliOlay};
+        use crate::olay_kaydi::{KaynakOlayi, Konum, OlayKaydi};
+        let mut a = HesapRiskAnalizcisi::new(HesapAyarlari::default());
+        let kayitlar: Vec<OlayKaydi> = ele_gecirme()
+            .into_iter()
+            .enumerate()
+            .map(|(i, o)| {
+                OlayKaydi::kaynaktan(
+                    KaynakOlayi {
+                        olay: SahipliOlay::Hesap(o),
+                        konum: Konum::db("t", i as i64),
+                    },
+                    "site_db",
+                    "site",
+                )
+            })
+            .collect();
+        let alarmlar: Vec<Alarm> = kayitlar.iter().filter_map(|k| a.isle_kayit(k)).collect();
+        let ek = &alarmlar[0].ek;
+        let kimlikler: Vec<_> = kayitlar.iter().map(|k| k.kimlik).collect();
+        assert!(!ek.dayanak.is_empty());
+        assert!(ek.dayanak.iter().all(|d| kimlikler.contains(d)));
+        // Başarısız girişler de dayanakta (etkenin "başarısızlar sonrası giriş" kanıtı).
+        let basarisizlar: Vec<_> = kayitlar
+            .iter()
+            .filter(|k| k.eylem == "authn_login_fail")
+            .map(|k| k.kimlik)
+            .collect();
+        assert!(!basarisizlar.is_empty() && basarisizlar.iter().all(|b| ek.dayanak.contains(b)));
+        assert_eq!(ek.dayanak_toplam, ek.dayanak.len() as u64);
     }
 }

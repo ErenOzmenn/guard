@@ -11,8 +11,9 @@
 //! Bütün yapılar sınırlıdır.
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{ip_anahtari, Alarm, Dedektor};
+use super::{ip_anahtari, son_kimlikler, Alarm, AlarmEki, Dedektor};
 use crate::ayarlar::IdTaramaAyarlari;
+use crate::olay_kaydi::OlayKimligi;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -32,6 +33,8 @@ struct IdIstegi {
     uc: String,
     id: u64,
     hata: bool,
+    /// Kalıcı olay kimliği (8.5; konumsuz yolda yok).
+    kimlik: Option<OlayKimligi>,
 }
 
 #[derive(Default)]
@@ -42,6 +45,8 @@ struct KaynakDurumu {
 
 pub struct IdTaramaDedektoru {
     a: IdTaramaAyarlari,
+    /// İşlenmekte olan olayın kalıcı kimliği (`isle_kimlikli` süresince).
+    su_anki: Option<OlayKimligi>,
     kaynaklar: HashMap<String, KaynakDurumu>,
     islenen: u64,
 }
@@ -61,6 +66,7 @@ impl IdTaramaDedektoru {
     pub fn new(a: IdTaramaAyarlari) -> Self {
         IdTaramaDedektoru {
             a,
+            su_anki: None,
             kaynaklar: HashMap::new(),
             islenen: 0,
         }
@@ -174,6 +180,7 @@ impl Dedektor for IdTaramaDedektoru {
             uc,
             id,
             hata: matches!(k.durum, 401 | 403 | 404),
+            kimlik: self.su_anki,
         });
         while d.istekler.len() > MAKS_ISTEK || d.istekler.front().is_some_and(|i| simdi - i.zaman > pencere) {
             d.istekler.pop_front();
@@ -189,8 +196,12 @@ impl Dedektor for IdTaramaDedektoru {
         if !tetik {
             return None;
         }
+        let mut dayanak = Vec::new();
+        let mut toplam = 0;
         if let Some(d) = self.kaynaklar.get_mut(&kaynak) {
             d.son_alarm = Some(simdi);
+            dayanak = son_kimlikler(d.istekler.iter().map(|i| i.kimlik));
+            toplam = d.istekler.len() as u64;
         }
         let mut kanit = vec![format!(
             "kural: {} sn içinde en az {} farklı ID VE (hata oranı ≥ %{:.0} YA DA ardışık oran ≥ %{:.0})",
@@ -219,8 +230,20 @@ impl Dedektor for IdTaramaDedektoru {
                 o.hata_orani * 100.0,
                 crate::maske::yol_ozeti(&o.uc)
             ),
+            ek: AlarmEki {
+                dayanak,
+                dayanak_toplam: toplam,
+                ..AlarmEki::default()
+            },
             kanit,
         })
+    }
+
+    fn isle_kimlikli(&mut self, k: &LogKaydi, kimlik: OlayKimligi) -> Option<Alarm> {
+        self.su_anki = Some(kimlik);
+        let alarm = self.isle(k);
+        self.su_anki = None;
+        alarm
     }
 
     fn acikla(&self, k: &LogKaydi) -> Vec<String> {

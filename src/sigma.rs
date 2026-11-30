@@ -289,6 +289,8 @@ pub struct SigmaKurali {
     pub baslik: String,
     pub kimlik: Option<String>,
     pub seviye: Option<String>,
+    /// `tags` içindeki ilk ATT&CK teknik etiketi (`attack.t1190` → `T1190`), alarm alanı (8.5).
+    pub teknik: Option<String>,
     /// Hata ve kanıt mesajlarında görünen kaynak (dosya adı).
     pub kaynak: String,
     pub kosul_metni: String,
@@ -685,6 +687,29 @@ fn metin_al(k: &Yaml, anahtar: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// `tags` listesindeki ilk ATT&CK teknik etiketi: `attack.t1190` ya da `attack.t1110.001` → `T1190`,
+/// `T1110.001`. Taktik etiketleri (`attack.initial-access`) ve biçimi uymayanlar atlanır; `tags` yoksa `None`.
+fn teknik_etiketi(k: &Yaml) -> Option<String> {
+    let Some(Yaml::Array(etiketler)) = alt(k, "tags") else {
+        return None;
+    };
+    etiketler.iter().filter_map(Yaml::as_str).find_map(|e| {
+        let t = e.strip_prefix("attack.t")?;
+        let (ana, alt_no) = match t.split_once('.') {
+            Some((a, b)) => (a, Some(b)),
+            None => (t, None),
+        };
+        let gecerli = |s: &str, n: usize| s.len() == n && s.chars().all(|c| c.is_ascii_digit());
+        if !gecerli(ana, 4) || alt_no.is_some_and(|b| !gecerli(b, 3)) {
+            return None;
+        }
+        Some(match alt_no {
+            Some(b) => format!("T{ana}.{b}"),
+            None => format!("T{ana}"),
+        })
+    })
+}
+
 /// YAML metninden kural okur. `kaynak`: hata mesajlarında dosya adı.
 pub fn kural_oku(metin: &str, kaynak: &str) -> Result<SigmaKurali, String> {
     kural_oku_ic(metin, kaynak).map_err(|h| format!("{kaynak}: {h}"))
@@ -743,6 +768,7 @@ fn kural_oku_ic(metin: &str, kaynak: &str) -> Result<SigmaKurali, String> {
         baslik,
         kimlik: metin_al(k, "id")?,
         seviye: metin_al(k, "level")?,
+        teknik: teknik_etiketi(k),
         kaynak: kaynak.to_string(),
         kosul_metni: kosullar.join(" VEYA "),
         aramalar,
@@ -1147,5 +1173,23 @@ mod testler {
         assert!(k.eslesir(&get("/.env")).is_some());
         assert!(k.eslesir(&get("/saglik/.env")).is_none(), "filtre");
         assert!(k.eslesir(&get("/yedek/db.SQL")).is_some());
+    }
+
+    #[test]
+    fn attack_teknik_etiketi_okunur() {
+        let k = kural_oku(
+            "title: T\ntags:\n  - attack.initial-access\n  - attack.t1110.001\n  - attack.t1190\nlogsource:\n  category: webserver\ndetection:\n  s:\n    c-uri: x\n  condition: s\n",
+            "k.yml",
+        )
+        .unwrap();
+        assert_eq!(k.teknik.as_deref(), Some("T1110.001"));
+        let k = kural("s:\n  c-uri: x\ncondition: s").unwrap();
+        assert_eq!(k.teknik, None);
+        let k = kural_oku(
+            "title: T\ntags: [attack.t11, attack.tabcd, attack.t1190.1]\nlogsource:\n  category: webserver\ndetection:\n  s:\n    c-uri: x\n  condition: s\n",
+            "k.yml",
+        )
+        .unwrap();
+        assert_eq!(k.teknik, None, "biçimi uymayan etiket");
     }
 }

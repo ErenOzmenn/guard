@@ -103,6 +103,10 @@ pub trait OlayDedektoru {
         Katman::L7
     }
     fn isle_olay(&mut self, olay: &Olay) -> Option<Alarm>;
+    /// Ortak olay kaydıyla (kalıcı kimlik dahil, 8.5). Varsayılan: `isle_olay`.
+    fn isle_kayit(&mut self, kayit: &crate::olay_kaydi::OlayKaydi) -> Option<Alarm> {
+        self.isle_olay(&kayit.olay())
+    }
     /// `--acikla` için; olay işlenmeden önceki değerlendirme.
     fn acikla_olay(&self, _olay: &Olay) -> Vec<String> {
         Vec::new()
@@ -123,6 +127,13 @@ impl<T: Dedektor> OlayDedektoru for T {
         match olay {
             Olay::Log(k) => self.isle(k),
             _ => None,
+        }
+    }
+
+    fn isle_kayit(&mut self, kayit: &crate::olay_kaydi::OlayKaydi) -> Option<Alarm> {
+        match kayit.log() {
+            Some(k) => self.isle_kimlikli(k, kayit.kimlik),
+            None => None,
         }
     }
 

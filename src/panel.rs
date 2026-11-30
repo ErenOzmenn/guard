@@ -521,6 +521,7 @@ mod testler {
     async fn alarm_aliyor(durum: &PanelDurumu, akis: &mut reqwest::Response) -> bool {
         let _ = durum.yayin.send(PanelAlarmi {
             tur: String::from("xss"),
+            seviye: String::from("orta"),
             ip: String::from("192.0.2.1"),
             zaman: String::from("2026-11-29 10:00:00"),
             aciklama: String::from("deneme"),
@@ -709,6 +710,7 @@ mod testler {
                 ip: String::from("203.0.113.50"),
                 zaman: z(dk),
                 aciklama: format!("{tur} örneği"),
+                ek: crate::detectors::AlarmEki::default(),
                 kanit: Vec::new(),
             })
             .unwrap();

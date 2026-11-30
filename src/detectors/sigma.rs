@@ -1,6 +1,6 @@
 //! Sigma kurallarını çalıştıran dedektör (Faz 5.4). Kural motoru: `crate::sigma`.
 
-use super::{ip_anahtari, Alarm, Dedektor};
+use super::{ip_anahtari, Alarm, AlarmEki, Dedektor, Seviye};
 use crate::detectors::injection::guvenli_ozet;
 use crate::parser::LogKaydi;
 use crate::sigma::{AlanOnbellegi, SigmaKurali};
@@ -87,6 +87,15 @@ impl Dedektor for SigmaDedektoru {
                     guvenli_ozet(&k.metot),
                     crate::maske::yol_ozeti(&k.yol)
                 ),
+                ek: AlarmEki {
+                    seviye: kural.seviye.as_deref().and_then(Seviye::sigmadan),
+                    kural: Some(format!(
+                        "sigma:{}",
+                        kural.kimlik.as_deref().unwrap_or(kural.kaynak.as_str())
+                    )),
+                    teknik: kural.teknik.clone(),
+                    ..AlarmEki::default()
+                },
                 kanit: vec![
                     format!(
                         "kural: {} (dosya {}, id {})",

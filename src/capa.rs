@@ -205,6 +205,7 @@ mod testler {
             ip: String::from("203.0.113.1"),
             zaman: DateTime::parse_from_rfc3339(&format!("2026-11-29T10:00:{sn:02}+03:00")).unwrap(),
             aciklama: format!("kayıt {sn}"),
+            ek: crate::detectors::AlarmEki::default(),
             kanit: Vec::new(),
         }
     }

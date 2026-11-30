@@ -359,6 +359,7 @@ impl OlayDedektoru for TlsDedektoru {
             ip: guvenli_ozet(&g.hedef),
             zaman: g.zaman,
             aciklama: format!("{}: {}", guvenli_ozet(&g.hedef), bulgular.join("; ")),
+            ek: crate::detectors::AlarmEki::default(),
             kanit,
         })
     }

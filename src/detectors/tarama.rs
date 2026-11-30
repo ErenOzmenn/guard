@@ -8,9 +8,10 @@
 // Aynı IP için aynı türde alarm `tekrar_sn` boyunca tekrarlanmaz (alarm yağmuru olmasın).
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
+use super::{ip_anahtari, son_kimlikler, zaman_listesi, Alarm, Dedektor};
 use crate::ayarlar::TaramaAyarlari;
 use crate::kurallar::{Alan, KuralSeti};
+use crate::olay_kaydi::OlayKimligi;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -31,8 +32,10 @@ type Zaman = DateTime<FixedOffset>;
 pub struct TaramaDedektoru {
     ayarlar: TaramaAyarlari,
     kurallar: Arc<KuralSeti>,
-    /// IP -> pencere içindeki 404 zamanları
-    hatalar_404: HashMap<String, VecDeque<Zaman>>,
+    /// IP -> pencere içindeki 404 zamanları ve olay kimlikleri (8.5)
+    hatalar_404: HashMap<String, VecDeque<(Zaman, Option<OlayKimligi>)>>,
+    /// İşlenmekte olan olayın kalıcı kimliği (`isle_kimlikli` süresince).
+    su_anki: Option<OlayKimligi>,
     /// (alarm türü, IP) -> son alarm zamanı
     son_alarm: HashMap<(&'static str, String), Zaman>,
     islenen: u64,
@@ -50,6 +53,7 @@ impl TaramaDedektoru {
             ayarlar,
             kurallar,
             hatalar_404: HashMap::new(),
+            su_anki: None,
             son_alarm: HashMap::new(),
             islenen: 0,
         }
@@ -71,7 +75,7 @@ impl TaramaDedektoru {
         let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
         let tekrar = TimeDelta::seconds(self.ayarlar.tekrar_sn);
         self.hatalar_404
-            .retain(|_, k| k.back().is_some_and(|son| simdi - *son <= pencere));
+            .retain(|_, k| k.back().is_some_and(|(son, _)| simdi - *son <= pencere));
         self.son_alarm.retain(|_, z| simdi - *z < tekrar);
     }
 
@@ -99,6 +103,7 @@ impl TaramaDedektoru {
             ip: kayit.ip.clone(),
             zaman: kayit.zaman,
             aciklama,
+            ek: crate::detectors::AlarmEki::default(),
             kanit,
         }
     }
@@ -172,20 +177,22 @@ impl Dedektor for TaramaDedektoru {
         if self.ayarlar.cok_404 && kayit.durum == 404 {
             let pencere = TimeDelta::seconds(self.ayarlar.pencere_404_sn);
             let kuyruk = self.hatalar_404.entry(kaynak.clone()).or_default();
-            kuyruk.push_back(simdi);
+            kuyruk.push_back((simdi, self.su_anki));
             // Tek IP pencere içinde çok sayıda 404 yollarsa kuyruk büyümesin: en eski atılır. Kuyruk sınırdayken
             // sayı yine ≥ eşik olduğundan alarm mantığı değişmez.
             if kuyruk.len() > MAKS_404 {
                 kuyruk.pop_front();
             }
-            while kuyruk.front().is_some_and(|ilk| simdi - *ilk > pencere) {
+            while kuyruk.front().is_some_and(|(ilk, _)| simdi - *ilk > pencere) {
                 kuyruk.pop_front();
             }
             let adet = kuyruk.len();
             if adet >= self.ayarlar.esik_404 && self.alarm_verilebilir("cok_404", &kaynak, simdi) {
                 // Kanıt metni yalnızca alarmda üretilir (her 404 satırında biçimlendirme yapılmasın).
-                let zamanlar = zaman_listesi(self.hatalar_404.get(&kaynak).into_iter().flatten());
-                return Some(self.alarm(
+                let pencere_404 = self.hatalar_404.get(&kaynak);
+                let zamanlar = zaman_listesi(pencere_404.into_iter().flatten().map(|(z, _)| z));
+                let dayanak = son_kimlikler(pencere_404.into_iter().flatten().map(|(_, k)| *k));
+                let mut alarm = self.alarm(
                     "cok_404",
                     kayit,
                     format!(
@@ -199,11 +206,21 @@ impl Dedektor for TaramaDedektoru {
                         ),
                         format!("penceredeki 404'ler ({adet}, son 10): {zamanlar}"),
                     ],
-                ));
+                );
+                alarm.ek.dayanak = dayanak;
+                alarm.ek.dayanak_toplam = adet as u64;
+                return Some(alarm);
             }
         }
 
         None
+    }
+
+    fn isle_kimlikli(&mut self, kayit: &LogKaydi, kimlik: OlayKimligi) -> Option<Alarm> {
+        self.su_anki = Some(kimlik);
+        let alarm = self.isle(kayit);
+        self.su_anki = None;
+        alarm
     }
 
     fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
@@ -225,7 +242,7 @@ impl Dedektor for TaramaDedektoru {
             let onceki = self
                 .hatalar_404
                 .get(&ip_anahtari(&kayit.ip))
-                .map_or(0, |q| q.iter().filter(|t| kayit.zaman - **t <= pencere).count());
+                .map_or(0, |q| q.iter().filter(|(t, _)| kayit.zaman - *t <= pencere).count());
             v.push(format!(
                 "404: bu IP'nin son {} sn'deki 404 sayısı {onceki}, bu satırla {}; eşik {}",
                 self.ayarlar.pencere_404_sn,

@@ -146,6 +146,7 @@ impl Dedektor for OturumDedektoru {
                             k.metot,
                             crate::maske::yol_ozeti(&k.yol)
                         ),
+                        ek: crate::detectors::AlarmEki::default(),
                         kanit: vec![
                             String::from("kural: çıkış yoluna giden oturum sonradan yeniden görüldü"),
                             format!("oturum özeti: {ozet} (ham kimlik loglanmaz)"),
@@ -180,6 +181,7 @@ impl Dedektor for OturumDedektoru {
                                 onceki.kaynak,
                                 kaynak
                             ),
+                            ek: crate::detectors::AlarmEki::default(),
                             kanit: vec![
                                 format!(
                                     "kural: aynı oturum {} dk içinde yeni bir kaynaktan{}",

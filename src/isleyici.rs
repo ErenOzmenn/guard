@@ -15,7 +15,7 @@ use crate::detectors::oturum::OturumDedektoru;
 use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::sigma::SigmaDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
-use crate::detectors::Alarm;
+use crate::detectors::{Alarm, Seviye, MAKS_DAYANAK};
 use crate::ham_depo::{HamDepo, HamDepoDurumu};
 use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
@@ -23,6 +23,7 @@ use crate::olay_kaydi::{Konum, OlayKaydi, SaklananOlay};
 use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
 use chrono::{Local, TimeDelta};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -267,6 +268,12 @@ impl Isleyici {
     /// Bir olayı bütün dedektörlerden geçirir. Tek giriş noktası (log, site DB, ileride diğerleri).
     /// `ogren`: true ise dedektörler durumunu günceller ama alarm gönderilmez (geçmişi sessiz öğrenme).
     pub fn olay_isle(&mut self, olay: &Olay, ogren: bool) {
+        self.isle_ortak(olay, None, ogren);
+    }
+
+    /// Tek işleme yolu. `kayit` varsa (kalıcı kimlikli ortak olay) dedektörler `isle_kayit` ile çağrılır ve
+    /// alarm tetikleyen olayla zenginleştirilir (8.5).
+    fn isle_ortak(&mut self, olay: &Olay, kayit: Option<&OlayKaydi>, ogren: bool) {
         // Beyaz listedeki log satırı hiçbir dedektöre gitmez (sayaçlar, pencereler, baz çizgi etkilenmez);
         // yalnızca hangi kuralın kaç satırı atladığı sayılır.
         if let Olay::Log(kayit) = olay {
@@ -276,12 +283,17 @@ impl Isleyici {
             }
         }
         for kurulu in self.dedektorler.iter_mut() {
-            let Some(alarm) = kurulu.dedektor.isle_olay(olay) else {
+            let alarm = match kayit {
+                Some(k) => kurulu.dedektor.isle_kayit(k),
+                None => kurulu.dedektor.isle_olay(olay),
+            };
+            let Some(mut alarm) = alarm else {
                 continue;
             };
             if ogren {
                 continue;
             }
+            zenginlestir(&mut alarm, kayit);
             // Log dışı olaylarda (ör. hesap) satır kuralı yok: alarmın IP'si beyaz listedeyse gönderilmez.
             if !matches!(olay, Olay::Log(_)) {
                 if let Some(kural) = self.beyaz_liste.ip_eslesen(&alarm.ip) {
@@ -307,7 +319,7 @@ impl Isleyici {
 
     /// Ortak olay kaydını dedektörlerden geçirir (8.2: her olay buradan geçer).
     pub fn kayit_isle(&mut self, kayit: &OlayKaydi, ogren: bool) {
-        self.olay_isle(&kayit.olay(), ogren);
+        self.isle_ortak(&kayit.olay(), Some(kayit), ogren);
         let dolu = match self.ham.as_mut() {
             Some(h) => {
                 h.tampon.push(kayit.saklanacak(&h.ayar.ek_sir_parametreleri));
@@ -437,6 +449,65 @@ impl Isleyici {
 /// Ayrı fonksiyon (metot değil): `satir_isle` içinde `self.dedektorler` ödünç alınmışken
 /// `self.kanallar`'ı ayrıca ödünç verebilmek için. Rust iki farklı alanı aynı anda ödünç
 /// vermeye izin verir, ama `&mut self` alan bir metodu çağırmaya izin vermez.
+/// Alarm türünün varsayılan seviyesi ve ATT&CK tekniği (tespit kataloğu, docs/tespit-katalogu.md). Dedektör
+/// kendisi verdiyse (ör. Sigma kuralı) o kullanılır. Doğrudan ATT&CK karşılığı olmayanlarda teknik boş.
+fn tur_tablosu(tur: &str) -> (Seviye, Option<&'static str>) {
+    match tur {
+        "brute_force" => (Seviye::Orta, Some("T1110.001")),
+        "dagitik_giris" => (Seviye::Yuksek, Some("T1110")),
+        "sql_injection" => (Seviye::Yuksek, Some("T1190")),
+        "xss" => (Seviye::Orta, Some("T1190")),
+        "tarama" => (Seviye::Dusuk, Some("T1595.003")),
+        "saldiri_araci" => (Seviye::Dusuk, Some("T1595.002")),
+        "cok_404" => (Seviye::Dusuk, Some("T1595.003")),
+        "oturum_ele_gecirme" => (Seviye::Yuksek, Some("T1550.004")),
+        "id_tarama" => (Seviye::Yuksek, None),
+        "hesap_riski" => (Seviye::Yuksek, Some("T1078")),
+        "tls_sertifika" => (Seviye::Orta, None),
+        _ => (Seviye::Orta, None),
+    }
+}
+
+/// Alarmı tamamlar (8.5, tasarım D5): seviye, kural, teknik, varlıklar, tetikleyen olay (dayanağın başında)
+/// ve parmak izi. Dedektörün verdiği değerler korunur.
+fn zenginlestir(alarm: &mut Alarm, kayit: Option<&OlayKaydi>) {
+    let (seviye, teknik) = tur_tablosu(alarm.tur);
+    let ek = &mut alarm.ek;
+    ek.seviye.get_or_insert(seviye);
+    if ek.teknik.is_none() {
+        ek.teknik = teknik.map(String::from);
+    }
+    let kural = ek.kural.get_or_insert_with(|| format!("guard:{}", alarm.tur)).clone();
+    let Some(k) = kayit else {
+        return;
+    };
+    if ek.hesap.is_none() {
+        ek.hesap = k.kullanici.as_ref().map(|u| (k.uygulama.clone(), u.clone()));
+    }
+    if ek.makine.is_none() {
+        ek.makine.clone_from(&k.makine);
+    }
+    // Tetikleyen olay her zaman ilk; dedektörün listesinde de varsa tekrarlanmaz. Liste sınırlı.
+    ek.dayanak.retain(|d| *d != k.kimlik);
+    ek.dayanak.insert(0, k.kimlik);
+    if ek.dayanak.len() > MAKS_DAYANAK {
+        // İlki (tetikleyen) kalır, kalan yer en yenilere.
+        let fazla = ek.dayanak.len() - MAKS_DAYANAK;
+        ek.dayanak.drain(1..=fazla);
+    }
+    ek.dayanak_toplam = ek.dayanak_toplam.max(ek.dayanak.len() as u64);
+    let mut h = Sha256::new();
+    h.update(kural.as_bytes());
+    h.update([0u8]);
+    h.update(k.kimlik.to_string().as_bytes());
+    let ozet = h.finalize();
+    let mut b = [0u8; 16];
+    for (hedef, kaynak) in b.iter_mut().zip(ozet.iter()) {
+        *hedef = *kaynak;
+    }
+    ek.parmak_izi = Some(u128::from_be_bytes(b));
+}
+
 /// İşleyici bırakılırken tamponda kalan ham olaylar yazılır (kayıp yok).
 impl Drop for Isleyici {
     fn drop(&mut self) {
@@ -649,6 +720,87 @@ mod testler {
             i.satir_isle_konumlu(&satirlar[0], &Konum::dosya(None, 999));
         }
         assert_eq!(HamDepo::ac(&yol).unwrap().durum().unwrap().kayit, 6);
+        let _ = std::fs::remove_file(&yol);
+    }
+
+    /// 8.5 kabulü: her alarmın dayanak olayları ham depodan okunabiliyor; tetikleyen ilk sırada; toplu
+    /// alarmda dayanak penceredeki olaylar; seviye, kural, teknik ve parmak izi dolu.
+    #[test]
+    fn alarm_dayanaklari_ham_depodan_okunur() {
+        use crate::alert::AlarmToplayici;
+        let yol = std::env::temp_dir().join(format!("pg-isleyici-dayanak-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&yol);
+        let satir = |ip: &str, sn: u32, yol: &str, durum: u16| {
+            format!(
+                "{ip} - - [30/Nov/2026:10:{:02}:{:02} +0300] \"GET {yol} HTTP/1.1\" {durum} 10 \"-\" \"x\"",
+                sn / 60,
+                sn % 60
+            )
+        };
+        let mut satirlar = Vec::new();
+        for sn in 0..6 {
+            satirlar.push(satir("203.0.113.1", sn, "/giris", 401)); // brute force (eşik 5)
+        }
+        satirlar.push(satir("203.0.113.2", 10, "/ara?q=%27%20or%201%3D1--", 200)); // SQLi
+        satirlar.push(satir("203.0.113.3", 11, "/.env", 404)); // tarama
+        for sn in 0..25 {
+            satirlar.push(satir("203.0.113.4", 20 + sn, &format!("/yok{sn}"), 404));
+            // çok 404
+        }
+        for id in 1..=25 {
+            satirlar.push(satir("203.0.113.5", 60 + id, &format!("/islemler?id={id}"), 403));
+            // ID tarama
+        }
+        let toplayici = AlarmToplayici::default();
+        let mut i = Isleyici::new(&Ayarlar::default(), vec![Box::new(toplayici.clone())]);
+        i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &HamDepoAyarlari::default());
+        for (n, s) in satirlar.iter().enumerate() {
+            i.satir_isle_konumlu(s, &Konum::dosya(None, n as u64 * 200));
+        }
+        i.ham_bosalt();
+        drop(i);
+        let depo = HamDepo::ac(&yol).unwrap();
+        let alarmlar = toplayici.bosalt();
+        let mut turler: Vec<&str> = alarmlar.iter().map(|a| a.tur).collect();
+        turler.sort();
+        turler.dedup();
+        for beklenen in ["brute_force", "cok_404", "id_tarama", "sql_injection", "tarama"] {
+            assert!(turler.contains(&beklenen), "{beklenen} yok: {turler:?}");
+        }
+        for a in &alarmlar {
+            let ek = &a.ek;
+            assert!(
+                ek.seviye.is_some() && ek.kural.is_some() && ek.parmak_izi.is_some(),
+                "{a:?}"
+            );
+            assert!(!ek.dayanak.is_empty(), "{} dayanaksız", a.tur);
+            for k in &ek.dayanak {
+                let o = depo.oku(&k.to_string()).unwrap();
+                assert!(o.is_some(), "{} dayanağı {k} ham depoda yok", a.tur);
+            }
+            // Tetikleyen olay: alarmın IP'si ve zamanı.
+            let ilk = depo.oku(&ek.dayanak[0].to_string()).unwrap().unwrap();
+            assert_eq!(ilk["kaynak_ip"], a.ip.as_str(), "{}", a.tur);
+            assert_eq!(ilk["zaman"], a.zaman.to_rfc3339(), "{}", a.tur);
+        }
+        let bf = alarmlar.iter().find(|a| a.tur == "brute_force").unwrap();
+        assert_eq!((bf.ek.dayanak.len(), bf.ek.dayanak_toplam), (5, 5));
+        assert_eq!(bf.ek.teknik.as_deref(), Some("T1110.001"));
+        assert_eq!(bf.ek.kural.as_deref(), Some("guard:brute_force"));
+        let sqli = alarmlar.iter().find(|a| a.tur == "sql_injection").unwrap();
+        assert_eq!(sqli.ek.dayanak.len(), 1);
+        let cok404 = alarmlar.iter().find(|a| a.tur == "cok_404").unwrap();
+        assert_eq!(cok404.ek.dayanak_toplam, 20);
+        // Parmak izi deterministik: aynı satırlar aynı konumlarla yeniden işlenince aynı parmak izi.
+        let toplayici2 = AlarmToplayici::default();
+        let mut i = Isleyici::new(&Ayarlar::default(), vec![Box::new(toplayici2.clone())]);
+        for (n, s) in satirlar.iter().enumerate() {
+            i.satir_isle_konumlu(s, &Konum::dosya(None, n as u64 * 200));
+        }
+        drop(i);
+        let izler = |l: &[Alarm]| l.iter().map(|a| a.ek.parmak_izi).collect::<Vec<_>>();
+        assert_eq!(izler(&alarmlar), izler(&toplayici2.bosalt()));
+        drop(depo);
         let _ = std::fs::remove_file(&yol);
     }
 }

@@ -89,6 +89,7 @@ impl Dedektor for InjectionDedektoru {
                         kayit.metot,
                         yol_ozeti(&cozulmus)
                     ),
+                    ek: crate::detectors::AlarmEki::default(),
                     kanit: vec![
                         format!("kural: {} (desen `{}`)", kural.ad, kural.desen.as_str()),
                         format!("eşleşen parça: \"{parca}\""),

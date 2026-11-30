@@ -24,6 +24,67 @@ pub struct Alarm {
     /// panelin canlı akışında gösterilir. Olay veritabanında zincir DIŞI `alarm_kanitlari` tablosuna da
     /// yazılır (7.9): hash zincirinin kayıt biçimi değişmez, kanıt zincirle korunmaz (yalnızca tetikleyici).
     pub kanit: Vec<String>,
+    /// Zengin alarm alanları (8.5). Dedektör yalnızca bildiklerini doldurur (çoğunlukla toplu alarmlarda
+    /// dayanak listesi); seviye, kural, teknik, varlıklar ve tetikleyen olay işleyicide tamamlanır.
+    pub ek: AlarmEki,
+}
+
+/// Alarm seviyesi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Seviye {
+    Bilgi,
+    Dusuk,
+    Orta,
+    Yuksek,
+    Kritik,
+}
+
+impl Seviye {
+    pub fn ad(&self) -> &'static str {
+        match self {
+            Seviye::Bilgi => "bilgi",
+            Seviye::Dusuk => "dusuk",
+            Seviye::Orta => "orta",
+            Seviye::Yuksek => "yuksek",
+            Seviye::Kritik => "kritik",
+        }
+    }
+
+    /// Sigma `level` alanından (informational, low, medium, high, critical).
+    pub fn sigmadan(level: &str) -> Option<Seviye> {
+        Some(match level.to_ascii_lowercase().as_str() {
+            "informational" => Seviye::Bilgi,
+            "low" => Seviye::Dusuk,
+            "medium" => Seviye::Orta,
+            "high" => Seviye::Yuksek,
+            "critical" => Seviye::Kritik,
+            _ => return None,
+        })
+    }
+}
+
+/// Toplu alarmda saklanan en çok dayanak olay (tetikleyen dahil; toplam ayrıca sayılır).
+pub const MAKS_DAYANAK: usize = 50;
+
+/// Zengin alarm alanları (tasarım: docs/tasarim-olay-semasi.md D5).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AlarmEki {
+    /// `None`: işleyici tür tablosundan atar.
+    pub seviye: Option<Seviye>,
+    /// Kural kimliği; `None`: `guard:<tür>`.
+    pub kural: Option<String>,
+    /// ATT&CK teknik kimliği; `None`: işleyici tür tablosundan atar (karşılığı yoksa boş kalır).
+    pub teknik: Option<String>,
+    /// Hesap varlığı (uygulama, kullanıcı); `None`: tetikleyen olaydan.
+    pub hesap: Option<(String, String)>,
+    pub makine: Option<String>,
+    /// Dayanak olaylar. İşleyici tetikleyen olayı başa ekler; en çok `MAKS_DAYANAK`.
+    pub dayanak: Vec<crate::olay_kaydi::OlayKimligi>,
+    /// Penceredeki toplam olay (toplu alarmda dayanak listesinden büyük olabilir).
+    pub dayanak_toplam: u64,
+    /// `SHA-256(kural ‖ tetikleyen olay)` ilk 16 bayt (tekrar anahtarı); tetikleyen olay yoksa `None`.
+    pub parmak_izi: Option<u128>,
 }
 
 /// Sayaçlarda kullanılan kaynak anahtarı.
@@ -42,6 +103,16 @@ pub fn ip_anahtari(ip: &str) -> String {
         },
         Err(_) => ip.to_string(),
     }
+}
+
+/// Penceredeki olay kimliklerinden dayanak listesi (8.5): kimliği bilinenlerin en yeni `MAKS_DAYANAK` tanesi,
+/// eskiden yeniye. Kimliksiz girişler (konumsuz yol: testler, `--acikla`) atlanır.
+pub(crate) fn son_kimlikler(
+    kimlikler: impl DoubleEndedIterator<Item = Option<crate::olay_kaydi::OlayKimligi>>,
+) -> Vec<crate::olay_kaydi::OlayKimligi> {
+    let mut v: Vec<_> = kimlikler.rev().flatten().take(MAKS_DAYANAK).collect();
+    v.reverse();
+    v
 }
 
 /// Kanıt için zaman listesi: "10:00:01, 10:00:03, ..." (en fazla son 10).
@@ -64,6 +135,12 @@ pub trait Dedektor {
     /// Bir kaydı işler; şüpheli bir durum varsa alarm döner.
     /// `&mut self`: dedektör kendi iç durumunu (sayaçlar vb.) güncelleyebilir.
     fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm>;
+
+    /// Kalıcı olay kimliğiyle (8.5): toplu dedektörler penceredeki olayların kimliklerini tutup alarma dayanak
+    /// olarak ekler. Varsayılan: kimliği kullanmaz (tek olaylık alarmda tetikleyeni işleyici ekler).
+    fn isle_kimlikli(&mut self, kayit: &LogKaydi, _kimlik: crate::olay_kaydi::OlayKimligi) -> Option<Alarm> {
+        self.isle(kayit)
+    }
 
     /// `--acikla` için: bu kayıt işlenmeden ÖNCE dedektörün onu nasıl değerlendireceği
     /// (hangi kural, şu anki sayaç, eşik). Durumu değiştirmez.

@@ -862,3 +862,20 @@ Bulgular ve düzeltmeler (hepsi testle ya da ölçümle):
 Kabul: önce kırmızı (kota testi). Yazma/okuma/tekrar yok, süre sınırı, kota en eskiden siler ve dosya küçülür,
 sır dosya baytlarında yok (saldırı yükü var), işleyici yeniden işlemede çoğaltmıyor, kapanışta tampon yazılıyor.
 5 tohum aynı.
+
+### 2026-11-30 Faz 8.5: zengin alarm ve dayanak olaylar
+Yapılanlar: `Alarm.ek: AlarmEki` (seviye, kural, teknik, hesap, makine, dayanak, dayanak toplamı, parmak izi);
+`Seviye` (Sigma `level` eşlemesiyle). İşleyici zenginleştirir: tür tablosundan seviye ve ATT&CK tekniği (tespit
+kataloğu; ID taramada ve TLS'te teknik yok), `guard:<tür>` kural, tetikleyen olaydan hesap (uygulama, kullanıcı)
+ve makine, tetikleyen olay dayanağın başında, liste ≤ 50, parmak izi = SHA-256(kural ‖ tetikleyen) ilk 16 bayt.
+Dedektörlere kalıcı kimlik `Dedektor::isle_kimlikli` / `OlayDedektoru::isle_kayit` ile gelir; toplu dedektörler
+pencerelerinde kimlik tutar: brute force (denemeler), çok 404, ID tarama (istekler), popülasyon (pencere; ayrıca
+yavaş tek-IP kuyruğu, iki kural ayrı kural kimliği ve teknik T1110.004 / T1110.003), hesap riski (etkenleri
+oluşturan olaylar + başarısızlar sonrası girişte başarısız denemeler). Tek olaylık alarmlarda (injection, tarama,
+araç, Sigma, oturum, TLS) dayanak tetikleyen olay; oturumda önceki kullanım kanıt metninde kalıyor. Sigma alarmı
+seviyeyi `level`'dan, tekniği `tags`'tan (`attack.tNNNN[.NNN]`), kuralı `sigma:<id|dosya>` olarak alır. Panel
+canlı akışı seviyeyi taşır.
+Kabul: tek entegrasyon testi beş türün (brute force, SQLi, tarama, çok 404, ID tarama) dayanaklarını ham depodan
+okuyor, tetikleyenin IP ve zamanını doğruluyor, toplu sayıları (5/5, 20) ve parmak izinin yeniden işlemede aynı
+kaldığını sınıyor; hesap riski testi başarısız girişlerin dayanakta olduğunu sınıyor; Sigma etiketi testi. 5 tohum
+aynı; hız değişmedi (olay başına kimlik dedektör kuyruklarında 16 bayt + Option).

@@ -97,6 +97,7 @@ mod testler {
             ip: String::from("203.0.113.5\x1b[2J"),
             zaman: DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
             aciklama: String::from("kullanıcı=ali\r\n[2026-11-28 10:00:00] sahte satır\x07"),
+            ek: crate::detectors::AlarmEki::default(),
             kanit: Vec::new(),
         };
         let satir = konsol_satiri(&alarm);
@@ -109,6 +110,8 @@ mod testler {
 #[derive(Debug, Clone, Serialize)]
 pub struct PanelAlarmi {
     pub tur: String,
+    /// Seviye (8.5): bilgi, dusuk, orta, yuksek, kritik.
+    pub seviye: String,
     pub ip: String,
     pub zaman: String,
     pub aciklama: String,
@@ -130,6 +133,7 @@ impl AlarmKanali for PanelKanali {
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         let _ = self.yayin.send(PanelAlarmi {
             tur: alarm.tur.to_string(),
+            seviye: alarm.ek.seviye.map(|s| s.ad()).unwrap_or("orta").to_string(),
             ip: alarm.ip.clone(),
             zaman: alarm.zaman.format("%Y-%m-%d %H:%M:%S").to_string(),
             aciklama: alarm.aciklama.clone(),

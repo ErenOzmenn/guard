@@ -8,8 +8,9 @@
 //! Tasarım ve gerekçeler: docs/tasarim-populasyon.md. Bütün yapılar bellek sınırlıdır.
 
 use super::injection::{guvenli_ozet, url_coz};
-use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
+use super::{ip_anahtari, son_kimlikler, zaman_listesi, Alarm, AlarmEki, Dedektor};
 use crate::ayarlar::PopulasyonAyarlari;
+use crate::olay_kaydi::OlayKimligi;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -48,6 +49,8 @@ struct Basarisiz {
     ip: String,
     ua: String,
     yeni: bool,
+    /// Kalıcı olay kimliği (8.5; konumsuz yolda yok).
+    kimlik: Option<OlayKimligi>,
 }
 
 #[derive(Clone, Copy)]
@@ -115,7 +118,9 @@ pub struct PopulasyonDedektoru {
     basarililar: VecDeque<(Zaman, bool)>,
     yeni_basarili: usize,
     bilinen: HashMap<String, BilinenIp>,
-    yavas: HashMap<String, VecDeque<Zaman>>,
+    yavas: HashMap<String, VecDeque<(Zaman, Option<OlayKimligi>)>>,
+    /// İşlenmekte olan olayın kalıcı kimliği (`isle_kimlikli` süresince).
+    su_anki: Option<OlayKimligi>,
     yavas_son_alarm: HashMap<String, Zaman>,
     baz: BazCizgi,
     /// Şu anki dakika (unix dakikası) ve o dakikadaki başarısız sayısı.
@@ -139,6 +144,7 @@ impl PopulasyonDedektoru {
             yeni_basarili: 0,
             bilinen: HashMap::new(),
             yavas: HashMap::new(),
+            su_anki: None,
             yavas_son_alarm: HashMap::new(),
             baz: BazCizgi::default(),
             dakika: None,
@@ -272,7 +278,8 @@ impl PopulasyonDedektoru {
     fn temizle(&mut self, simdi: Zaman) {
         self.bilinen.retain(|_, b| simdi - b.son <= BILINEN_IP_OMRU);
         let yavas = TimeDelta::minutes(self.a.yavas_pencere_dk);
-        self.yavas.retain(|_, q| q.back().is_some_and(|t| simdi - *t <= yavas));
+        self.yavas
+            .retain(|_, q| q.back().is_some_and(|(t, _)| simdi - *t <= yavas));
         let tekrar = TimeDelta::minutes(self.a.tekrar_dk);
         self.yavas_son_alarm.retain(|_, t| simdi - *t <= tekrar);
     }
@@ -290,13 +297,14 @@ impl PopulasyonDedektoru {
             return None;
         }
         let q = self.yavas.entry(kaynak.clone()).or_default();
-        q.push_back(simdi);
-        while q.len() > MAKS_YAVAS_DENEME || q.front().is_some_and(|t| simdi - *t > yavas_pencere) {
+        q.push_back((simdi, self.su_anki));
+        while q.len() > MAKS_YAVAS_DENEME || q.front().is_some_and(|(t, _)| simdi - *t > yavas_pencere) {
             q.pop_front();
         }
         let adet = q.len();
-        let yayilma = q.front().map(|ilk| simdi - *ilk).unwrap_or_default();
-        let q_zamanlari: Vec<Zaman> = q.iter().copied().collect();
+        let yayilma = q.front().map(|(ilk, _)| simdi - *ilk).unwrap_or_default();
+        let q_zamanlari: Vec<Zaman> = q.iter().map(|(z, _)| *z).collect();
+        let q_dayanak = son_kimlikler(q.iter().map(|(_, k)| *k));
         if adet < self.a.yavas_esik || yayilma < YAVAS_EN_AZ_YAYILMA {
             return None;
         }
@@ -322,6 +330,13 @@ impl PopulasyonDedektoru {
                 self.a.yavas_pencere_dk,
                 yayilma.num_minutes()
             ),
+            ek: AlarmEki {
+                dayanak: q_dayanak,
+                dayanak_toplam: adet as u64,
+                kural: Some(String::from("guard:dagitik_giris:yavas_tek_ip")),
+                teknik: Some(String::from("T1110.003")),
+                ..AlarmEki::default()
+            },
             kanit: vec![
                 format!(
                     "kural: bir IP {} dk içinde en az {} başarısız giriş, en az {} dk'ya yayılmış, başarılı girişi yok",
@@ -441,6 +456,13 @@ impl PopulasyonDedektoru {
                 guvenli_ozet(ua),
                 ilk_ipler.join(", ")
             ),
+            ek: AlarmEki {
+                dayanak: son_kimlikler(self.pencere.iter().map(|b| b.kimlik)),
+                dayanak_toplam: self.pencere.len() as u64,
+                kural: Some(String::from("guard:dagitik_giris:populasyon")),
+                teknik: Some(String::from("T1110.004")),
+                ..AlarmEki::default()
+            },
             kanit: {
                 let mut k = vec![format!(
                     "kural: {} dk'lık pencerede aşağıdaki koşulların hepsi (✓) sağlandı",
@@ -525,6 +547,13 @@ impl Dedektor for PopulasyonDedektoru {
         "populasyon"
     }
 
+    fn isle_kimlikli(&mut self, k: &LogKaydi, kimlik: OlayKimligi) -> Option<Alarm> {
+        self.su_anki = Some(kimlik);
+        let alarm = self.isle(k);
+        self.su_anki = None;
+        alarm
+    }
+
     fn acikla(&self, k: &LogKaydi) -> Vec<String> {
         let kaynak = ip_anahtari(&k.ip);
         if !self.giris_istegi_mi(k) {
@@ -563,7 +592,7 @@ impl Dedektor for PopulasyonDedektoru {
         }
         let yavas = self.yavas.get(&kaynak).map_or(0, |q| {
             q.iter()
-                .filter(|t| k.zaman - **t <= TimeDelta::minutes(self.a.yavas_pencere_dk))
+                .filter(|(t, _)| k.zaman - *t <= TimeDelta::minutes(self.a.yavas_pencere_dk))
                 .count()
         });
         v.push(format!(
@@ -612,6 +641,7 @@ impl Dedektor for PopulasyonDedektoru {
                     ip: kaynak.clone(),
                     ua: k.user_agent.clone(),
                     yeni,
+                    kimlik: self.su_anki,
                 });
                 // Baz çizgi de aynı ölçüyü öğrenir: IP başına en çok IP_KATKI deneme.
                 if katki {

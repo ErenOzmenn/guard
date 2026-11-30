@@ -4,7 +4,8 @@
 // bir kuyrukta tutarız. Yeni deneme gelince pencereden taşanları baştan atarız.
 // Kuyrukta `esik` kadar deneme kalırsa alarm veririz.
 
-use super::{ip_anahtari, zaman_listesi, Alarm, Dedektor};
+use super::{ip_anahtari, son_kimlikler, zaman_listesi, Alarm, AlarmEki, Dedektor};
+use crate::olay_kaydi::OlayKimligi;
 use crate::parser::LogKaydi;
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use std::collections::{HashMap, VecDeque};
@@ -12,13 +13,17 @@ use std::collections::{HashMap, VecDeque};
 pub struct BruteForceDedektoru {
     esik: usize,
     pencere: TimeDelta,
-    /// IP -> pencere içindeki başarısız denemelerin zamanları (eskiden yeniye)
-    denemeler: HashMap<String, VecDeque<DateTime<FixedOffset>>>,
+    /// IP -> pencere içindeki başarısız denemelerin zamanları ve olay kimlikleri (eskiden yeniye; kimlik
+    /// yalnızca kalıcı kimlikli yoldan gelince, 8.5)
+    denemeler: HashMap<String, VecDeque<Deneme>>,
     /// IP -> son alarm zamanı (aynı saldırı için alarm yağmurunu önler)
     son_alarm: HashMap<String, DateTime<FixedOffset>>,
     /// Kaç başarısız istek işlendi; her TEMIZLIK_ARALIGI'nda bir bellek temizliği yapılır.
     islenen: u64,
 }
+
+/// Penceredeki bir başarısız deneme: zamanı ve (biliniyorsa) kalıcı olay kimliği.
+type Deneme = (DateTime<FixedOffset>, Option<OlayKimligi>);
 
 /// Bu kadar başarısız istekte bir, artık ilgisiz IP'ler bellekten silinir.
 const TEMIZLIK_ARALIGI: u64 = 1000;
@@ -44,7 +49,7 @@ impl BruteForceDedektoru {
     fn temizle(&mut self, simdi: DateTime<FixedOffset>) {
         let pencere = self.pencere;
         self.denemeler
-            .retain(|_, kuyruk| kuyruk.back().is_some_and(|son| simdi - *son <= pencere));
+            .retain(|_, kuyruk| kuyruk.back().is_some_and(|(son, _)| simdi - *son <= pencere));
         self.son_alarm.retain(|_, zaman| simdi - *zaman <= pencere);
     }
 
@@ -59,9 +64,23 @@ impl Dedektor for BruteForceDedektoru {
         "brute_force"
     }
 
-    /// Eşik aşıldıysa alarm döner.
-    /// Not: kayıtların zaman sırasıyla geldiğini varsayar (nginx logu öyle yazar).
     fn isle(&mut self, kayit: &LogKaydi) -> Option<Alarm> {
+        self.isle_ic(kayit, None)
+    }
+
+    fn isle_kimlikli(&mut self, kayit: &LogKaydi, kimlik: OlayKimligi) -> Option<Alarm> {
+        self.isle_ic(kayit, Some(kimlik))
+    }
+
+    fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
+        self.acikla_ic(kayit)
+    }
+}
+
+impl BruteForceDedektoru {
+    /// Eşik aşıldıysa alarm döner; dayanak: penceredeki denemelerin (en çok son 50) kimlikleri.
+    /// Not: kayıtların zaman sırasıyla geldiğini varsayar (nginx logu öyle yazar).
+    fn isle_ic(&mut self, kayit: &LogKaydi, kimlik: Option<OlayKimligi>) -> Option<Alarm> {
         if kayit.durum != 401 && kayit.durum != 403 {
             return None;
         }
@@ -75,14 +94,14 @@ impl Dedektor for BruteForceDedektoru {
         // Kaynak: IPv4 adresi ya da IPv6 /64 (aynı /64'te adres değiştirmek sayacı sıfırlamaz).
         let kaynak = ip_anahtari(&kayit.ip);
         let kuyruk = self.denemeler.entry(kaynak.clone()).or_default();
-        kuyruk.push_back(simdi);
+        kuyruk.push_back((simdi, kimlik));
         // Tek IP pencere içinde çok sayıda istek yollarsa kuyruk büyümesin: en eski atılır.
         if kuyruk.len() > MAKS_DENEME {
             kuyruk.pop_front();
         }
 
         // Pencerenin dışına düşen eski denemeleri at.
-        while let Some(&en_eski) = kuyruk.front() {
+        while let Some(&(en_eski, _)) = kuyruk.front() {
             if simdi - en_eski > self.pencere {
                 kuyruk.pop_front();
             } else {
@@ -117,6 +136,11 @@ impl Dedektor for BruteForceDedektoru {
                 self.pencere.num_seconds(),
                 adet
             ),
+            ek: AlarmEki {
+                dayanak: son_kimlikler(kuyruk.iter().map(|(_, k)| *k)),
+                dayanak_toplam: adet as u64,
+                ..AlarmEki::default()
+            },
             kanit: vec![
                 format!(
                     "kural: aynı IP'den {} sn içinde en az {} adet 401/403",
@@ -125,7 +149,7 @@ impl Dedektor for BruteForceDedektoru {
                 ),
                 format!(
                     "kaynağın ({kaynak}) penceredeki denemeleri ({adet}): {}",
-                    zaman_listesi(kuyruk.iter())
+                    zaman_listesi(kuyruk.iter().map(|(z, _)| z))
                 ),
                 format!(
                     "tekrar bastırma: aynı IP için {} sn boyunca yeni alarm yok",
@@ -135,15 +159,14 @@ impl Dedektor for BruteForceDedektoru {
         })
     }
 
-    fn acikla(&self, kayit: &LogKaydi) -> Vec<String> {
+    fn acikla_ic(&self, kayit: &LogKaydi) -> Vec<String> {
         if kayit.durum != 401 && kayit.durum != 403 {
             return vec![format!("durum {} (401/403 değil): sayılmaz", kayit.durum)];
         }
         let kaynak = ip_anahtari(&kayit.ip);
-        let onceki = self
-            .denemeler
-            .get(&kaynak)
-            .map_or(0, |q| q.iter().filter(|t| kayit.zaman - **t <= self.pencere).count());
+        let onceki = self.denemeler.get(&kaynak).map_or(0, |q| {
+            q.iter().filter(|(t, _)| kayit.zaman - *t <= self.pencere).count()
+        });
         let mut v = vec![format!(
             "başarısız deneme: kaynağın ({kaynak}) son {} sn'deki denemesi {onceki}, bu satırla {}; eşik {}",
             self.pencere.num_seconds(),

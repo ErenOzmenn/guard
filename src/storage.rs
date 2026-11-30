@@ -545,6 +545,7 @@ mod testler {
             ip: String::from("198.51.100.77"),
             zaman: DateTime::parse_from_rfc3339(zaman).unwrap(),
             aciklama: aciklama.to_string(),
+            ek: crate::detectors::AlarmEki::default(),
             kanit: Vec::new(),
         }
     }
@@ -703,6 +704,7 @@ mod testler {
             ip: String::from("192.0.2.4"),
             zaman: DateTime::parse_from_rfc3339("2026-11-27T06:11:41+03:00").unwrap(),
             aciklama: String::from("aynı saniyede başka olay"),
+            ek: crate::detectors::AlarmEki::default(),
             kanit: Vec::new(),
         })
         .unwrap();
