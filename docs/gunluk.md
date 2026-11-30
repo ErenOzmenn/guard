@@ -828,3 +828,17 @@ başarısız (sözlük düzeltildi).
 Kabul: önce kırmızı (5 test). 5 tohum değerlendirme çıktısı aynı; servis kanal testi canlı yolda konumları
 (parmak izi + bayt) doğruluyor; satır başı konumu testi (\r\n, boş satır, son satır, başlangıç ofseti). Hız ≈ %10
 düştü (olcumler.md).
+
+### 2026-11-30 Faz 8.3: sır ayıklama (K1b)
+Yapılanlar: `maske::depo_yolu` (sır adlı parametreler: kısa adlar tam ad ya da `_ad` soneki, uzunlar ad içinde;
+ayarla eklenen adlar; URL kodu çözülmüş değeri token benzeri olanlar; token benzeri yol bölümleri; `#` parçası),
+`maske::depo_metni` (token benzeri kelimeler). `OlayKaydi::saklanacak`: ham depo ve kanıt için izinli, ayıklanmış
+alanlar (`SaklananOlay`); dedektörler özgün değeri görmeye devam eder. `--acikla` "Saklanacak hali" satırını
+gösterir (operatör ham satırı zaten elinde tutuyor; sızıntı değil).
+Bulgu: token sezgisi `%`'yi token karakteri saydığı için URL kodlu SQLi yükü (`1%27%20OR...`) token gibi
+görünüyordu; depo tarafında yalnızca kodu çözülmüş değere bakılıyor (gösterim katmanı değişmedi, zaten bütün
+değerleri maskeliyor).
+Kabul: önce kırmızı (2 test). Sır adlı/ad içinde/URL kodlu ad/ek ad, kısa ad yanlış eşleşmesi yok (`inside`,
+`zipcode`), adı sıradan token değeri, saldırı yükü korunur, kısa sır depoda kalır ama gösterimde maskeli (kalan
+risk), alarm metni ve kanıtında kısa ve token sır yok, ayrıştırma uyarısında URL yok. Referer `LogKaydi`'nda yok,
+depoya hiç girmez. "Ham depo dosyasında yok" testi 8.4'te dosya üzerinde yapılacak.

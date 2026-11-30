@@ -315,6 +315,71 @@ impl OlayKaydi {
     }
 }
 
+/// Ham depoya ve vaka kanıtına yazılacak hali (K1b, 8.3): yalnızca izinli, ayıklanmış alanlar. Ham satır yok;
+/// `LogKaydi`'nda olmayan alanlar (ör. referer) zaten yok. Dedektörler bunu değil `OlayKaydi`'yı görür.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SaklananOlay {
+    pub kimlik: String,
+    pub zaman: String,
+    pub kaynak: String,
+    pub uygulama: String,
+    pub kategori: &'static str,
+    pub eylem: &'static str,
+    pub sonuc: &'static str,
+    pub kaynak_ip: Option<String>,
+    pub kullanici: Option<String>,
+    pub makine: Option<String>,
+    /// Kaynağa özel alanlar (ayıklanmış), JSON nesnesi.
+    pub ayrinti: serde_json::Value,
+}
+
+impl OlayKaydi {
+    /// Saklanacak hali. `ek_sir_adlari`: ayarla eklenen sır parametre adları.
+    pub fn saklanacak(&self, ek_sir_adlari: &[String]) -> SaklananOlay {
+        use crate::maske::{depo_metni, depo_yolu};
+        use serde_json::json;
+        let ayrinti = match &self.govde {
+            OlayGovdesi::Log(k) => json!({
+                "metot": depo_metni(&k.metot),
+                "yol": depo_yolu(&k.yol, ek_sir_adlari),
+                "durum": k.durum,
+                "user_agent": depo_metni(&k.user_agent),
+                // Oturum kimliğinin özeti (ham kimlik loga hiç girmez); oturumla giriş yapılamaz.
+                "oturum": k.oturum,
+            }),
+            OlayGovdesi::Hesap(HesapOlayi::Giris { basarili, .. }) => json!({ "basarili": basarili }),
+            OlayGovdesi::Hesap(HesapOlayi::SifreDegisikligi { .. }) => json!({}),
+            OlayGovdesi::Hesap(HesapOlayi::Islem { sembol, tur, tutar, .. }) => {
+                json!({ "sembol": sembol, "tur": tur, "tutar": tutar })
+            }
+            OlayGovdesi::Tls(g) => json!({
+                "hedef": g.hedef,
+                "hata": g.hata,
+                "protokol": g.protokol,
+                "sifre_takimi": g.sifre_takimi,
+                "bitis": g.bitis.map(|b| b.to_rfc3339()),
+                "konu": g.konu,
+                "yayinci": g.yayinci,
+                "adlar": g.adlar,
+                "ad_uyuyor": g.ad_uyuyor,
+            }),
+        };
+        SaklananOlay {
+            kimlik: self.kimlik.to_string(),
+            zaman: self.zaman.to_rfc3339(),
+            kaynak: self.kaynak.clone(),
+            uygulama: self.uygulama.clone(),
+            kategori: self.kategori.ad(),
+            eylem: self.eylem,
+            sonuc: self.sonuc.ad(),
+            kaynak_ip: self.kaynak_ip.clone(),
+            kullanici: self.kullanici.clone(),
+            makine: self.makine.clone(),
+            ayrinti,
+        }
+    }
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -475,5 +540,33 @@ mod testler {
             (Kategori::Tls, "tls_gozlem", Sonuc::Basarisiz)
         );
         assert_eq!(k.makine.as_deref(), Some("ornek.test:443"));
+    }
+
+    #[test]
+    fn saklanacak_hal_ayiklanmis_ve_izinli_alanlar() {
+        let sir = "tok3nGizli0123456789abcd";
+        let mut l = log("203.0.113.1", 200);
+        l.yol = format!("/ara?q=1%27%20OR%20%271%27%3D%271&token={sir}&x={sir}");
+        l.user_agent = format!("Mozilla/5.0 {sir}");
+        l.oturum = Some(String::from("0123456789abcdef"));
+        let k = OlayKaydi::logdan(l, "erisim_logu", "site", &Konum::satir(1));
+        let s = k.saklanacak(&[]);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains(sir), "{json}");
+        assert!(
+            json.contains("1%27%20OR%20%271%27%3D%271"),
+            "saldırı yükü kalmalı: {json}"
+        );
+        assert_eq!(s.kimlik, k.kimlik.to_string());
+        assert_eq!((s.kategori, s.eylem, s.sonuc), ("web", "http_istek", "basarili"));
+        assert_eq!(s.ayrinti["metot"], "POST");
+        assert_eq!(s.ayrinti["durum"], 200);
+        assert_eq!(s.ayrinti["oturum"], "0123456789abcdef");
+        // İzin listesi: ayrıntıda yalnızca bilinen alanlar.
+        let mut anahtarlar: Vec<&String> = s.ayrinti.as_object().unwrap().keys().collect();
+        anahtarlar.sort();
+        assert_eq!(anahtarlar, ["durum", "metot", "oturum", "user_agent", "yol"]);
+        // Dedektörlerin gördüğü özgün değer değişmedi.
+        assert!(k.log().unwrap().yol.contains(sir));
     }
 }

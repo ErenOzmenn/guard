@@ -91,6 +91,12 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         kontrol_kacir(ortak.kullanici.as_deref().unwrap_or("-")),
         kontrol_kacir(ortak.makine.as_deref().unwrap_or("-")),
     );
+    // Ham depoya yazılacak hali (8.3, K1b): sır parametreleri ve token benzeri değerler ayıklanmış.
+    let _ = writeln!(
+        m,
+        "Saklanacak hali: {}",
+        kontrol_kacir(&serde_json::to_string(&ortak.saklanacak(&[])).unwrap_or_default())
+    );
     if let Some(beyaz) = &beyaz {
         if let Some(kural) = beyaz.eslesen(&kayit) {
             let _ = writeln!(

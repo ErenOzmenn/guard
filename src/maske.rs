@@ -116,6 +116,91 @@ fn token_kelimelerini_maskele(metin: &str) -> String {
     sonuc
 }
 
+/// Ham depoya yazılırken her zaman maskelenen sorgu parametre adları (K1b). Kısa adlar yalnızca tam eşleşir,
+/// uzunlar ad içinde geçerse de (ör. `user_password`, `x_api_key`).
+pub const SIR_PARAMETRELERI: [&str; 15] = [
+    "password",
+    "passwd",
+    "pwd",
+    "pass",
+    "token",
+    "secret",
+    "session",
+    "sid",
+    "cookie",
+    "authorization",
+    "api_key",
+    "apikey",
+    "code",
+    "otp",
+    "key",
+];
+
+/// Ham depo ve kanıt için yol (K1b, 8.3): gösterimdeki `yol_maskele`den farklı olarak sorgu değerlerinin
+/// hepsini değil yalnızca sır adlı parametreleri ve token benzeri değerleri `***` yapar; saldırı yükü (ör.
+/// `' OR '1'='1`) inceleme için kalır. Token benzeri yol bölümleri ve `#` parçası da gizlenir.
+/// `ek_adlar`: ayarla eklenen sır parametre adları (küçük harf).
+pub fn depo_yolu(yol: &str, ek_adlar: &[String]) -> String {
+    let yol = yol.split('#').next().unwrap_or("");
+    let (yol_kismi, sorgu) = match yol.split_once('?') {
+        Some((y, s)) => (y, Some(s)),
+        None => (yol, None),
+    };
+    let mut sonuc: String = yol_kismi
+        .split('/')
+        .map(|b| if token_benzeri(b) { MASKE } else { b })
+        .collect::<Vec<_>>()
+        .join("/");
+    if let Some(sorgu) = sorgu {
+        sonuc.push('?');
+        let parametreler: Vec<String> = sorgu
+            .split('&')
+            .map(|p| match p.split_once('=') {
+                Some((ad, deger)) if sir_adi_mi(ad, ek_adlar) || token_degeri_mi(deger) => {
+                    if deger.is_empty() {
+                        format!("{ad}=")
+                    } else {
+                        format!("{ad}={MASKE}")
+                    }
+                }
+                Some(_) => p.to_string(),
+                None if token_degeri_mi(p) => String::from(MASKE),
+                None => p.to_string(),
+            })
+            .collect();
+        sonuc.push_str(&parametreler.join("&"));
+    }
+    sonuc
+}
+
+/// Parametre adı sır mı: URL kodu çözülmüş, küçük harf ad; 4 karakterden kısa ya da eşit sır kelimeleri
+/// yalnızca tam ad ya da `_kelime` / `-kelime` soneki olarak, uzunlar ad içinde herhangi bir yerde.
+fn sir_adi_mi(ad: &str, ek_adlar: &[String]) -> bool {
+    let ad = crate::detectors::injection::url_coz(ad).to_lowercase();
+    SIR_PARAMETRELERI
+        .iter()
+        .copied()
+        .chain(ek_adlar.iter().map(String::as_str))
+        .any(|k| {
+            if k.chars().count() <= 4 {
+                ad == k || ad.ends_with(&format!("_{k}")) || ad.ends_with(&format!("-{k}"))
+            } else {
+                ad.contains(k)
+            }
+        })
+}
+
+/// Değerin URL kodu çözülmüş hali token benzeri mi. Ham hali bakılmaz: `%` token karakteri sayıldığından
+/// kodlanmış saldırı yükü (`1%27%20OR...`) token gibi görünür; çözülünce boşluk ve tırnak içerir.
+fn token_degeri_mi(deger: &str) -> bool {
+    token_benzeri(&crate::detectors::injection::url_coz(deger))
+}
+
+/// Ham depo için serbest metin (ör. user-agent): token benzeri kelimeler `***`.
+pub fn depo_metni(metin: &str) -> String {
+    token_kelimelerini_maskele(metin)
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -252,5 +337,67 @@ mod testler {
         assert!(!sizdi(&s), "{s}");
         assert!(!s.contains("a%40b"), "{s}");
         assert!(s.contains("GET /r?token=***&e=*** HTTP/1.1"), "{s}");
+    }
+
+    #[test]
+    fn depo_yolu_yalnizca_sirlari_ayiklar_saldiri_yukunu_korur() {
+        let ek: Vec<String> = vec![String::from("ozel_anahtar")];
+        let sir = "tok3nGizli0123456789abcd";
+        // Sır adlı parametre (büyük harf ve URL kodlu ad dahil), ad içinde geçen uzun sır kelimesi.
+        assert_eq!(depo_yolu(&format!("/a?token={sir}&q=1"), &ek), "/a?token=***&q=1");
+        assert_eq!(depo_yolu("/a?PassWord=kisa", &ek), "/a?PassWord=***");
+        assert_eq!(depo_yolu("/a?access%5Ftoken=x1", &ek), "/a?access%5Ftoken=***");
+        assert_eq!(
+            depo_yolu("/a?user_password=x&x_api_key=y", &ek),
+            "/a?user_password=***&x_api_key=***"
+        );
+        assert_eq!(depo_yolu("/a?ozel_anahtar=deger", &ek), "/a?ozel_anahtar=***");
+        // Kısa adlar yalnızca tam: `sid` ve `code` ad içinde geçince maskelenmez.
+        assert_eq!(depo_yolu("/a?inside=1&zipcode=34000", &ek), "/a?inside=1&zipcode=34000");
+        // Adı sır olmayan parametrede token benzeri değer (ham ya da URL kodlu).
+        assert_eq!(depo_yolu(&format!("/a?x={sir}"), &ek), "/a?x=***");
+        // Saldırı yükü kalır.
+        assert_eq!(
+            depo_yolu("/islemler?id=1%27%20OR%20%271%27%3D%271", &ek),
+            "/islemler?id=1%27%20OR%20%271%27%3D%271"
+        );
+        // Token benzeri yol bölümü ve parça.
+        assert_eq!(
+            depo_yolu(&format!("/sifirla/{sir}/onay#{sir}"), &ek),
+            "/sifirla/***/onay"
+        );
+        // Değersiz parametre ve boş sorgu bozulmaz.
+        assert_eq!(depo_yolu("/a?bayrak&b=", &ek), "/a?bayrak&b=");
+        assert_eq!(depo_yolu("/a?", &ek), "/a?");
+        // Kısa sır sıradan adlı parametrede KALIR (kabul edilmiş kalan risk, K1b); gösterimde maskeli.
+        assert_eq!(depo_yolu("/a?ref=k9x2", &ek), "/a?ref=k9x2");
+        assert_eq!(yol_ozeti("/a?ref=k9x2"), "/a?ref=***");
+        assert_eq!(depo_metni(&format!("Mozilla/5.0 ({sir})")), "Mozilla/5.0 (***)");
+    }
+
+    /// K1b gösterim katmanı: kısa sır (sıradan ad) ve token benzeri sır alarm metnine, kanıta ve ayrıştırma
+    /// uyarısına sızmaz; `--acikla`nın "saklanacak hali" token sırrı içermez.
+    #[test]
+    fn kisa_sir_gosterimde_ve_uyarida_gorunmez() {
+        let token = "tok3nGizli0123456789abcd";
+        let satir = format!(
+            "203.0.113.9 - - [30/Nov/2026:10:00:00 +0300] \"GET /ara?q=%27%20or%201%3D1--&ref=k9x2&token={token} HTTP/1.1\" 200 10 \"-\" \"x\""
+        );
+        let toplayici = AlarmToplayici::default();
+        let mut isleyici = Isleyici::new(&Ayarlar::default(), vec![Box::new(toplayici.clone())]);
+        isleyici.satir_isle(&satir);
+        let alarmlar = toplayici.bosalt();
+        assert!(!alarmlar.is_empty(), "SQLi alarmı bekleniyordu");
+        for a in &alarmlar {
+            let metin = format!("{} {}", a.aciklama, a.kanit.join(" "));
+            assert!(!metin.contains("k9x2") && !metin.contains(token), "{metin}");
+        }
+        // Ayrıştırma uyarısı satırın URL'sini basmaz (yalnızca hata türü ve kısa alan).
+        let bozuk = satir.replace("30/Nov/2026:10:00:00 +0300", "bozuk-zaman");
+        let hata = crate::parser::Parser::new().parse(&bozuk).unwrap_err().to_string();
+        assert!(!hata.contains("k9x2") && !hata.contains(token), "{hata}");
+        let acik = crate::acikla::acikla_metni(&[], &satir, &Ayarlar::default());
+        let saklanacak = acik.lines().find(|l| l.starts_with("Saklanacak hali")).unwrap();
+        assert!(!saklanacak.contains(token), "{saklanacak}");
     }
 }
