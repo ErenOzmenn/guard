@@ -769,3 +769,12 @@ Aşama 9 bağımlılığı bir hataydı); kaynak sağlığında son olay ve son 
 vaka kanıtı ayrı saklama; sırlar yazımdan önce ayıklanır; her kurala olumlu/olumsuz örnek. Farklı tutulanlar: ATT&CK
 tekniği alarm alanı olarak Pilot 1'de (yalnızca harita sonra); sır ayıklama bilinen alanlarla sınırlı (saldırı yükü
 kanıt olarak kalır). Pilot 1 tek bir 8 maddelik kabul senaryosuyla bitmiş sayılır.
+
+### 2026-11-30 P1.0 kararları ve Faz 8 görev listesi
+Harici görüşle K1, K2, K6 olduğu gibi kabul edildi. K1a netleşti: vaka kanıtı kapanıştan itibaren 1 yıl, ayarla
+değiştirilebilir, "ham kayıt silindikten sonra kanıt açılabilir" testine bağlandı. K1b daraltıldı: izin listesi
+(depoya yalnızca eşlemede tanımlı alanlar), URL'de sır adlı parametre ve token benzeri değer maskesi; "saldırı
+yükü kalır" yalnızca izinli alanlar için geçerli. Kabul senaryosuna üç keskinleştirme: hesap kimliği uygulamaya
+bağlı (iki uygulamada `admin`), yeniden başlatmada yarım kalan tespit (toplam tam bir alarm), ikinci uygulamanın
+canlı demosu (otomatik testte sabit dosya). Yeniden başlatma için ham depodan "öğren" modunda durum kurma
+önerildi (8.12). `GOREVLER_FAZ8.md`: 8A-8E, 22 görev; ilk teslim 8A sonu.

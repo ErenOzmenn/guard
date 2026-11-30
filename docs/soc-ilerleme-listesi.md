@@ -122,14 +122,14 @@ Büyüklük: **S** birkaç saat, **M** bir-iki oturum, **L** birkaç oturum.
 
 | No | Karar | Öneri | Bekleten adım |
 |---|---|---|---|
-| K1 | Ham olay saklama | Yalnızca yerelde, maskesiz IP; 30 gün ya da 2 GB (hangisine önce ulaşılırsa); panelde kalan gün sayısı; silme yalnızca süre/boyutla ya da yönetici | P1.1 |
-| K1a | Vaka kanıtı | Vakaya eklenen olayların gerekli alanları ayrı tabloda, vaka kapandıktan sonra 1 yıl (öneri) | P1.1 |
-| K1b | Sır ayıklama sınırı | Bilinen sır alanları (password, passwd, token, secret, session, cookie, authorization, api_key...) yazımdan önce `***`; saldırı yükü gibi diğer değerler kanıt olarak kalır | P1.1 |
-| K2 | Panel teknolojisi | Mevcut JS modüllere bölünür; derleme adımı ve yeni bağımlılık yok | P1.6 |
+| K1 | Ham olay saklama | **Kabul edildi:** Yalnızca yerelde, maskesiz IP; 30 gün ya da 2 GB (hangisine önce ulaşılırsa); panelde kalan gün sayısı; silme yalnızca süre/boyutla ya da yönetici | P1.1 |
+| K1a | Vaka kanıtı | **Kabul edildi:** izin verilen alanlar ayrı tabloda, kapanıştan itibaren 1 yıl, ayarla değiştirilebilir; "ham kayıt silindikten sonra kanıt açılabilir" testiyle | P1.1 |
+| K1b | Sır ayıklama | **Kabul edildi (daraltılmış):** izin listesi; depoya yalnızca eşlemede tanımlı alanlar girer, tanınmayan alan varsayılan olarak yazılmaz; URL sorgusunda sır adlı parametreler ve token benzeri değerler yazımdan önce `***`; sahte sır testi (beklenmedik alan + URL) | P1.1 |
+| K2 | Panel teknolojisi | **Kabul edildi:** Mevcut JS modüllere bölünür; derleme adımı ve yeni bağımlılık yok | P1.6 |
 | K3 | Lab ortamı | Tek Linux VM; kurulumu kullanıcı yapar, adımlar yazılır | Aşama 6 |
 | K4 | Dış kaynak indirme (SigmaHQ, GeoIP, KEV) | Her biri ayrı onay; projeye kopyalanmaz | Aşama 5, 7 |
 | K5 | Ağdan dinleme / dışa iletme | Sonraya; ilk sürüm yalnızca 127.0.0.1 | Aşama 8, 9 |
-| K6 | Roller | Analist ve yönetici; ilk yönetici kurulumda yerelden | P1.5 |
+| K6 | Roller | **Kabul edildi:** Analist ve yönetici; ilk yönetici kurulumda yerelden | P1.5 |
 
 ## E. Riskler ve teknik borç
 
@@ -146,6 +146,7 @@ Büyüklük: **S** birkaç saat, **M** bir-iki oturum, **L** birkaç oturum.
 
 ## F. Sıradaki adım
 
-P1.0'daki kararları (K1, K1a, K1b, K2, K6) birlikte netleştirmek, olay sözlüğünü çıkarmak ve Pilot 1'i kabul
-kriterli görevlere bölüp `GOREVLER_FAZ8.md` olarak yazmak. İlk kabul kriteri: "mevcut bir alarmdan onu üreten
-olaylara ulaşılabiliyor."
+P1.0 kararları alındı (2026-11-30). Pilot 1 görevleri [GOREVLER_FAZ8.md](../GOREVLER_FAZ8.md)'de: 8A-8E, 22 görev,
+11 maddelik kabul senaryosu (hesap kimliği uygulamaya bağlı, yeniden başlatmada yarım kalan tespit, ikinci
+uygulamanın canlı demosu, sahte sır testi, ham kayıt silindikten sonra vaka kanıtı eklendi). İlk teslim (8A sonu):
+"mevcut bir alarmdan onu üreten olaylara ulaşılabiliyor." Olay sözlüğü 8.1'in parçası.
