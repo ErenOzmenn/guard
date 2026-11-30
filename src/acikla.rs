@@ -91,11 +91,16 @@ pub fn acikla_metni(baglam: &[String], satir: &str, ayarlar: &Ayarlar) -> String
         kontrol_kacir(ortak.kullanici.as_deref().unwrap_or("-")),
         kontrol_kacir(ortak.makine.as_deref().unwrap_or("-")),
     );
-    // Ham depoya yazılacak hali (8.3, K1b): sır parametreleri ve token benzeri değerler ayıklanmış.
+    // Ham depoya yazılacak alanlar (8.3, K1b). Bu bir GÖSTERİM: yol gösterim kuralıyla (bütün sorgu
+    // değerleri) maskelenir; depoda sır adlı ve token benzeri değerler dışındakiler kalır (7.3 garantisi).
+    let mut saklanacak = ortak.saklanacak(&[]);
+    if let Some(yol) = saklanacak.ayrinti.get_mut("yol") {
+        *yol = serde_json::Value::String(crate::maske::yol_ozeti(&kayit.yol));
+    }
     let _ = writeln!(
         m,
-        "Saklanacak hali: {}",
-        kontrol_kacir(&serde_json::to_string(&ortak.saklanacak(&[])).unwrap_or_default())
+        "Saklanacak alanlar (gösterimde sorgu değerleri maskeli): {}",
+        kontrol_kacir(&serde_json::to_string(&saklanacak).unwrap_or_default())
     );
     if let Some(beyaz) = &beyaz {
         if let Some(kural) = beyaz.eslesen(&kayit) {

@@ -397,7 +397,8 @@ mod testler {
         let hata = crate::parser::Parser::new().parse(&bozuk).unwrap_err().to_string();
         assert!(!hata.contains("k9x2") && !hata.contains(token), "{hata}");
         let acik = crate::acikla::acikla_metni(&[], &satir, &Ayarlar::default());
-        let saklanacak = acik.lines().find(|l| l.starts_with("Saklanacak hali")).unwrap();
+        let saklanacak = acik.lines().find(|l| l.starts_with("Saklanacak alanlar")).unwrap();
+        assert!(!saklanacak.contains("k9x2"), "{saklanacak}");
         assert!(!saklanacak.contains(token), "{saklanacak}");
     }
 }

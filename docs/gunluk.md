@@ -842,3 +842,7 @@ Kabul: önce kırmızı (2 test). Sır adlı/ad içinde/URL kodlu ad/ek ad, kıs
 `zipcode`), adı sıradan token değeri, saldırı yükü korunur, kısa sır depoda kalır ama gösterimde maskeli (kalan
 risk), alarm metni ve kanıtında kısa ve token sır yok, ayrıştırma uyarısında URL yok. Referer `LogKaydi`'nda yok,
 depoya hiç girmez. "Ham depo dosyasında yok" testi 8.4'te dosya üzerinde yapılacak.
+Düzeltme (aynı gün): 1a75a43 commit'i kontrol KIRMIZIYKEN atıldı (komutlar koşulsuz zincirlenmişti; protokol
+ihlali). Kırmızının nedeni gerçekti: `--acikla`'nın "saklanacak hali" satırı, 7.3'ün testli garantisine (açıklama
+çıktısında sorgu değeri yok) aykırı olarak sıradan adlı kısa sırrı gösteriyordu. Satır artık gösterim kuralıyla
+maskeli ("Saklanacak alanlar"). Bundan sonra commit yalnızca kontrolün çıkış kodu 0 ise atılıyor.
