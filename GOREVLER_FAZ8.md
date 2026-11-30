@@ -22,7 +22,7 @@
 |---|---|
 | K1 | Ham olaylar yalnızca yerelde, maskesiz IP ile; **30 gün ya da 2 GB, hangisine önce ulaşılırsa**. Panelde gerçekte kalan gün sayısı gösterilir. Silme yalnızca süre/kota ile ya da yönetici eliyle. Pilot varsayılanı, ayarla değiştirilebilir. |
 | K1a | Vakaya alınan kanıt (olayın saklanmasına izin verilen alanları) ham depodan **ayrı** tutulur; varsayılan süre **vaka kapanışından itibaren 1 yıl**, ayarla değiştirilebilir. Ham kayıt silinince vaka kanıtı açılabilir kalır. |
-| K1b | **İzin listesi:** depoya yalnızca kaynağın eşlemesinde tanımlı alanlar girer; tanınmayan alanlar varsayılan olarak yazılmaz. Web logunda URL sorgusunda sır adlı parametrelerin (password, passwd, pwd, token, secret, session, sid, cookie, authorization, api_key, apikey, access_token, refresh_token, code, otp...; liste ayarla genişletilebilir) değerleri ve ada bakılmaksızın token benzeri değerler (`maske::token_benzeri`) **yazımdan önce** `***` olur. Sır; ham depoda, vaka kanıtında, alarm metninde ve hata/uyarı çıktısında görünmez. |
+| K1b | **İki katman.** (1) **Gösterim** (alarm metni, alarm listesi, kuyruk, Telegram, CLI çıktısı): mevcut maskeleme aynen korunur, yani URL'nin **bütün** sorgu değerleri ve token benzeri yol bölümleri `***` olur (`maske::yol_ozeti`). (2) **Ham depo ve vaka kanıtı:** izin listesi uygulanır; depoya yalnızca kaynağın eşlemesinde tanımlı alanlar girer, tanınmayan alanlar yazılmaz. Web logunda sır adlı parametrelerin değerleri (password, passwd, pwd, token, secret, session, sid, cookie, authorization, api_key, apikey, access_token, refresh_token, code, otp...; liste ayarla genişletilebilir) ve adı ne olursa olsun token benzeri değerler (`maske::token_benzeri`) **yazımdan önce** `***` olur. Alarm ayrıntısı ve vaka ekranında dayanak olayların sorgu değerleri de **varsayılan olarak maskeli** gösterilir; "ham değeri göster" ayrı bir eylemdir ve denetim kaydına yazılır. **Kalan risk (kabul edildi, belgelenir):** sıradan adlı bir parametredeki kısa sır (token'a benzemeyen) ham depoda kalabilir; yalnızca yerelde, yalnızca giriş yapmış rollerin açık eylemiyle görünür. Sır hiçbir durumda alarm metninde, bildirimde ve hata/uyarı çıktısında görünmez. |
 | K2 | Panel derleme adımı ve yeni bağımlılık olmadan; mevcut JS modüllere bölünür. Menüde yalnızca çalışan ekranlar. |
 | K6 | İki rol: **analist** ve **yönetici**. İlk yönetici kurulumda yerelden (CLI, şifre terminalde bir kez). Yetki denetimi sunucu tarafında. |
 
@@ -37,15 +37,19 @@
    kaydında görünür.
 6. **Yeniden başlatma:** (a) aynı kayıtlar yeniden okunduğunda ikinci alarm oluşmaz; (b) başarısız girişler
    kaydedildikten sonra guard yeniden başlar, ardından başarılı giriş gelir: toplamda **tam bir** alarm (ne iki,
-   ne sıfır).
+   ne sıfır); (c) süreç, okuma konumunun ve alarmın kalıcı hale gelmesi arasında **kesilir** (her iki sırada da):
+   yeniden açılışta **tam bir alarm ve doğru dayanak olaylar**.
 7. **Hesap kimliği uygulamaya bağlıdır:** iki bağımsız uygulamada `admin` hesabı var; birinci uygulamadaki
    başarısız girişler ile ikincideki başarılı giriş birleşip alarm üretmez.
 8. **NAT:** aynı IP'den gelen iki ayrı hesap tek kişi ya da tek vaka sayılmaz; ortak IP yalnızca "ilişkili
    olabilir" ipucu olarak görünür.
 9. **İkinci uygulama:** farklı alan adları kullanan bağımsız bir uygulama, guard'ın Rust koduna dokunmadan
-   yalnızca eşleme dosyasıyla bağlanır; o uygulamada oturum açıldığında yeni kayıt guard'a ulaşır.
-10. **Sır:** sahte bir sır hem tanınmayan bir JSON alanına hem URL sorgusuna konur; ham depoda, vaka kanıtında,
-    alarmda ve hata çıktısında görünmez.
+   yalnızca eşleme dosyasıyla bağlanır; o uygulamada oturum açıldığında yeni kayıt guard'a ulaşır. (İki kanıt:
+   8.21'de sabit dosyayla otomatik eşleme testi, 8.22'de canlı uygulamayla demo; bitiş raporunda ikisi de yazılır.)
+10. **Sır:** token benzeri sahte bir sır hem tanınmayan bir JSON alanına hem URL sorgusuna konur; ham depoda,
+    vaka kanıtında, alarmda ve hata çıktısında görünmez. Sıradan adlı parametredeki kısa sır gösterim katmanında
+    (alarm, liste, bildirim, CLI, ayrıntının varsayılan yanıtı) maskelidir. Parola ve parolanın özeti hiçbir
+    güvenlik logunda yoktur.
 11. **Kanıt saklama:** ham kayıt süre ya da kota nedeniyle silindikten sonra analist, vakaya alınan kanıtı hâlâ açar.
 
 ## İlerleme
@@ -71,7 +75,14 @@
   - alarm ile dayanak olay ilişkisi ve toplu alarmlardaki sınır
   - zincir sürümleme
   - ham depo ve vaka kanıtı saklama
-  - yeniden başlatmada dedektör durumunun nasıl kurulacağı (8.12)
+  - yeniden başlatmada dedektör durumunun nasıl kurulacağı (8.12) ve **desteklenen davranış**:
+    - ham depo açık ve gerekli pencere depodaysa: tam toparlanma (hedef)
+    - ham depo kapalıysa ya da kota gerekli pencerenin bir kısmını sildiyse: toparlanma eksik kalabilir; guard
+      bunu açılışta uyarı ve kaynak sağlığı durumu olarak bildirir ("durum N dakikalık pencereyle kuruldu,
+      gereken M dakika"), sessizce geçmez
+  - **kalıcılık sırası:** okuma konumu, ham olaylar ve alarm hangi sırayla ve hangi işlemle kalıcı olur;
+    kesintide ne kaybolabilir, ne tekrar işlenir (hedef: en az bir kez işle + tekrar anahtarıyla tekilleştir)
+  - ham olay deposunun varsayılanı (öneri: **açık**, çünkü dayanak olaylar ve 8.12 ona bağlı)
 
   `docs/olay-sozlugu.md`: kategori, eylem, sonuç değerleri; OWASP Logging Vocabulary'den uyarlanır
   (`authn_login_success`, `authn_login_fail`, `authz_fail`, `authn_password_change`, `session_created`...).
@@ -89,8 +100,11 @@
 - **Commit:** `refactor: ortak olay kaydi`
 
 ### 8.3 Sır ayıklama (K1b)
-- **Yapılacaklar:** Depoya ve kanıta giden her olay yazımdan önce ayıklanır:
+- **Yapılacaklar:** Gösterim katmanındaki mevcut maskeleme (`maske::yol_ozeti`: bütün sorgu değerleri) **değişmez**;
+  bu görev ham depoya ve kanıta giden olayları yazımdan önce ayıklar:
   - Web logunda: sır adlı sorgu parametreleri ve token benzeri değerler maskelenir; referer ve user-agent için de aynısı.
+  - Alarm ayrıntısı ve vaka ekranı dayanak olayların sorgu değerlerini varsayılan olarak maskeli döner; ham değer
+    ayrı, denetlenen bir istekle gelir (8.7'de uç, 8.15'te denetim).
   - JSON kaynaklarında: yalnızca eşlemede izin verilen alanlar kalır.
   - Ayrıştırma hatası ve uyarı çıktıları ham satır içeriği basmaz; yalnızca kaynak, satır numarası ve hata türü yazılır.
   - Sır parametre listesi ayarla genişletilebilir.
@@ -101,7 +115,13 @@
   - tanınmayan bir JSON alanı
 
   Bu sır ham depo dosyasında, alarm metninde ve kanıtında, stdout/stderr'de bulunmaz. SQLi yükü
-  (`' OR '1'='1`) kanıt olarak okunabilir kalır.
+  (`' OR '1'='1`) ham kanıtta okunabilir kalır (gösterimde yine maskeli).
+
+  Ek test, **kısa sır ve sıradan parametre adı** (ör. `?ref=k9x2`):
+  - Alarm metninde, alarm listesinde, Telegram mesajında ve CLI çıktısında maskeli (mevcut koruma geriledi mi
+    testi).
+  - Alarm ayrıntısının varsayılan yanıtında maskeli.
+  - Ham depoda bulunabilir; bu kabul edilmiş kalan risk olarak belgede yazılı.
 - **Commit:** `feat: olaylarda sir ayiklama`
 
 ### 8.4 Ham olay deposu (K1)
@@ -112,7 +132,8 @@
   - yazma toplu ve sınırlı kuyrukla
   - durum sorgusu: kalan gün sayısı, boyut, en eski kayıt
 
-  Denetim zincirinden ayrı. Varsayılan açık mı kapalı mı, kararı günlüğe yazılır.
+  Denetim zincirinden ayrı. Varsayılan 8.1 kararına göre (öneri: açık); kapalıyken dayanak olayların ve 8.12
+  toparlanmasının olmayacağı panelde ve belgede açıkça yazılır.
 - **Kabul (testli):**
   - Süre ve kota sınırının ikisi de ayrı testte siliyor.
   - Silme yalnızca bu iki yolla ya da yönetici komutuyla yapılabiliyor.
@@ -148,10 +169,12 @@
 ### 8.7 Alarm ayrıntısı (ilk teslim)
 - **Yapılacaklar:** `/api/alarmlar/{id}` şunları döner: alarm, kural, kanıt, dayanak olaylar, aynı varlığın
   (uygulama + hesap, ayrıca IP) son kayıtları. IP'den gelen kayıtlar "ilişkili olabilir" etiketiyle ayrı
-  gösterilir. Mevcut panelin alarm listesine "Ayrıntı" görünümü eklenir (geçici; 8.17'de kuyruk ekranına taşınır).
-  `--acikla-alarm ID` CLI karşılığı da eklenir.
+  gösterilir. Dayanak olayların URL sorgu değerleri varsayılan yanıtta maskelidir (K1b); ham değer ayrı bir uçtan
+  (`/api/olaylar/{id}/ham`) gelir ve bu istek kaydedilir (8.15'te denetim zincirine bağlanır). Mevcut panelin
+  alarm listesine "Ayrıntı" görünümü eklenir (geçici; 8.17'de kuyruk ekranına taşınır). `--acikla-alarm ID` CLI
+  karşılığı da eklenir (maskeli).
 - **Kabul (testli):** Örnek SQLi ve brute force alarmından dayanak olaylara ulaşılıyor. Girişsiz istek 401 alıyor.
-  Olay metinleri yalnızca `textContent` ile basılıyor.
+  Olay metinleri yalnızca `textContent` ile basılıyor. Varsayılan yanıtta `?ref=k9x2` maskeli, ham uçta açık.
 - **Commit:** `feat: alarm ayrintisi ve dayanak olaylar`
 
 **8A sonunda DUR, faz raporu.**
@@ -176,10 +199,13 @@
 
 ### 8.9 Demo sitenin güvenlik logu (AYRI DEPO: `../portfoy-demo`)
 - **Yapılacaklar:** Demo site OWASP vocabulary ile JSON güvenlik logu yazar: giriş başarılı/başarısız, yetki
-  reddi, şifre değişikliği, oturum açma/kapama. Şifre ve oturum kimliği yazılmaz, yalnızca özeti yazılır.
+  reddi, şifre değişikliği, oturum açma/kapama. **Parola ve parolanın özeti hiçbir güvenlik loguna yazılmaz.**
+  Oturum kimliği ve çerez yazılmaz. Olayları ilişkilendirmek gerekirse oturum açmaya yetki vermeyen ayrı bir
+  olay/ilişki kimliği (rastgele, oturum kimliğinden türetilmemiş) kullanılır.
   Guard'da bunun eşleme dosyası `kaynaklar/portfoy-demo.json` olarak yer alır.
 - **Kabul (testli):** Demo testleri yeşil. Uçtan uca: demoda hatalı ve doğru giriş yapılınca guard'da `OlayKaydi`
-  olarak görünüyor.
+  olarak görünüyor. Test, girilen sahte parolanın, onun SHA-256 özetinin ve saklanan Argon2 özetinin güvenlik
+  log dosyasında bulunmadığını; ilişki kimliğinin oturum çerezinden farklı olduğunu doğruluyor.
 - **Commit (demo deposu):** `feat: JSON guvenlik logu`
 
 ### 8.10 İkinci bağımsız uygulama
@@ -211,9 +237,17 @@
 ### 8.12 Yeniden başlatma tutarlılığı
 - **Yapılacaklar:** Açılışta dedektör durumu, ham depodaki son pencereden (en uzun kural penceresi kadar) "öğren"
   modunda (`olay_isle(ogren = true)`, alarm üretmez) yeniden kurulur. Kaynak okuma konumu kalıcı tutulur
-  (kaldığı yerden devam). Alarm tekrar anahtarı (7.5) dayanak olay kimlikleriyle uyumlu hale gelir.
-- **Kabul (testli):** Kabul senaryosu madde 6a ve 6b: aynı kayıtlar yeniden okununca ek alarm yok; yarım kalan
-  tespit yeniden başlatmadan sonra tamamlanıyor, toplamda tam bir alarm.
+  (kaldığı yerden devam). Kalıcılık sırası 8.1 kararına göre uygulanır: konum, ancak o konuma kadarki olaylar
+  ve alarmlar kalıcı olduktan sonra ilerler; kesintide son parça yeniden işlenir ve alarm tekrar anahtarıyla
+  (7.5, dayanak olay kimlikleriyle uyumlu) tekilleştirilir. Ham depo kapalıysa ya da pencere eksikse açılış
+  uyarısı ve kaynak sağlığı durumu üretilir.
+- **Kabul (testli):**
+  - Kabul senaryosu madde 6a ve 6b: aynı kayıtlar yeniden okununca ek alarm yok; yarım kalan tespit yeniden
+    başlatmadan sonra tamamlanıyor, toplamda tam bir alarm.
+  - Madde 6c, **kesinti testi:** test kancasıyla süreç (i) alarm yazıldıktan sonra ama konum kaydedilmeden,
+    (ii) konum kaydedildikten sonra ama alarm yazılmadan (8.1'deki sıra bunu imkânsız kılıyorsa bunun kanıtı)
+    durdurulur; yeniden açılışta tam bir alarm ve doğru dayanak olaylar.
+  - Ham depo kapalıyken ve kota pencereyi kısalttığında açılış uyarısı veriliyor (sessiz eksiklik yok).
 - **Commit:** `feat: yeniden baslatmada tespit durumu`
 
 ### 8.13 Kaynak sağlığı
@@ -251,17 +285,18 @@
 - **Commit:** `feat: kullanicilar ve roller`
 
 ### 8.15 Analist eylemlerinin denetimi
-- **Yapılacaklar:** Şu eylemler denetim kaydına (hash zinciri) girer:
-  - alarm üstlenme
-  - vaka açma, not, devretme, kapatma
+- **Yapılacaklar:** Analist eylemlerini denetim kaydına (hash zinciri) yazan ortak mekanizma. Kayıtta kim, ne
+  zaman, hangi nesne, ne yapıldı yazılır; serbest metin (not) zincire özetiyle, kendisi korumalı tabloya (8.1
+  kararı). Bu görevde bağlanan eylemler (şu an var olanlar):
   - ayar/kural değişikliği
-  - kullanıcı işlemleri
-  - giriş/çıkış
+  - kullanıcı işlemleri (ekleme, rol değişikliği, silme)
+  - giriş/çıkış ve başarısız giriş
+  - ham değeri gösterme (8.7)
 
-  Kayıtta kim, ne zaman, hangi nesne, ne yapıldı yazılır. Not metni zincire özetiyle, kendisi korumalı tabloya
-  yazılır (8.1 kararı).
-- **Kabul (testli):** Kabul senaryosu madde 5: vakayı kimin açıp kapattığı denetim kaydından okunuyor; kayıt
-  kurcalanırsa `--dogrula` yakalıyor.
+  Alarm üstlenme (8.17) ve vaka işlemleri (8.18) aynı mekanizmayı kendi görevlerinde kullanır.
+- **Kabul (testli):** Kabul senaryosu madde 5'in yetki kısmı: analistin reddedilen ayar isteği ve yöneticinin
+  kabul edilen değişikliği denetim kaydında doğru kullanıcıyla görünüyor; kayıt kurcalanırsa `--dogrula`
+  yakalıyor. (Vaka açma/kapatma denetimi 8.18'de.)
 - **Commit:** `feat: analist eylemleri denetim kaydinda`
 
 **8C sonunda DUR, faz raporu.**
@@ -310,7 +345,11 @@
   - Korelasyon zincirinden "vaka öner".
 - **Kabul (testli):**
   - Kabul senaryosu madde 3, 4 ve 11 geçiyor.
+  - Kabul senaryosu madde 5'in vaka kısmı: vaka açma, not, devretme ve kapatma 8.15 mekanizmasıyla denetim
+    kaydına aynı işlemde yazılıyor; vakayı kimin açıp kapattığı denetim kaydından okunuyor.
   - Ham kayıt süre/kota ile silindikten sonra vaka kanıtı açılabiliyor.
+  - **Kanıt saklama süresi (geçici veritabanı, sahte saat):** açık vakanın kanıtı süre ne olursa olsun korunuyor;
+    kapalı vakanın kanıtı ayarlanan süre dolunca siliniyor, dolmadan silinmiyor; silme denetim kaydına giriyor.
   - Gerekçesiz kapatma reddediliyor.
   - Durum geçişleri geçersiz sıraya izin vermiyor.
 - **Commit:** `feat: vaka yonetimi ve vaka kaniti`
@@ -346,7 +385,8 @@
   - yeniden başlatma
   - sır taraması
   - kota ile silme
-- **Kabul:** Test CI'da ubuntu ve windows'ta yeşil.
+- **Kabul:** Test CI'da ubuntu ve windows'ta yeşil. Not: madde 9'da bu test yalnızca **alan eşlemesini** (sabit
+  dosya) doğrular; canlı uygulamadan yeni kaydın ulaşması 8.22'de gösterilir.
 - **Commit:** `test: pilot 1 kabul senaryosu`
 
 ### 8.22 Elle demo ve belgeler
@@ -364,7 +404,8 @@
 ## Faz 8 bitiş raporu
 
 `YOL_HARITASI.md`'deki şablona ek olarak şunlar yazılır:
-- kabul senaryosunun 11 maddesinin her biri için geçti/kaldı ve kanıtı (test adı)
+- kabul senaryosunun 11 maddesinin her biri için geçti/kaldı ve kanıtı (test adı); madde 9 için iki ayrı satır:
+  otomatik eşleme testi (8.21) ve canlı demo sonucu (8.22)
 - ölçümler
 - gerçek `olaylar.db` göçünün sonucu
 - açık kalan riskler

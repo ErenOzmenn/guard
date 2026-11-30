@@ -778,3 +778,13 @@ yükü kalır" yalnızca izinli alanlar için geçerli. Kabul senaryosuna üç k
 bağlı (iki uygulamada `admin`), yeniden başlatmada yarım kalan tespit (toplam tam bir alarm), ikinci uygulamanın
 canlı demosu (otomatik testte sabit dosya). Yeniden başlatma için ham depodan "öğren" modunda durum kurma
 önerildi (8.12). `GOREVLER_FAZ8.md`: 8A-8E, 22 görev; ilk teslim 8A sonu.
+
+### 2026-11-30 Faz 8 görev listesi gözden geçirmesi
+Harici incelemenin altı bulgusu kabul edildi. (1) 8.9: "yalnızca özeti yazılır" parolayı da kapsıyordu; parola ve
+özeti hiçbir güvenlik loguna yazılmaz, ilişkilendirme oturum kimliğinden türetilmemiş ayrı kimlikle. (2) 8.3/K1b
+mevcut URL maskelemesini zayıflatabilirdi: iki katmana ayrıldı (gösterimde tam maskeleme aynen; ham depo/kanıtta
+izin listesi + sır adı + token benzeri; ayrıntı varsayılanı maskeli, ham değer denetlenen ayrı istekle); kısa sır
+testi eklendi, kalan risk yazıldı. (3) 8.12: ham depo kapalı/kota eksik pencere için desteklenen davranış 8.1'de
+seçilecek (sessiz eksiklik yok, uyarı); kalıcılık sırası tasarımı ve konum/alarm arası kesinti testi eklendi.
+(4) Vaka denetimi testi 8.15'ten 8.18'e taşındı. (5) 8.18'e kanıt saklama süresi testi (açık korunur, kapalı süre
+dolunca silinir). (6) Madde 9'un iki kanıtı (8.21 eşleme, 8.22 canlı) raporda ayrı.
