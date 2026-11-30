@@ -91,6 +91,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/denetim/dogrula", post(api_denetim_dogrula))
         .route("/api/durum", get(api_durum))
         .route("/api/alarmlar", get(api_alarmlar))
+        .route("/api/alarmlar/{id}", get(api_alarm_ayrintisi))
         .route("/api/zincirler", get(api_zincirler))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
@@ -332,6 +333,28 @@ struct AlarmSorgusu {
 /// Boş metin "filtre yok" demek.
 fn bos_degilse(deger: Option<String>) -> Option<String> {
     deger.map(|d| d.trim().to_string()).filter(|d| !d.is_empty())
+}
+
+/// Alarm ayrıntısı (8.7): kural, kanıt, dayanak olaylar, aynı hesabın ve (ilişkili olabilir) aynı IP'nin
+/// kayıtları. Ham depo salt-okunur açılır; iş engelleyici olduğu için ayrı iş parçacığında.
+async fn api_alarm_ayrintisi(State(d): State<Arc<PanelDurumu>>, Path(id): Path<i64>) -> Response {
+    let ayar = d.ayarlar.borrow().ham_depo.clone();
+    let db = d.db_yolu.clone();
+    let sonuc = tokio::task::spawn_blocking(move || {
+        let ham = ayar.aktif.then(|| crate::ham_depo::varsayilan_yol(&db, &ayar.yol));
+        let depo = OlayDeposu::ac(&db).map_err(|h| h.to_string())?;
+        crate::alarm_ayrinti::ayrinti(&depo, ham.as_deref(), id)
+    })
+    .await;
+    match sonuc {
+        Ok(Ok(Some(a))) => Json(a).into_response(),
+        Ok(Ok(None)) => hata(StatusCode::NOT_FOUND, "alarm yok"),
+        Ok(Err(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("alarm ayrıntısı: {h}")),
+        Err(_) => hata(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "alarm ayrıntısı görevi tamamlanamadı",
+        ),
+    }
 }
 
 async fn api_alarmlar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<AlarmSorgusu>) -> Response {
@@ -741,5 +764,46 @@ mod testler {
         );
         assert_eq!(zincirler[0]["adimlar"][0]["id"], 1);
         assert!(zincirler[0].get("girdi_sirasi").is_none());
+    }
+
+    /// 8.7 ilk teslim: alarmdan dayanak olaylara panel API'siyle ulaşılır; girişsiz 401; gösterim maskeli.
+    #[tokio::test]
+    async fn alarm_ayrintisi_dayanak_olaylari_doner() {
+        let (adres, durum, sifre) = sunucu("ayrinti").await;
+        let ham_yolu = crate::ham_depo::varsayilan_yol(&durum.db_yolu, "");
+        {
+            let depo = OlayDeposu::ac(&durum.db_yolu).unwrap();
+            let mut i = crate::isleyici::Isleyici::new(&Ayarlar::default(), vec![Box::new(depo)]);
+            i.ham_depo_bagla(
+                crate::ham_depo::HamDepo::ac(&ham_yolu).unwrap(),
+                &Ayarlar::default().ham_depo,
+            );
+            let s = "203.0.113.9 - - [30/Nov/2026:10:00:01 +0300] \"GET /ara?q=%27%20or%201%3D1--&ref=k9x2 HTTP/1.1\" 200 10 \"-\" \"x\"";
+            i.satir_isle_konumlu(s, &crate::olay_kaydi::Konum::satir(1));
+        }
+        let c = istemci().get(format!("{adres}/api/alarmlar/1")).send().await.unwrap();
+        assert_eq!(c.status(), 401);
+        let cerez = giris_yap(&adres, &sifre).await;
+        let cevap = istemci()
+            .get(format!("{adres}/api/alarmlar/1"))
+            .header(header::COOKIE, &cerez)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cevap.status(), 200);
+        let metin = cevap.text().await.unwrap();
+        assert!(!metin.contains("k9x2"), "{metin}");
+        let r: serde_json::Value = serde_json::from_str(&metin).unwrap();
+        assert_eq!(r["alarm"]["tur"], "sql_injection");
+        assert_eq!(r["ham_depo"], "acik");
+        assert_eq!(r["dayanak"].as_array().unwrap().len(), 1);
+        assert_eq!(r["dayanak"][0]["kaynak_ip"], "203.0.113.9");
+        let yok = istemci()
+            .get(format!("{adres}/api/alarmlar/999"))
+            .header(header::COOKIE, &cerez)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(yok.status(), 404);
     }
 }

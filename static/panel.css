@@ -258,3 +258,15 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .adimlar li::before { content: ""; position: absolute; left: -19px; width: 8px; height: 8px; border-radius: 50%; background: var(--vurgu); }
 .adim-asama { color: var(--soluk); }
 @media (max-width: 600px) { .asama-serit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Alarm ayrıntısı (Faz 8.7) */
+.ayrinti-satiri > td { background: var(--zemin); padding: 12px 14px; }
+.ayrinti-ust { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 6px; }
+.ayrinti-satiri h4 { margin: 12px 0 6px; font-size: 13px; }
+.olay-tablo { font-size: 12px; }
+.olay-tablo .kimlik { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--soluk); overflow-wrap: anywhere; }
+.seviye { font-size: 12px; font-weight: 600; border: 1px solid currentColor; border-radius: 10px; padding: 0 8px; }
+.seviye-kritik, .seviye-yuksek { color: var(--tehlike); }
+.seviye-orta { color: var(--uyari); }
+.seviye-dusuk, .seviye-bilgi, .seviye-yok { color: var(--soluk); }
+.sonuc-basarisiz { color: var(--tehlike); }

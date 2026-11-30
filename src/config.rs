@@ -13,6 +13,7 @@
 //   --dogrula      Alarm veritabanının hash zincirini ve çapalarını doğrula ve çık (bozuksa çıkış kodu 1).
 //   --capa-yaz     Zincirin şu anki halini çapa dosyasına ekle ve çık.
 //   --korelasyon   Olay veritabanındaki alarmlardan saldırı zincirlerini yaz (salt-okunur) ve çık.
+//   --acikla-alarm ID         Alarmın kuralı, kanıtı ve dayanak olayları (ham depodan, maskeli; salt-okunur).
 //   --sigma-kontrol DIZIN     Sigma kurallarını yükle, kabul edilen ve reddedilenleri (nedeniyle) yaz.
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
@@ -56,6 +57,8 @@ pub enum Komut {
     Korelasyon,
     /// `--sigma-kontrol DIZIN`: Sigma kurallarını yükler, kabul/ret nedenlerini yazar (5.4).
     SigmaKontrol(PathBuf),
+    /// `--acikla-alarm ID`: alarmın kuralı, kanıtı ve dayanak olayları (8.7), salt-okunur.
+    AciklaAlarm(i64),
 }
 
 impl Komut {
@@ -76,6 +79,7 @@ impl Komut {
             Komut::TlsDenetle(_) => "--tls-denetle",
             Komut::Korelasyon => "--korelasyon",
             Komut::SigmaKontrol(_) => "--sigma-kontrol",
+            Komut::AciklaAlarm(_) => "--acikla-alarm",
         }
     }
 
@@ -97,7 +101,7 @@ impl Komut {
     fn izinli(&self) -> (bool, bool, bool) {
         match self {
             Komut::TekSeferlik | Komut::Servis { .. } => (true, true, true),
-            Komut::Dogrula | Komut::CapaYaz | Komut::Korelasyon => (false, true, false),
+            Komut::Dogrula | Komut::CapaYaz | Komut::Korelasyon | Komut::AciklaAlarm(_) => (false, true, false),
             Komut::HesapAcikla(_) => (false, false, true),
             Komut::SifreSifirla
             | Komut::Benchmark(_)
@@ -141,6 +145,13 @@ impl Argumanlar {
                 "--dogrula" => komutlar.push(Komut::Dogrula),
                 "--capa-yaz" => komutlar.push(Komut::CapaYaz),
                 "--korelasyon" => komutlar.push(Komut::Korelasyon),
+                "--acikla-alarm" => {
+                    let id = d("--acikla-alarm")?;
+                    let id = id
+                        .parse::<i64>()
+                        .map_err(|_| format!("--acikla-alarm için alarm numarası gerekli (verilen: {id:?})"))?;
+                    komutlar.push(Komut::AciklaAlarm(id));
+                }
                 "--sigma-kontrol" => komutlar.push(Komut::SigmaKontrol(PathBuf::from(d("--sigma-kontrol")?))),
                 "--panel-sifresi-sifirla" => komutlar.push(Komut::SifreSifirla),
                 "--db" => db_yolu = Some(PathBuf::from(d("--db")?)),
@@ -309,6 +320,7 @@ mod testler {
             (&["--dogrula", "--db", "x.db", "--ayarlar", "a.json"], Komut::Dogrula),
             (&["--capa-yaz", "--db", "x.db"], Komut::CapaYaz),
             (&["--korelasyon", "--db", "x.db"], Komut::Korelasyon),
+            (&["--acikla-alarm", "7", "--db", "x.db"], Komut::AciklaAlarm(7)),
             (&["--sigma-kontrol", "k"], Komut::SigmaKontrol(p("k"))),
             (&["--panel-sifresi-sifirla", "--ayarlar", "a.json"], Komut::SifreSifirla),
             (

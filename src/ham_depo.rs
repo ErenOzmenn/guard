@@ -15,6 +15,14 @@ use std::time::Duration;
 const SILME_ADIMI: i64 = 5_000;
 const GUN_MS: i64 = 86_400_000;
 
+/// Alarm ayrıntısında son kayıtları aranan varlık.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Varlik {
+    Ip(String),
+    /// (uygulama, kullanıcı)
+    Hesap(String, String),
+}
+
 pub struct HamDepo {
     baglanti: Connection,
 }
@@ -46,6 +54,16 @@ pub fn varsayilan_yol(olay_db: &Path, ayar: &str) -> PathBuf {
 impl HamDepo {
     pub fn ac(yol: &Path) -> rusqlite::Result<Self> {
         Self::hazirla(Connection::open(yol)?)
+    }
+
+    /// Salt-okunur açılış (panel, `--acikla-alarm`): dosya yoksa oluşturmaz; şema ve pragma değiştirmez.
+    pub fn salt_okunur_ac(yol: &Path) -> rusqlite::Result<Self> {
+        let baglanti = Connection::open_with_flags(
+            yol,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        baglanti.busy_timeout(Duration::from_secs(2))?;
+        Ok(HamDepo { baglanti })
     }
 
     #[cfg(test)]
@@ -127,7 +145,6 @@ impl HamDepo {
     }
 
     /// Kimliğiyle bir olay (alarm ayrıntısı, 8.7). Yoksa (süresi dolup silinmiş olabilir) `None`.
-    #[cfg(test)] // 8.7 alarm ayrıntısıyla üretim koduna bağlanır.
     pub fn oku(&self, kimlik: &str) -> rusqlite::Result<Option<serde_json::Value>> {
         self.baglanti
             .query_row(
@@ -152,6 +169,34 @@ impl HamDepo {
                 },
             )
             .optional()
+    }
+
+    /// Bir varlığın zaman aralığındaki son olayları (en yeniden eskiye, en çok `limit`). IP ya da hesap indeksi
+    /// yok (8.4 ölçümü): `ms` indeksiyle aralık daraltılıp filtrelenir; aralık dar tutulmalı.
+    pub fn varlik_olaylari(
+        &self,
+        varlik: &Varlik,
+        bas_ms: i64,
+        bitis_ms: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<serde_json::Value>> {
+        let (kosul, a, b): (&str, Option<&str>, Option<&str>) = match varlik {
+            Varlik::Ip(ip) => ("kaynak_ip = ?3", Some(ip.as_str()), None),
+            Varlik::Hesap(u, k) => ("uygulama = ?3 AND kullanici = ?4", Some(u.as_str()), Some(k.as_str())),
+        };
+        let sql =
+            format!("SELECT kimlik FROM olaylar WHERE ms BETWEEN ?1 AND ?2 AND {kosul} ORDER BY ms DESC LIMIT ?5");
+        let mut sorgu = self.baglanti.prepare(&sql)?;
+        let kimlikler: Vec<String> = sorgu
+            .query_map(params![bas_ms, bitis_ms, a, b, limit], |s| s.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut sonuc = Vec::new();
+        for k in kimlikler {
+            if let Some(o) = self.oku(&k)? {
+                sonuc.push(o);
+            }
+        }
+        Ok(sonuc)
     }
 
     /// Kullanılan boyut: (sayfa - boş sayfa) × sayfa boyutu.

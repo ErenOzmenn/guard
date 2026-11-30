@@ -898,3 +898,16 @@ tetikleyici dahil) ve sonraki açılış tamamlıyor; dayanak kurcalaması ve s�
 ikinci kez yazılmıyor. Saldırganı taklit eden 3 eski test sürüm 2 formülüne geçirildi (test yardımcısı
 `satiri_yeniden_hashle`). Kullanıcının gerçek `olaylar.db`'si servis bir sonraki açılışta bir kez göç edecek, yanında
 `olaylar.goc-yedek-<zaman>.db` kalacak.
+
+### 2026-11-30 Faz 8.7: alarm ayrıntısı (8A ilk teslim)
+Yapılanlar: `src/alarm_ayrinti.rs` (alarm + kural/seviye/teknik + kanıt + dayanak olaylar + aynı hesabın ve ayrı
+başlıkta "ilişkili olabilir" aynı IP'nin alarmdan 60 dk önce - 5 dk sonraki kayıtları; ham kayıt silinmişse
+"saklama süresi dolmuş"), gösterim maskesi (yol: bütün sorgu değerleri; user-agent kısaltılmış), `OlayDeposu::
+alarm_getir` ve listede zengin alanlar (göç etmemiş dosyada boş), `HamDepo::salt_okunur_ac` ve zaman aralığıyla
+varlık sorgusu, panel `GET /api/alarmlar/{id}` (girişli; ham depo salt-okunur, ayrı iş parçacığında), alarm
+listesinde "Ayrıntı" düğmesi (satırın altında açılır; yalnızca textContent), `--acikla-alarm ID` (salt-okunur).
+Kabul: modül testleri (brute force 5 dayanak, SQLi 1 dayanak + kanıtta eşleşen parça, `?ref=k9x2` maskeli, ham depo
+kapalı, olmayan alarm, silinmiş dayanak), panel testi (401, 200, 404, maskeli JSON), CLI uçtan uca testi (tek
+seferlik tarama ham depoyu oluşturur, `--acikla-alarm` veritabanını değiştirmez). Panel geçici kurulumda gözle
+kontrol edildi (karanlık mod, masaüstü). Not: ayrıntı modülünün testleri uygulamayla birlikte yazıldı, ilk
+koşuda yeşildi (önce kırmızı adımı panel ucu testinde: 404 → 200).

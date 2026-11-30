@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod acikla;
+mod alarm_ayrinti;
 mod alert;
 mod analiz;
 mod ayarlar;
@@ -105,6 +106,13 @@ async fn main() {
             denetim::capa_yaz_komutu(&arg.db_yolu, &capa, &mut io::stdout())
         }
         Komut::Korelasyon => korelasyon::komut(&arg.db_yolu, &mut io::stdout()),
+        Komut::AciklaAlarm(id) => {
+            let ham = ayarlar
+                .ham_depo
+                .aktif
+                .then(|| ham_depo::varsayilan_yol(&arg.db_yolu, &ayarlar.ham_depo.yol));
+            alarm_ayrinti::komut(&arg.db_yolu, ham.as_deref(), *id, &mut io::stdout())
+        }
         Komut::Servis { panel, bastan } => servis_komutu(&arg, ayarlar, *panel, *bastan).await,
         _ => tek_seferlik_komutu(&arg, &ayarlar),
     };

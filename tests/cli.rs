@@ -139,3 +139,38 @@ fn sigma_kontrol_reddedileni_nedeniyle_yazar_cikis_1() {
     assert_eq!(calistir(&d, &["--sigma-kontrol", "."]).status.code(), Some(0));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// 8.7: tek seferlik tarama ham depoyu ve zengin alarmı yazar; `--acikla-alarm` dayanak olayları gösterir,
+/// veritabanını değiştirmez; olmayan alarmda çıkış 1.
+#[test]
+fn acikla_alarm_dayanak_olaylari_gosterir() {
+    let d = dizin("acikla-alarm");
+    let mut log = String::new();
+    for sn in 0..6 {
+        log +=
+            &format!("203.0.113.61 - - [30/Nov/2026:10:00:0{sn} +0300] \"POST /giris HTTP/1.1\" 401 10 \"-\" \"x\"\n");
+    }
+    std::fs::write(d.join("access.log"), log).unwrap();
+    let c = calistir(&d, &["access.log", "--db", "olaylar.db", "--ayarlar", "yok.json"]);
+    assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
+    assert!(d.join("olaylar-ham.db").is_file(), "ham depo oluşmadı");
+    let once = std::fs::read(d.join("olaylar.db")).unwrap();
+    let c = calistir(
+        &d,
+        &["--acikla-alarm", "1", "--db", "olaylar.db", "--ayarlar", "yok.json"],
+    );
+    let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+    assert_eq!(c.status.code(), Some(0), "{cikti}");
+    assert!(cikti.contains("brute_force") && cikti.contains("T1110.001"), "{cikti}");
+    assert!(
+        cikti.contains("Dayanak olaylar (5 gösteriliyor, toplam 5; ham depo acik)"),
+        "{cikti}"
+    );
+    assert_eq!(std::fs::read(d.join("olaylar.db")).unwrap(), once);
+    let c = calistir(
+        &d,
+        &["--acikla-alarm", "99", "--db", "olaylar.db", "--ayarlar", "yok.json"],
+    );
+    assert_eq!(c.status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&d);
+}

@@ -129,6 +129,49 @@ pub struct KayitliAlarm {
     pub durum: String,
     /// "Neden bu alarm" (maskelenmiş, zincir dışı; 7.9). None: kanıtsız ya da 7.9 öncesi kayıt.
     pub kanit: Option<Vec<String>>,
+    /// Zengin alanlar (8.5/8.6). Sürüm 1 kayıtlarda boş.
+    pub surum: i64,
+    pub seviye: Option<String>,
+    pub kural: Option<String>,
+    pub teknik: Option<String>,
+    pub varliklar: Option<serde_json::Value>,
+    /// Dayanak olay kimlikleri (ilk: tetikleyen).
+    pub dayanak: Vec<String>,
+    pub dayanak_toplam: i64,
+}
+
+/// Alarm satırı için SELECT sütunları (sabit sıra; `kayitli_alarm` bu sırayla okur). Sürüm 2 sütunları yoksa
+/// (göç etmemiş dosya, salt-okunur açılış) yerlerine sabitler.
+fn alarm_sutunlari(surum2: bool) -> &'static str {
+    if surum2 {
+        "a.id, a.tur, a.ip, a.zaman, a.aciklama, a.durum, k.metin, a.surum, a.seviye, a.kural, a.teknik,
+         a.varliklar, a.dayanak, a.dayanak_toplam"
+    } else {
+        "a.id, a.tur, a.ip, a.zaman, a.aciklama, a.durum, k.metin, 1, NULL, NULL, NULL, NULL, NULL, 0"
+    }
+}
+
+fn kayitli_alarm(s: &rusqlite::Row) -> rusqlite::Result<KayitliAlarm> {
+    let kanit: Option<String> = s.get(6)?;
+    let varliklar: Option<String> = s.get(11)?;
+    let dayanak: Option<String> = s.get(12)?;
+    Ok(KayitliAlarm {
+        id: s.get(0)?,
+        tur: s.get(1)?,
+        ip: s.get(2)?,
+        zaman: s.get(3)?,
+        aciklama: s.get(4)?,
+        durum: s.get(5)?,
+        // Bozuk JSON (elle kurcalanmış) okunabilir bir uyarıya dönüşür, liste düşmez.
+        kanit: kanit.map(|m| serde_json::from_str(&m).unwrap_or_else(|_| vec![String::from("(kanıt okunamadı)")])),
+        surum: s.get(7)?,
+        seviye: s.get(8)?,
+        kural: s.get(9)?,
+        teknik: s.get(10)?,
+        varliklar: varliklar.and_then(|v| serde_json::from_str(&v).ok()),
+        dayanak: dayanak.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default(),
+        dayanak_toplam: s.get::<_, Option<i64>>(13)?.unwrap_or_default(),
+    })
 }
 
 /// Alarm listesi filtresi. `None` olan alan filtrelenmez.
@@ -346,29 +389,26 @@ impl OlayDeposu {
     /// Filtreye uyan alarmlar, en yeniden eskiye.
     pub fn alarmlari_listele(&self, f: &AlarmFiltresi) -> rusqlite::Result<Vec<KayitliAlarm>> {
         // Boş filtre "hepsi" demek: `?1 IS NULL OR tur = ?1`. Metin yine parametre olarak gider.
-        let mut sorgu = self.baglanti.prepare(
-            "SELECT a.id, a.tur, a.ip, a.zaman, a.aciklama, a.durum, k.metin
-               FROM alarmlar a LEFT JOIN alarm_kanitlari k ON k.alarm_id = a.id
+        let sql = format!(
+            "SELECT {} FROM alarmlar a LEFT JOIN alarm_kanitlari k ON k.alarm_id = a.id
               WHERE (?1 IS NULL OR a.tur = ?1)
                 AND (?2 IS NULL OR a.ip = ?2)
                 AND (?3 IS NULL OR a.durum = ?3)
               ORDER BY a.id DESC LIMIT ?4",
-        )?;
-        let satirlar = sorgu.query_map(params![f.tur, f.ip, f.durum, f.limit], |s| {
-            let kanit: Option<String> = s.get(6)?;
-            Ok(KayitliAlarm {
-                id: s.get(0)?,
-                tur: s.get(1)?,
-                ip: s.get(2)?,
-                zaman: s.get(3)?,
-                aciklama: s.get(4)?,
-                durum: s.get(5)?,
-                // Bozuk JSON (elle kurcalanmış) okunabilir bir uyarıya dönüşür, liste düşmez.
-                kanit: kanit
-                    .map(|m| serde_json::from_str(&m).unwrap_or_else(|_| vec![String::from("(kanıt okunamadı)")])),
-            })
-        })?;
+            alarm_sutunlari(surum_sutunu_var(&self.baglanti)?)
+        );
+        let mut sorgu = self.baglanti.prepare(&sql)?;
+        let satirlar = sorgu.query_map(params![f.tur, f.ip, f.durum, f.limit], kayitli_alarm)?;
         satirlar.collect()
+    }
+
+    /// Tek alarm (8.7 alarm ayrıntısı). Yoksa `None`.
+    pub fn alarm_getir(&self, id: i64) -> rusqlite::Result<Option<KayitliAlarm>> {
+        let sql = format!(
+            "SELECT {} FROM alarmlar a LEFT JOIN alarm_kanitlari k ON k.alarm_id = a.id WHERE a.id = ?1",
+            alarm_sutunlari(surum_sutunu_var(&self.baglanti)?)
+        );
+        self.baglanti.query_row(&sql, [id], kayitli_alarm).optional()
     }
 
     /// Alarmın durumunu değiştirir. Alarm bulunduysa true.

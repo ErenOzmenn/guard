@@ -226,6 +226,11 @@ async function alarmlariYukle() {
       }
     });
     durumHucre.append(dugme);
+    // Ayrıntı (8.7): kural, kanıt ve dayanak olaylar satırın altında açılır.
+    const ayrintiDugme = ogeYap("button", "kucuk", "Ayrıntı");
+    ayrintiDugme.type = "button";
+    ayrintiDugme.addEventListener("click", () => alarmAyrintisiAcKapa(a.id, tr, ayrintiDugme));
+    durumHucre.append(ayrintiDugme);
     // Kalıcı kanıt (zincir dışı tablo). Kanıt tablosundan önce yazılmış ya da kanıtsız alarmda "kanıt yok".
     const aciklamaHucre = ogeYap("td", "metin-acik", a.aciklama);
     const kanit = kanitOgesi(a.kanit);
@@ -239,6 +244,80 @@ async function alarmlariYukle() {
     );
     govde.append(tr);
   }
+}
+
+/* ---------------- Alarm ayrıntısı (Faz 8.7) ---------------- */
+
+/** Dayanak / ilişkili olay listesi tablosu. Bütün metin textContent ile (saldırgan metni HTML olmaz). */
+function olayTablosu(olaylar) {
+  const tablo = ogeYap("table", "tablo olay-tablo");
+  const bas = ogeYap("tr");
+  for (const b of ["Zaman", "Eylem", "Sonuç", "IP", "Kullanıcı", "Ayrıntı", "Kimlik"]) bas.append(ogeYap("th", "", b));
+  const thead = ogeYap("thead");
+  thead.append(bas);
+  const govde = ogeYap("tbody");
+  for (const o of olaylar) {
+    const tr = ogeYap("tr");
+    if (o.durum) {
+      const td = ogeYap("td", "soluk", `${o.durum}`);
+      td.colSpan = 6;
+      tr.append(td, ogeYap("td", "kimlik", o.kimlik));
+    } else {
+      const ayrinti = o.ayrinti || {};
+      const ozet = [ayrinti.metot, ayrinti.yol, ayrinti.durum].filter((x) => x !== undefined && x !== null).join(" ");
+      tr.append(
+        ogeYap("td", "zaman", zamanYaz(o.zaman)),
+        ogeYap("td", "", o.eylem),
+        ogeYap("td", o.sonuc === "basarisiz" ? "sonuc-basarisiz" : "", o.sonuc),
+        ogeYap("td", "ip", o.kaynak_ip || "-"),
+        ogeYap("td", "", o.kullanici || "-"),
+        ogeYap("td", "metin-acik", ozet || JSON.stringify(ayrinti)),
+        ogeYap("td", "kimlik", o.kimlik),
+      );
+    }
+    govde.append(tr);
+  }
+  tablo.append(thead, govde);
+  return tablo;
+}
+
+async function alarmAyrintisiAcKapa(id, tr, dugme) {
+  const acik = tr.nextElementSibling;
+  if (acik && acik.classList.contains("ayrinti-satiri")) {
+    acik.remove();
+    dugme.textContent = "Ayrıntı";
+    return;
+  }
+  let r;
+  try { r = await api(`/api/alarmlar/${encodeURIComponent(id)}`); } catch (h) { return; }
+  const satir = ogeYap("tr", "ayrinti-satiri");
+  const hucre = ogeYap("td");
+  hucre.colSpan = 5;
+  const a = r.alarm;
+  const ust = ogeYap("div", "ayrinti-ust");
+  ust.append(
+    ogeYap("span", `seviye seviye-${/^[a-z]+$/.test(a.seviye || "") ? a.seviye : "yok"}`, `seviye: ${a.seviye || "-"}`),
+    ogeYap("span", "soluk", `kural: ${a.kural || "-"}`),
+    ogeYap("span", "soluk", `teknik: ${a.teknik || "-"}`),
+    ogeYap("span", "soluk", `kayıt sürümü ${a.surum}`),
+  );
+  hucre.append(ust);
+  const dayanakBaslik = r.ham_depo === "acik"
+    ? `Dayanak olaylar: ${r.dayanak.length} gösteriliyor, toplam ${a.dayanak_toplam} (ilki alarmı tetikleyen)`
+    : `Dayanak olaylar: ham depo ${r.ham_depo}`;
+  hucre.append(ogeYap("h4", "", dayanakBaslik));
+  if (r.dayanak.length) hucre.append(olayTablosu(r.dayanak));
+  if (r.ayni_hesap.length) {
+    hucre.append(ogeYap("h4", "", "Aynı hesabın kayıtları (alarmdan 60 dk önce - 5 dk sonra)"));
+    hucre.append(olayTablosu(r.ayni_hesap));
+  }
+  if (r.ayni_ip_iliskili_olabilir.length) {
+    hucre.append(ogeYap("h4", "", "Aynı IP — ilişkili olabilir (paylaşılan IP farklı kişiler olabilir)"));
+    hucre.append(olayTablosu(r.ayni_ip_iliskili_olabilir));
+  }
+  satir.append(hucre);
+  tr.after(satir);
+  dugme.textContent = "Kapat";
 }
 
 /* ---------------- Ayarlar ---------------- */
