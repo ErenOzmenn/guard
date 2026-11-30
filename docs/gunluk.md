@@ -761,3 +761,11 @@ profili), MITRE 11 Strategies (2022), CIS Controls v8.1 (8 ve 13), OWASP Logging
 SOC metrikleri. Boşluk analizi ve Faz 8-14 planı `docs/soc-yol-haritasi.md`'de. Karar: SIEM kopyası değil, SOC iş
 akışını küçük ama doğru kuran, ölçülebilir bir başlangıç aracı. Başlangıç önerisi Faz 8 (ortak şema, zengin
 alarm, ham olay deposu, kaynak sağlığı) ve 9.1 (Linux auth.log). Uygulama kullanıcı onayı bekliyor.
+
+### 2026-11-30 SOC ilerleme listesi 2. sürüm
+Kullanıcının paylaştığı harici görüşle birleştirildi. Kabul edilenler: alarmdan dayanak olaylara geçiş ilk pilota;
+uygulama JSON logu ve "Rust'a dokunmadan ikinci site" SSH'tan önce; öncelik başta seviye ve yaş (önceki plandaki
+Aşama 9 bağımlılığı bir hataydı); kaynak sağlığında son olay ve son başarılı okuma ayrı; ortak IP yalnızca ipucu;
+vaka kanıtı ayrı saklama; sırlar yazımdan önce ayıklanır; her kurala olumlu/olumsuz örnek. Farklı tutulanlar: ATT&CK
+tekniği alarm alanı olarak Pilot 1'de (yalnızca harita sonra); sır ayıklama bilinen alanlarla sınırlı (saldırı yükü
+kanıt olarak kalır). Pilot 1 tek bir 8 maddelik kabul senaryosuyla bitmiş sayılır.

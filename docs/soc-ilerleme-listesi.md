@@ -1,165 +1,151 @@
-# SOC aracına giden yol: ilerleme listesi (taslak)
+# SOC aracına giden yol: ilerleme listesi
 
-Tarih: 2026-11-30. Durum: **taslak, birlikte planlanacak.** Hedef: guard'ı profesyonel olmasa da ona yakın bir
-SOC aracına dönüştürmek. Ne ve neden: [soc-yol-haritasi.md](soc-yol-haritasi.md). Bu belge **hangi sırayla ve
-nasıl** sorusunu cevaplar.
+Tarih: 2026-11-30 (2. sürüm: harici görüşle birleştirildi). Durum: **taslak, birlikte planlanacak.**
+Hedef: guard'ı profesyonel olmasa da ona yakın bir SOC aracına dönüştürmek. Kullanıcı: **1-3 kişilik, kendi
+sitesini ve sunucusunu izleyen bir ekip.** Ne ve neden: [soc-yol-haritasi.md](soc-yol-haritasi.md). Bu belge
+**hangi sırayla ve nasıl** sorusunu cevaplar.
+
+## 2. sürümde ne değişti
+
+| Değişiklik | Neden |
+|---|---|
+| Alarmdan dayanak olaylara geçiş ilk pilota alındı (önceden Aşama 6) | Analistin ilk sorusu "bu alarm neden çıktı?"; panelin ilk sürümü cevaplayabilmeli |
+| Uygulamanın JSON logu ve ikinci site entegrasyonu SSH'tan önce | "Rust koduna dokunmadan yeni uygulama bağlanabiliyor mu?" ürünün ilk gerçek sınavı |
+| Öncelik başta yalnızca seviye ve yaş | Önceki planda öncelik puanı Aşama 9'daki varlık kritikliğine bağlıydı (bağımlılık hatası) |
+| Kaynak sağlığında "son olay" ve "son başarılı okuma" ayrı | Sessiz kaynak ile okunamayan kaynak farklı müdahale ister |
+| Ortak IP bir ilişki **ipucu**, birleştirme sebebi değil | Ölçümde ayrı saldırıların aynı IP'yi paylaşması zinciri karıştırdı; NAT aynı etkiyi yapar |
+| Vaka kanıtı ham kayıttan ayrı ve daha uzun saklanır; sırlar ilk yazımdan önce ayıklanır | Ham kayıt silinince açık vakanın dayanağı kaybolmasın; parola/token depoya hiç girmesin |
+| Her yeni kural, uyması ve uymaması gereken örneklerle gelir | Kural kalitesi baştan ölçülebilir olsun |
+| İlk pilot, tek bir uçtan uca senaryoyla bitmiş sayılır | Entegrasyon, tespit, ekip çalışması ve veri tutarlılığı tek seferde sınanır |
 
 ## A. Nasıl ilerleyeceğiz (ilkeler)
 
-1. **Önce temel, sonra görünür.** Ortak veri modeli olmadan kurulan ekranlar sonra yeniden yazılır. Ama temel
-   işler uzun sürmesin diye her aşama sonunda çalışan, gösterilebilir bir şey olur.
-2. **Dikey dilim.** Her adım uçtan uca çalışır: kaynak → tespit → alarm → panel → ölçüm. "Yarım kalmış altyapı"
-   bırakılmaz.
-3. **Her aşamanın bir demo senaryosu var.** Aşama bitince o senaryo baştan sona oynatılır ve kaydedilir (vitrin).
+1. **Önce temel, sonra görünür.** Ortak veri modeli olmadan kurulan ekranlar sonra yeniden yazılır. Ama her adım
+   çalışan, gösterilebilir bir şeyle biter.
+2. **Dikey dilim.** Her adım uçtan uca: kaynak → tespit → alarm → panel → ölçüm. Yarım altyapı bırakılmaz.
+3. **Analistin sorusu önce.** Bir ekran ancak analistin bir sorusunu cevaplıyorsa eklenir; menü öğeleri ilgili
+   işlem çalışınca gelir.
 4. **Mevcut disiplin aynen sürer.** Tasarım belgesi → önce başarısız test → uygulama → `kontrol.ps1` → ölçüm →
    commit. Ölçmeden iddia yok. "Sormadan yapma" listesi geçerli.
-5. **Küçük ama doğru.** Bir özelliğin dar ama sağlam sürümü, geniş ama kırık sürümünden iyidir.
-6. **Kararlar önce alınır.** Aşağıdaki "Karar noktaları" bir aşamayı bekletiyorsa o aşamaya girmeden konuşulur.
+5. **Küçük ama doğru.** Dar ama sağlam sürüm, geniş ama kırık sürümden iyidir.
+6. **Kararlar önce alınır.** Bir adımı bekleten karar, o adıma girmeden konuşulur.
 
-## B. Sıralı liste
+## B. Pilot 1: uçtan uca ilk SOC senaryosu
+
+### Pilotun bitti ölçütü (kabul senaryosu)
+
+1. Bir site sahibi kendi uygulamasının giriş olaylarını (JSON log) **yalnızca ayarla** guard'a bağlar.
+2. Aynı hesapta art arda başarısız girişlerden sonra başarılı bir giriş olur; guard alarm üretir.
+3. Analist A alarmı panelde görür, **dayanak kayıtları** (alarmı üreten olaylar ve aynı hesabın son kayıtları)
+   açar, vakayı üstlenir, not bırakır.
+4. Analist B notu okur, incelemeyi devralır, sonucu **gerekçesiyle** kapatır.
+5. Analist rolü kural/ayar değiştirmeye çalışırsa sunucu reddeder. Vakayı kimin açıp kapattığı denetim kaydında
+   görünür.
+6. Guard yeniden başlatılıp aynı kayıtları okuduğunda **ikinci alarm oluşmaz**.
+7. Negatif örnek: aynı şirket ağından (aynı IP) gelen iki ayrı hesap tek kişi ya da tek vaka sayılmaz.
+8. İkinci, bağımsız bir örnek uygulama **guard'ın Rust koduna dokunmadan** yalnızca alan eşleme dosyasıyla bağlanır.
+
+### Adımlar
 
 Büyüklük: **S** birkaç saat, **M** bir-iki oturum, **L** birkaç oturum.
 
-### Aşama 0: Hazırlık ve kararlar (S)
-- 0.1 Amaç ve kullanıcı tanımı: "küçük ekip, kendi siteleri/sunucuları, 1-3 analist".
-- 0.2 Ham olay saklama politikası: neyi, ne kadar süre, maskeli mi (karar noktası K1).
-- 0.3 Panel mimarisi kararı: vanilla JS ile devam mı, küçük bir derleme adımlı çatı mı (K2).
-- 0.4 Olay sözlüğü: kategori/eylem/sonuç değerleri (OWASP Logging Vocabulary'den uyarlanır).
-- 0.5 Teknik borç notu: `chrono` bakımsız, panel.js büyüyor, SQLite sınırları. Hangisi ne zaman ele alınacak.
-- Çıktı: kararlar `docs/gunluk.md`'de, sözlük `docs/olay-sozlugu.md`'de.
+**P1.0 Kararlar ve sözlük (S)**
+- K1, K2, K6 kararları (aşağıda D bölümü); sır ayıklama listesi ve sınırı.
+- Olay sözlüğü (`docs/olay-sozlugu.md`): kategori, eylem, sonuç değerleri; OWASP Logging Vocabulary'den
+  uyarlanır (`authn_login_fail`, `authn_login_success`, `authz_fail`...).
+- Teknik borç notu: `chrono`, panel.js, SQLite sınırları.
 
-### Aşama 1: Ortak veri modeli (Faz 8) (L)
-Neden ilk: bütün yeni kaynaklar, Sigma alan eşlemesi, arama ve vaka bunun üstüne kurulur.
-- 1.1 Tasarım: ortak olay şeması (ECS alt kümesi mi OCSF mi, gerekçeli), alan adları, Sigma eşlemesi.
-- 1.2 `OlayKaydi` tipi; web logu, site DB ve TLS bu tipe çevrilir. Dedektörler davranış değiştirmez.
+**P1.1 Ortak veri modeli ve kanıt (L)**
+- Tasarım: ortak olay şeması (ECS alt kümesi mi OCSF mi, gerekçeli), alan adları, Sigma alan eşlemesi.
+- `OlayKaydi`; web logu, site DB ve TLS bu tipe çevrilir, dedektörler davranış değiştirmez.
   Kabul: 5 tohum değerlendirme çıktısı bayt bayt aynı.
-- 1.3 Zengin alarm: seviye, varlıklar (IP/kullanıcı/makine), ATT&CK tekniği, kural kimliği, parmak izi.
-  Mevcut dedektörlere seviye ve teknik atanır (tespit kataloğundan).
-- 1.4 Denetim kaydında zincir sürümü: eski kayıtlar eski biçimle doğrulanır, yeni alanlar zincire girer.
-  Kullanıcının gerçek `olaylar.db`'si için yedekli göç (önceki göçler gibi).
-- 1.5 Ham olay deposu: ayrı SQLite dosyası, gün bölümleri, saklama süresi ve boyut sınırı, indeksli alanlar.
-- 1.6 Kaynak sağlığı: kaynak başına son olay, olay/sn, ayrıştırma hatası; "sessiz kaynak" alarmı.
-- Demo: mevcut web saldırısı → zengin alarm (seviye, teknik) → ham olaylar depoda → kaynak durumu görünür.
+- Ham olay deposu: ayrı SQLite dosyası, gün bölümleri, "30 gün ya da 2 GB, hangisine önce ulaşılırsa", indeksli
+  alanlar; **sırlar yazımdan önce ayıklanır**.
+- Zengin alarm: seviye, varlıklar (IP, kullanıcı, makine), ATT&CK tekniği, kural kimliği, parmak izi ve
+  **dayanak olay kimlikleri** (toplu alarmlarda sınırlı sayıda, ör. son 50; toplam sayı ayrıca).
+- Denetim kaydında zincir sürümü: eski kayıtlar eski biçimle doğrulanır; gerçek `olaylar.db` için yedekli göç ve
+  geri dönüş testi.
+- **İlk kabul kriteri: mevcut bir alarmdan onu üreten olaylara ulaşılabiliyor.**
 
-### Aşama 2: Panelin SOC düzenine geçişi (M)
-Neden şimdi: sonraki her ekran bu iskelete eklenir; Aşama 1'in verisini göstermek için de gerekir.
-- 2.1 Yeni iskelet: sol menü (Genel bakış, Alarmlar, Vakalar, Arama, Varlıklar, Kurallar, Kaynaklar, Raporlar,
-  Ayarlar), üst çubukta arama kutusu ve kullanıcı.
-- 2.2 Genel bakış v1: açık alarm sayısı (seviyeye göre), son 24 saat eğilimi, kaynak sağlığı, en çok alarm veren
-  kurallar.
-- 2.3 Kaynaklar ekranı.
-- 2.4 Alarm listesi v2: seviye, teknik, varlık sütunları; filtreler.
-- 2.5 Görsel tutarlılık: renk tokenları, karanlık/aydınlık mod, telefon genişliği; erişilebilirlik (renk tek
-  başına anlam taşımaz).
-- Demo: SOC düzenli panelde mevcut veriler.
+**P1.2 Uygulama entegrasyonu (M)**
+- Genel JSON-lines kaynağı (canlı takip, sınırlı satır) + alan eşleme dosyası (JSON ya da YAML, doğrulanır).
+- `portfoy-demo`'ya OWASP vocabulary ile JSON güvenlik logu (giriş başarılı/başarısız, yetki reddi, şifre
+  değişikliği, oturum).
+- İkinci bağımsız örnek uygulama (farklı alan adlarıyla JSON log üreten küçük bir test uygulaması ya da sabit
+  örnek dosya); yalnızca eşleme dosyasıyla bağlanır. Kabul: Rust kodunda değişiklik yok.
 
-### Aşama 3: İlk yeni kaynaklar (Faz 9.1 + 9.4) (M)
-Neden şimdi: "çok kaynaklı" olmadan SOC değil; ikisi de kurulum gerektirmez.
-- 3.1 Linux `auth.log` okuyucu (dosyadan, canlı takip): sshd, sudo, useradd/usermod.
-- 3.2 Dedektörler: SSH kaba kuvvet, başarısızlar sonrası başarılı giriş, ilk kez görülen kaynaktan root/sudo,
-  yeni kullanıcı.
-- 3.3 Üreteçte `auth.log` senaryoları (etiketli); 5 tohum ölçümü.
-- 3.4 Genel JSON-lines kaynağı + alan eşleme dosyası.
-- 3.5 `portfoy-demo`'ya OWASP vocabulary ile JSON güvenlik logu eklemek (`authn_login_fail`, `authz_fail`...):
-  uygulamanın kendisinin olay üretmesi.
-- 3.6 Korelasyonda hesap/kullanıcı üzerinden bağlama (artık alarmda kullanıcı alanı var).
-- Demo: aynı IP önce siteyi tarar, sonra SSH'a kaba kuvvet uygular → tek zincir.
+**P1.3 Hesap tabanlı tespit (M)**
+- JSON kaynağında "aynı hesapta başarısızlar sonrası başarılı giriş" kuralı (mevcut `hesap_riski` etkeniyle
+  uyumlu). Kural, uyması ve uymaması gereken örnek olaylarla gelir.
+- Korelasyon: kullanıcı/hesap üzerinden bağlama; ortak IP yalnızca "ilişkili olabilir" ipucu.
+- Yeniden başlatma testi: aynı kayıtlar tekrar okununca alarm tekrar üretilmez (7.5 tekrar anahtarı genişletilir).
+- NAT negatif testi.
 
-### Aşama 4: Kullanıcılar ve roller (M)
-Neden vakadan önce: vaka atamak ve "kim ne yaptı" denetimi için kullanıcı gerekir.
-- 4.1 Çok kullanıcılı giriş (Argon2id korunur), roller: analist, yönetici.
-- 4.2 Yetki denetimi: ayar ve kural değişikliği yalnızca yönetici.
-- 4.3 Analist eylemleri denetim kaydında (kim, ne zaman, hangi alarm/vaka, ne yaptı).
-- 4.4 Oturum yönetimi ekranı (açık oturumlar, kapatma).
-- Demo: iki analist, farklı yetkiler, eylemler denetim kaydında.
+**P1.4 Kaynak sağlığı (S-M)**
+- Kaynak başına: son olay zamanı, son başarılı okuma zamanı, son hata (ör. izin), olay/sn, ayrıştırma hatası.
+- Uyarılar ayrı: "beklenen sürede olay yok" ve "kaynak okunamıyor".
+- Test: dosya silinip/yetkisi kaldırılıp geri geldiğinde okuma kaldığı yerden sürer.
 
-### Aşama 5: Triage ve vaka yönetimi (Faz 10) (L)
-Neden: SOC'un günlük işi burada; en görünür değişiklik.
-- 5.1 Alarm kuyruğu: öncelik puanı (seviye × varlık kritikliği × yaş), atama, toplu işlem.
-- 5.2 Vaka modeli: durum akışı (yeni → triage → araştırılıyor → sınırlandı → çözüldü | yanlış pozitif), not,
-  atama, zaman damgaları.
-- 5.3 Korelasyon zincirinden otomatik vaka önerisi; alarmları vakaya ekleme/çıkarma.
-- 5.4 Yanlış pozitif işareti ve süreli bastırma kuralları (gerekçe zorunlu, denetimli, süresi dolunca kalkar).
-- 5.5 Metrikler: MTTA, MTTR, kapanma oranı, kural başına yanlış pozitif oranı; Genel bakışa eklenir.
-- 5.6 Bildirimler: vaka açıldı/atandı → Telegram (mevcut kanal).
-- Demo: SSH kaba kuvvet → alarm → vaka → atama → not → çözüldü; MTTA/MTTR görünür.
+**P1.5 Kullanıcılar ve roller (M)**
+- Analist ve yönetici. İlk yönetici kurulumda yerelden (CLI komutu, şifre terminalde bir kez).
+- Yetki denetimi sunucu tarafında: ayar/kural değişikliği yalnızca yönetici.
+- Analist eylemleri denetim kaydında (kim, ne zaman, hangi alarm/vaka, ne yaptı).
 
-### Aşama 6: Araştırma ve tehdit avı (Faz 11) (L)
-- 6.1 Ham olay araması: alan filtreleri, zaman aralığı, sayfalama, sınırlı sonuç; zaman histogramı.
-- 6.2 Pivot: herhangi bir IP/kullanıcı/makineye tıkla → o varlığın her şeyi.
-- 6.3 Varlık sayfası: olaylar, alarmlar, vakalar, ilk/son görülme.
-- 6.4 Vaka zaman çizelgesine ham olay ekleme (kanıt).
-- 6.5 Kayıtlı aramalar; "aramayı Sigma kuralına çevir".
-- Demo: alarmdan başla → IP'ye pivot → saldırganın diğer olaylarını bul → vakaya ekle.
+**P1.6 Panel: ilk SOC ekranları (L)**
+- panel.js modüllere bölünür (derleme adımı yok).
+- Alarm kuyruğu: seviye ve yaşa göre sıralı, üstlenilmemiş olanlar önce.
+- Alarm ayrıntısı: kural ve kanıt, dayanak olaylar, aynı hesabın/IP'nin son kayıtları (dar, ilgili sorgu; kapsamlı
+  arama sonra).
+- Vaka: oluştur/alarm ekle, üstlen, not, devret, gerekçeyle kapat (çözüldü / yanlış pozitif); durum geçmişi.
+- Kaynak sağlığı ekranı; ham depoda gerçekte kaç günlük kayıt kaldığı.
+- Menüde yalnızca çalışan ekranlar.
 
-### Aşama 7: Tespit mühendisliği (Faz 12) (M-L)
-- 7.1 Sigma'yı `linux`/`auth` ve uygulama JSON kaynaklarına genişletme (alan eşlemesi ortak şemadan).
-- 7.2 Kural testleri: her kurala uyması ve uymaması gereken örnek olaylar; CI'da çalışır.
-- 7.3 Kurallar ekranı: liste, aç/kapa (yönetici), kural başına alarm ve YP oranı, test durumu.
-- 7.4 ATT&CK kapsama haritası (kurallı / ölçülmüş ayrımı).
-- 7.5 Aldatma: sahte hesap, sahte uç nokta, honeytoken; dokunulursa kritik alarm.
-- 7.6 SigmaHQ kurallarıyla uyumluluk ölçümü (indirme: K4).
-- Demo: yeni bir Sigma kuralı yaz → test et → aç → canlı alarm → kapsama haritası güncellenir.
+**P1.7 Pilot senaryosu ve ölçüm (S-M)**
+- Kabul senaryosu (yukarıda 1-8) otomatik test olarak (uçtan uca, geçici dizinde) ve elle demo olarak.
+- Ölçüm: hesap tabanlı kuralın 5 tohum değerlendirmesi (üreteçte uygulama JSON senaryoları), ham depo boyutu/gün,
+  hız etkisi.
 
-### Aşama 8: Lab ve ağ görünürlüğü (Faz 5.1 + 9.3) (L, kurulum gerektirir: K3)
-- 8.1 Linux VM, nginx, guard'ın Linux derlemesi; gerçek `auth.log`.
-- 8.2 Suricata `eve.json` ve Zeek `conn.log`/`dns.log` okuyucu; IDS alarmlarının guard alarmına çevrilmesi.
-- 8.3 Gerçek araçlarla, yalnızca kendi VM'inde doğrulama (ör. SSH'a Hydra, siteye nikto).
-- 8.4 Ağ dedektörleri: port tarama özeti, olağandışı dış bağlantı, DNS anomalisi (basit).
-- Demo: VM'de gerçek saldırı → Suricata + auth.log + web logu → tek vaka.
+## C. Pilot 1'den sonra
 
-### Aşama 9: İstihbarat, varlık ve zafiyet (Faz 13) (M)
-- 9.1 IoC listeleri dosyadan (IP, CIDR, alan adı, UA, özet); eşleşme alarmı ve zenginleştirme.
-- 9.2 Varlık envanteri (makineler, servisler, sahibi, kritiklik); alarm önceliğine katkı.
-- 9.3 Çevrimdışı GeoIP/ASN (K4).
-- 9.4 CISA KEV ile envanter eşleme (K4).
-
-### Aşama 10: Müdahale ve raporlama (Faz 14) (M)
-- 10.1 Playbook şablonları (YAML kontrol listesi), vaka sayfasında adım adım.
-- 10.2 Müdahale önerisi: engelleme komutu metni üretilir, çalıştırılmaz (proje kuralı).
-- 10.3 Raporlar: haftalık özet, vaka raporu (Markdown/HTML), dışa aktarma.
-- 10.4 Başka SIEM'e iletme (JSON/syslog) (K5).
-
-### Aşama 11: Sonra
-Windows Security olayları (dışa aktarılmış dosyadan, sonra canlı), syslog alıcısı (K5), dosya bütünlüğü izleme,
-çok makineli hafif toplayıcı (ajan), Faz 5.2 paket yakalama.
-
-## C. Bağımlılıklar
-
-```
-0 ─► 1 ─► 2 ─► 3 ─► 4 ─► 5 ─► 6 ─► 7
-          │         └──────────► 7.1 (yeni kaynaklar için Sigma)
-          └► 8 (lab; 1'den sonra her an, K3'e bağlı)
-5 ─► 9 (öncelik puanı envanteri kullanır) ─► 10
-```
-
-Paralel gidebilecekler: Aşama 8 (lab kurulumu) senin tarafında Aşama 2-5 sürerken hazırlanabilir. 7.2 (kural
-testleri) Aşama 3'ten itibaren her yeni kuralla birlikte yazılabilir.
+| Sıra | Aşama | İçerik | Büyüklük |
+|---|---|---|---|
+| 2 | Linux `auth.log` | SSH kaba kuvvet, başarısızlar sonrası giriş, sudo, yeni kullanıcı; üreteç senaryoları | M |
+| 3 | Triage geliştirme | Toplu işlem, süreli bastırma (gerekçeli, denetimli), MTTA/MTTR, kural başına yanlış pozitif oranı, genel bakış ekranı | M |
+| 4 | Araştırma ve tehdit avı | Kapsamlı ham olay araması, zaman histogramı, pivot, varlık sayfası, kayıtlı aramalar | L |
+| 5 | Tespit mühendisliği | Sigma'yı yeni kaynaklara genişletme, kurallar ekranı, ATT&CK kapsama haritası, tuzak hesap/uç nokta, SigmaHQ uyum ölçümü (K4) | M-L |
+| 6 | Lab ve ağ | Linux VM, nginx, Suricata/Zeek çıktısı, gerçek araçlarla doğrulama (K3) | L |
+| 7 | İstihbarat ve varlık | IoC listeleri, envanter ve kritiklik (önceliğe katkı burada), GeoIP ve KEV (K4) | M |
+| 8 | Müdahale ve rapor | Playbook'lar, engelleme önerisi (çalıştırılmaz), raporlar, dışa iletme (K5) | M |
+| 9 | Sonra | Windows olayları, syslog alıcısı (K5), dosya bütünlüğü, çok makineli toplayıcı, paket yakalama | |
 
 ## D. Karar noktaları
 
-| No | Karar | Önerim | Hangi aşamayı bekletir |
+| No | Karar | Öneri | Bekleten adım |
 |---|---|---|---|
-| K1 | Ham olay saklama: maskeli mi, ne kadar süre, hepsi mi | Ham IP saklanır (yalnızca yerel), 30 gün, 2 GB sınırı, panelden silme yalnızca yönetici | 1.5 |
-| K2 | Panel teknolojisi | Vanilla JS + modüllere bölme (derleme adımı yok, bağımlılık yok); ekran sayısı 10'u geçerse yeniden değerlendirilir | 2 |
-| K3 | Lab ortamı (VM, Suricata/Zeek) | Hyper-V ya da VirtualBox'ta tek Linux VM; kurulumu sen yaparsın, ben adımları yazarım | 8 |
-| K4 | Dış kaynak indirme (SigmaHQ, GeoIP, CISA KEV) | Her biri ayrı onay; hiçbiri projeye kopyalanmaz | 7.6, 9.3, 9.4 |
-| K5 | Ağdan dinleme / dışa iletme (syslog) | Sonraya; ilk sürüm yalnızca 127.0.0.1 | 10.4, 11 |
-| K6 | Analist sayısı ve roller | 2 rol (analist, yönetici); ilk kullanıcı yönetici | 4 |
+| K1 | Ham olay saklama | Yalnızca yerelde, maskesiz IP; 30 gün ya da 2 GB (hangisine önce ulaşılırsa); panelde kalan gün sayısı; silme yalnızca süre/boyutla ya da yönetici | P1.1 |
+| K1a | Vaka kanıtı | Vakaya eklenen olayların gerekli alanları ayrı tabloda, vaka kapandıktan sonra 1 yıl (öneri) | P1.1 |
+| K1b | Sır ayıklama sınırı | Bilinen sır alanları (password, passwd, token, secret, session, cookie, authorization, api_key...) yazımdan önce `***`; saldırı yükü gibi diğer değerler kanıt olarak kalır | P1.1 |
+| K2 | Panel teknolojisi | Mevcut JS modüllere bölünür; derleme adımı ve yeni bağımlılık yok | P1.6 |
+| K3 | Lab ortamı | Tek Linux VM; kurulumu kullanıcı yapar, adımlar yazılır | Aşama 6 |
+| K4 | Dış kaynak indirme (SigmaHQ, GeoIP, KEV) | Her biri ayrı onay; projeye kopyalanmaz | Aşama 5, 7 |
+| K5 | Ağdan dinleme / dışa iletme | Sonraya; ilk sürüm yalnızca 127.0.0.1 | Aşama 8, 9 |
+| K6 | Roller | Analist ve yönetici; ilk yönetici kurulumda yerelden | P1.5 |
 
 ## E. Riskler ve teknik borç
 
-- **Hash zinciri biçim değişikliği (1.4):** en riskli adım; gerçek veritabanında göç. Yedek + sürümlü doğrulama +
-  geri dönüş testi şart.
-- **SQLite ölçeği:** ham olay deposu gün başına milyonlarca satıra çıkarsa arama yavaşlar. Ölçülecek; gerekirse
-  özet tablolar, sonra başka depo düşünülür.
-- **panel.js büyümesi:** 700+ satır; Aşama 2'de modüllere bölünmezse bakımı zorlaşır.
-- **`chrono` bakımsız (RUSTSEC-2026-0543):** zaman alanları her yerde; Aşama 1 şema işiyle birlikte
-  değerlendirilebilir (ör. `jiff` ya da `time`), ayrı karar.
-- **Kapsam kayması:** her aşamanın "Demo" maddesi bitti ölçütüdür; ek fikirler sonraki aşamaya yazılır.
-- **Sentetik ölçüm sınırı:** gerçek trafiğe en yakın doğrulama Aşama 8'deki lab.
+- **Denetim zinciri biçim değişikliği (P1.1):** en riskli adım; gerçek veritabanında göç. Yedek, sürümlü
+  doğrulama ve geri dönüş testi şart.
+- **Ham olay deposu büyümesi:** SQLite'ta arama yavaşlayabilir; ölçülerek ilerlenir.
+- **Sır ayıklamanın eksik kalması:** bilinmeyen alan adında duran sır yakalanmaz; liste ayarla genişletilebilir
+  olmalı, test edilmeli.
+- **panel.js büyümesi:** P1.6'da modüllere bölünmezse bakım zorlaşır.
+- **`chrono` bakımsız (RUSTSEC-2026-0543):** şema işiyle birlikte değerlendirilebilir, ayrı karar.
+- **Pilotun büyüklüğü:** P1.0-P1.7 birkaç oturum sürer; her adım kendi testiyle ayrı commit, kapsam kayması
+  sonraki aşamaya yazılır.
+- **Sentetik ölçüm sınırı:** gerçek trafiğe en yakın doğrulama Aşama 6'daki lab.
 
-## F. İlk adım önerisi
+## F. Sıradaki adım
 
-Aşama 0'ı birlikte kapatmak (K1, K2, K6 kararları + olay sözlüğü), ardından Aşama 1'i `GOREVLER_FAZ8.md` olarak
-kabul kriterli görevlere bölmek.
+P1.0'daki kararları (K1, K1a, K1b, K2, K6) birlikte netleştirmek, olay sözlüğünü çıkarmak ve Pilot 1'i kabul
+kriterli görevlere bölüp `GOREVLER_FAZ8.md` olarak yazmak. İlk kabul kriteri: "mevcut bir alarmdan onu üreten
+olaylara ulaşılabiliyor."
