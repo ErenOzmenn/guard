@@ -49,7 +49,8 @@
   - `guard-axum`: tower middleware'i ve isteğe bağlı panel router'ı; demo sitede nginx'siz uçtan uca test.
   - Gömülü kurallar: siteyi yavaşlatmaz (sınırlı kuyruk, doluysa düşür ve say), siteyi çökertmez (motor paniği yalıtılır), varsayılan yalnızca tespit, gövde/Cookie/Authorization okunmaz.
   - Python ve Node için ince sidecar istemcileri: çok süreçli sunucularda (gunicorn, PM2) gömülü motor tespit durumunu böler, bu yüzden motor tek süreçte kalır.
-  - Belgeler ve örnek proje. Görev listesi Faz 9 başlarken `GOREVLER_FAZ9.md` olarak yazılır.
+  - Belgeler ve örnek proje.
+  - **Başlamadan önce DUR:** kullanıcıyla ayrıntılı araştırma (benzer SDK'lar, gömülü ve sidecar ödünleşimleri, paketleme) yapılır ve yol birlikte planlanır. `GOREVLER_FAZ9.md` ancak bundan sonra yazılır; yukarıdaki maddeler taslaktır.
 - [ ] **Faz 10-15 SOC (önceden 9-14):** yeni kaynaklar, triage, arama, tespit mühendisliği, istihbarat, müdahale. Sıra ve kararlar `docs/soc-ilerleme-listesi.md` (C bölümü), ayrıntı `docs/soc-yol-haritasi.md`.
 
 Hızlı yol (kullanıcı isterse): 0.1'den sonra doğrudan 1.1 ve 1.2'ye geçilebilir.
