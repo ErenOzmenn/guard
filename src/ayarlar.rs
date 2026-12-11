@@ -359,7 +359,22 @@ pub struct KaynakAyarlari {
     pub site_db_kontrol_sn: u64,
     /// İzlenen uygulamanın adı (olay kayıtlarında; hesap varlığı uygulama + kullanıcıdır, 8.2).
     pub uygulama: String,
+    /// JSON-lines uygulama olayı kaynakları (8.8): her biri log dosyası + eşleme dosyası.
+    pub json: Vec<JsonKaynakAyari>,
 }
+
+/// Bir JSON-lines kaynağı (8.8). Değişiklik yeniden başlatınca geçerli olur.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JsonKaynakAyari {
+    /// Uygulamanın JSON-lines güvenlik logu.
+    pub dosya: String,
+    /// Eşleme dosyası (src/json_kaynak.rs başındaki biçim).
+    pub esleme: String,
+}
+
+/// Aynı anda izlenebilecek en çok JSON kaynağı.
+pub const MAKS_JSON_KAYNAK: usize = 20;
 
 impl Default for KaynakAyarlari {
     fn default() -> Self {
@@ -368,6 +383,7 @@ impl Default for KaynakAyarlari {
             site_db: String::new(),
             site_db_kontrol_sn: 5,
             uygulama: String::from("site"),
+            json: Vec::new(),
         }
     }
 }
@@ -514,13 +530,19 @@ impl Ayarlar {
             h.push("Site DB kontrol aralığı 1-3600 sn olmalı.".to_string());
         }
         // Uygulama adı olay kimliğine ve hesap varlığına girer: kısa, boşluksuz, küçük harf.
-        if !(1..=64).contains(&k.uygulama.len())
-            || !k
-                .uygulama
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
-        {
+        if !crate::json_kaynak::uygulama_adi_gecerli(&k.uygulama) {
             h.push("Uygulama adı 1-64 karakter olmalı (küçük harf, rakam, - _ .).".to_string());
+        }
+        if k.json.len() > MAKS_JSON_KAYNAK {
+            h.push(format!("En çok {MAKS_JSON_KAYNAK} JSON kaynağı tanımlanabilir."));
+        }
+        for j in &k.json {
+            if j.dosya.trim().is_empty() || j.dosya.len() > 500 {
+                h.push("JSON kaynağı dosya yolu 1-500 karakter olmalı.".to_string());
+            }
+            if let Err(hata) = crate::json_kaynak::Esleme::yukle(std::path::Path::new(j.esleme.trim())) {
+                h.push(hata);
+            }
         }
 
         let b = &self.brute_force;
@@ -762,6 +784,42 @@ mod testler {
     #[test]
     fn varsayilanlar_gecerli() {
         assert!(Ayarlar::default().dogrula().is_ok());
+    }
+
+    #[test]
+    fn json_kaynak_ayarlari_dogrulanir() {
+        let dizin = std::env::temp_dir().join(format!("pg-ayar-json-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        let iyi = dizin.join("iyi.json");
+        std::fs::write(
+            &iyi,
+            r#"{"uygulama":"a","zaman":"t","eylem":"e","degerler":{"x":"authz_fail"}}"#,
+        )
+        .unwrap();
+        let kotu = dizin.join("kotu.json");
+        std::fs::write(
+            &kotu,
+            r#"{"uygulama":"a","zaman":"t","eylem":"e","degerler":{"x":"uydurma"}}"#,
+        )
+        .unwrap();
+        let kaynak = |esleme: &std::path::Path| JsonKaynakAyari {
+            dosya: String::from("a.jsonl"),
+            esleme: esleme.to_string_lossy().into_owned(),
+        };
+        let mut a = Ayarlar::default();
+        a.kaynaklar.json = vec![kaynak(&iyi)];
+        assert!(a.dogrula().is_ok());
+        a.kaynaklar.json = vec![kaynak(&kotu)];
+        let h = a.dogrula().unwrap_err();
+        assert!(h.iter().any(|h| h.contains("sözlükte yok")), "{h:?}");
+        a.kaynaklar.json = vec![kaynak(&dizin.join("yok.json"))];
+        assert!(a.dogrula().is_err());
+        a.kaynaklar.json = vec![kaynak(&iyi); MAKS_JSON_KAYNAK + 1];
+        assert!(a.dogrula().is_err());
+        // Bilinmeyen alan (yazım hatası) ayar dosyasında reddedilir.
+        assert!(serde_json::from_str::<JsonKaynakAyari>(r#"{"dosya":"a","esleme":"b","fazla":1}"#).is_err());
+        let _ = std::fs::remove_dir_all(&dizin);
     }
 
     #[test]

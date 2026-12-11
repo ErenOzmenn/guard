@@ -911,3 +911,27 @@ kapalı, olmayan alarm, silinmiş dayanak), panel testi (401, 200, 404, maskeli 
 seferlik tarama ham depoyu oluşturur, `--acikla-alarm` veritabanını değiştirmez). Panel geçici kurulumda gözle
 kontrol edildi (karanlık mod, masaüstü). Not: ayrıntı modülünün testleri uygulamayla birlikte yazıldı, ilk
 koşuda yeşildi (önce kırmızı adımı panel ucu testinde: 404 → 200).
+
+### 2026-11-30 Faz 8.8 — JSON satırlarını uygulama olaylarına dönüştürme
+Önce geçici iki kaynağı farklı eşlemelerle normal tarama komutundan okutacağız. Test aynı
+hesap adını ayrı uygulamalarda koruyacak, bozuk satırı sayacak ve eşlenmeyen alanı dışarıda bırakacak.
+Canlı takip mevcut sınırlı satır okuyucusunu ve dosya değişimi denetimini kullanacak.
+Uygulama (2026-12-11): `src/json_kaynak.rs`. Eşleme dosyası (JSON, `deny_unknown_fields`): `uygulama`, `zaman`
+(+ `zaman_bicimi`: rfc3339 | unix_s | unix_ms), `eylem`, isteğe bağlı `kullanici`, `kaynak_ip`, `makine` (iç içe
+`a.b`), `degerler` (ham değer → sözlük eylemi; sözlük dışı değer doğrulamada reddedilir), `izinli` (depoya girebilen
+ek alanlar; sır adlı alan izinli yapılamaz). Kategori sözlükten, sonuç eylemden (`*_success/_created`, `*_fail`).
+Eşlenmeyen değerli satır olay sayılmaz, ayrıca sayılır; bozuk satır uyarısında içerik basılmaz. Kaynak adı
+`json:<uygulama>`, kimlik dosya parmak izi + bayt konumundan (log ile aynı). `Kategori`'ye yetkilendirme ve oturum,
+`OlayGovdesi::Json` / `Olay::Json` eklendi (mevcut dedektörler görmezden gelir). Ayarlar `kaynaklar.json` (en çok 20,
+eşleme doğrulanır); tek seferlik tarama kaynak başına ve toplam sayaç yazar; servis her kaynağı ayrı görevde takip
+eder, satırlar tek sınırlı kanalda. Kabul: önce kırmızı (CLI testi: 0 ≠ 2). CLI testi (iki uygulamada `admin` iki
+ayrı varlık, eşlenmeyen alan depoda yok, 2 bozuk satır sayıldı), modül testleri (çeviri, izinsiz/sır alanı yok,
+eşlenmeyen/bozuk ayrımı, unix zaman, geçersiz eşlemeler), canlı takip testi (konum, geçersiz eşlemeli kaynak
+atlanır), ayar doğrulama testi.
+Bağımlılık güncellemesi (aynı commit): kontrol bu adımda `cargo audit` ile kırmızıya döndü. 2026-12-06'da yayımlanan
+RUSTSEC-2026-0649, -0650 ve -0659 serde_json 1.0.154'ü etkiliyor. -0650 ("güvenilmeyen girdide Value ayrıştırma
+yığını taşırabilir") 8.8'in tam yaptığı işle ilgili: güvenilmeyen JSON satırını `Value`'ya ayrıştırma.
+serde_json 1.0.157'ye, geri çekilmiş (yanked) serde 1.0.229 → 1.0.230'a, pin-project-lite 0.2.19'a ve sha2
+0.11.3'e güncellendi (yalnızca Cargo.lock). Regresyon testi: 64 KiB sınırı içinde 30 000 düzey iç içe dizi ve
+10 000 düzey nesne çökertmeden "JSON değil" / hata dönüyor. Not: aynı bulgular push edilmiş `main` (f724d74)
+için de geçerli; CI'da audit adımı kırmızı olacak, bu commit push edilince düzelir.

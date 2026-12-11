@@ -6,6 +6,7 @@
 
 use crate::ayarlar::Ayarlar;
 use crate::isleyici::{CalismaDurumu, Isleyici};
+use crate::json_kaynak;
 use crate::olay::{Kaynak, SahipliOlay};
 use crate::olay_kaydi::{KaynakOlayi, Konum};
 use crate::site_db::SiteVeritabani;
@@ -123,6 +124,64 @@ fn log_takibini_baslat(
     (gorev, alici)
 }
 
+/// Canlı takip edilen JSON kaynakları (8.8): eşlemeler, kaynak başına sayaçlar ve satır kanalı.
+pub struct JsonTakibi {
+    pub eslemeler: Vec<(PathBuf, json_kaynak::Esleme)>,
+    pub sayaclar: Vec<json_kaynak::JsonSayac>,
+    pub alici: mpsc::Receiver<(usize, String, Konum)>,
+    gorevler: Vec<JoinHandle<()>>,
+}
+
+impl Drop for JsonTakibi {
+    fn drop(&mut self) {
+        for g in &self.gorevler {
+            g.abort();
+        }
+    }
+}
+
+/// Her JSON kaynağını ayrı görevde takip eder; satırlar tek bir SINIRLI kanalda (geri basınç, satır düşmez).
+/// Eşlemesi geçersiz ya da dosyası açılamayan kaynak uyarıyla atlanır; diğerleri çalışır.
+pub fn json_takibini_baslat(ayarlar: &Ayarlar, bastan: bool, durum: &Arc<CalismaDurumu>) -> JsonTakibi {
+    let (gonderici, alici) = mpsc::channel::<(usize, String, Konum)>(LOG_KUYRUK_SINIRI);
+    let mut eslemeler = Vec::new();
+    let mut gorevler = Vec::new();
+    for j in &ayarlar.kaynaklar.json {
+        let esleme = match json_kaynak::Esleme::yukle(Path::new(j.esleme.trim())) {
+            Ok(e) => e,
+            Err(h) => {
+                eprintln!("Uyarı: {h}; JSON kaynağı atlandı");
+                continue;
+            }
+        };
+        let sira = eslemeler.len();
+        let yol = PathBuf::from(j.dosya.trim());
+        println!("JSON kaynağı takip ediliyor: {} ({})", yol.display(), esleme.uygulama);
+        eslemeler.push((yol.clone(), esleme));
+        let g = gonderici.clone();
+        let durum = durum.clone();
+        gorevler.push(tokio::spawn(async move {
+            let sonuc = takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String, konum: Konum| {
+                let g = g.clone();
+                async move {
+                    let _ = g.send((sira, satir, konum)).await;
+                }
+            })
+            .await;
+            if let Err(h) = sonuc {
+                eprintln!("Uyarı: JSON kaynağı {} takibi durdu: {h}", yol.display());
+            }
+        }));
+    }
+    let sayaclar = vec![json_kaynak::JsonSayac::default(); eslemeler.len()];
+    JsonTakibi {
+        eslemeler,
+        sayaclar,
+        alici,
+        gorevler,
+    }
+}
+
 /// Servis döngüsü. Ctrl+C ile düzgünce biter.
 /// `panelli`: panel açıksa log hatası servisi durdurmaz (kullanıcı panelden düzeltebilir).
 pub async fn calistir(
@@ -137,6 +196,8 @@ pub async fn calistir(
     println!("Takip ediliyor: {} (durdurmak için Ctrl+C)", ayarlar.kaynaklar.log_yolu);
     let (mut log_gorevi, mut alici) = log_takibini_baslat(&ayarlar.kaynaklar.log_yolu, bastan, &durum);
     let mut log_acik = true;
+    let mut json = json_takibini_baslat(&ayarlar, bastan, &durum);
+    let mut json_acik = !json.eslemeler.is_empty();
 
     let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici, true);
     if hesap.is_some() {
@@ -155,6 +216,15 @@ pub async fn calistir(
 
     loop {
         tokio::select! {
+            // JSON kaynağı satırı (8.8). Bütün kaynak görevleri biterse dal kapanır.
+            j = json.alici.recv(), if json_acik => match j {
+                Some((sira, satir, konum)) => {
+                    if let (Some((yol, esleme)), Some(sayac)) = (json.eslemeler.get(sira), json.sayaclar.get_mut(sira)) {
+                        json_kaynak::satir_isle(esleme, &satir, &konum, isleyici, sayac, yol);
+                    }
+                }
+                None => json_acik = false,
+            },
             // Yeni log satırı. `if log_acik`: takip durduysa bu dal beklenmez.
             satir = alici.recv(), if log_acik => match satir {
                 Some((satir, konum)) => {
@@ -256,5 +326,55 @@ mod testler {
         }
         gorev.abort();
         let _ = tokio::fs::remove_file(&yol).await;
+    }
+
+    /// 8.8 canlı yol: JSON kaynağı satırları kaynak sırası ve dosya konumuyla gelir; geçersiz eşlemeli kaynak
+    /// atlanır, diğeri çalışır.
+    #[tokio::test]
+    async fn json_takibi_satirlari_konumuyla_verir() {
+        let d = std::env::temp_dir().join(format!("pg-json-takip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let esleme = d.join("e.json");
+        std::fs::write(
+            &esleme,
+            r#"{"uygulama":"a","zaman":"ts","eylem":"e","degerler":{"ok":"authn_login_success"}}"#,
+        )
+        .unwrap();
+        std::fs::write(d.join("kotu.json"), "{").unwrap();
+        let log = d.join("a.jsonl");
+        let satirlar = [
+            "{\"ts\":\"2026-12-11T10:00:00Z\",\"e\":\"ok\"}",
+            "{\"ts\":\"2026-12-11T10:00:01Z\",\"e\":\"ok\"}",
+        ];
+        tokio::fs::write(&log, format!("{}\n{}\n", satirlar[0], satirlar[1]))
+            .await
+            .unwrap();
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.kaynaklar.json = vec![
+            crate::ayarlar::JsonKaynakAyari {
+                dosya: d.join("yok.jsonl").to_string_lossy().into_owned(),
+                esleme: d.join("kotu.json").to_string_lossy().into_owned(),
+            },
+            crate::ayarlar::JsonKaynakAyari {
+                dosya: log.to_string_lossy().into_owned(),
+                esleme: esleme.to_string_lossy().into_owned(),
+            },
+        ];
+        let mut t = json_takibini_baslat(&ayarlar, true, &Arc::new(CalismaDurumu::default()));
+        assert_eq!(t.eslemeler.len(), 1, "geçersiz eşlemeli kaynak atlanmalı");
+        let parmak = crate::olay_kaydi::DosyaParmakIzi::bastan(format!("{}\n", satirlar[0]).as_bytes());
+        let mut bayt = 0u64;
+        for beklenen in satirlar {
+            let (sira, satir, konum) = tokio::time::timeout(Duration::from_secs(5), t.alici.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!((sira, satir.as_str()), (0, beklenen));
+            assert_eq!(konum, Konum::dosya(parmak, bayt));
+            bayt += beklenen.len() as u64 + 1;
+        }
+        drop(t);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

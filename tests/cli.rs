@@ -174,3 +174,30 @@ fn acikla_alarm_dayanak_olaylari_gosterir() {
     assert_eq!(c.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&d);
 }
+#[test]
+fn json_kaynaklari_eslemeyle_okunur() {
+    let d = dizin("json-kaynaklari");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    let zaman = chrono::Utc::now().to_rfc3339();
+    let mut kaynaklar = Vec::new();
+    for (app, alan) in [("bir", "account"), ("iki", "usr")] {
+        let log = format!("{app}.jsonl");
+        let esleme = format!("{app}.json");
+        let es = serde_json::json!({"uygulama":app, "zaman":"ts", "eylem":"event",
+            "kullanici":alan, "degerler":{"ok":"authn_login_success"}});
+        std::fs::write(d.join(&esleme), es.to_string()).unwrap();
+        let olay = serde_json::json!({"ts":zaman, "event":"ok", alan:"admin", "gizli":"saklanmaz"});
+        std::fs::write(d.join(&log), format!("{{bozuk\n{olay}\n")).unwrap();
+        kaynaklar.push(serde_json::json!({"dosya":log, "esleme":esleme}));
+    }
+    let ayar = serde_json::json!({"kaynaklar":{"log_yolu":"web.log","json":kaynaklar}});
+    std::fs::write(d.join("test.json"), ayar.to_string()).unwrap();
+    let c = calistir(&d, &["--ayarlar", "test.json", "--db", "test.db"]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let db = rusqlite::Connection::open(d.join("test-ham.db")).unwrap();
+    let adet:i64 = db.query_row("SELECT COUNT(DISTINCT uygulama) FROM olaylar WHERE kullanici='admin' AND eylem='authn_login_success' AND ayrinti NOT LIKE '%saklanmaz%'",[],|s|s.get(0)).unwrap();
+    assert_eq!(adet, 2);
+    assert!(String::from_utf8_lossy(&c.stdout).contains("2 bozuk"));
+    drop(db);
+    std::fs::remove_dir_all(d).unwrap();
+}

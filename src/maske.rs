@@ -175,7 +175,7 @@ pub fn depo_yolu(yol: &str, ek_adlar: &[String]) -> String {
 
 /// Parametre adı sır mı: URL kodu çözülmüş, küçük harf ad; 4 karakterden kısa ya da eşit sır kelimeleri
 /// yalnızca tam ad ya da `_kelime` / `-kelime` soneki olarak, uzunlar ad içinde herhangi bir yerde.
-fn sir_adi_mi(ad: &str, ek_adlar: &[String]) -> bool {
+pub(crate) fn sir_adi_mi(ad: &str, ek_adlar: &[String]) -> bool {
     let ad = crate::detectors::injection::url_coz(ad).to_lowercase();
     SIR_PARAMETRELERI
         .iter()

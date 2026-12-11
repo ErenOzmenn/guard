@@ -39,12 +39,14 @@ pub enum Olay<'a> {
     Hesap(&'a HesapOlayi),
     /// TLS el sıkışması ve sertifika gözlemi (Faz 4.2).
     Tls(&'a TlsGozlemi),
+    /// JSON-lines uygulama olayı (8.8). Mevcut dedektörler görmezden gelir; ortak alanlar `isle_kayit` ile gelir.
+    Json(&'a crate::olay_kaydi::JsonGovde),
 }
 
 impl Olay<'_> {
     pub fn katman(&self) -> Katman {
         match self {
-            Olay::Log(_) | Olay::Hesap(_) => Katman::L7,
+            Olay::Log(_) | Olay::Hesap(_) | Olay::Json(_) => Katman::L7,
             Olay::Tls(_) => Katman::L6,
         }
     }
@@ -54,6 +56,7 @@ impl Olay<'_> {
             Olay::Log(k) => k.zaman,
             Olay::Hesap(h) => h.zaman(),
             Olay::Tls(g) => g.zaman,
+            Olay::Json(j) => j.zaman,
         }
     }
 
@@ -62,6 +65,7 @@ impl Olay<'_> {
             Olay::Log(_) => "log",
             Olay::Hesap(_) => "hesap",
             Olay::Tls(_) => "tls",
+            Olay::Json(_) => "json",
         }
     }
 }

@@ -1,0 +1,126 @@
+# Devir notu: portfoy-guard, Faz 8 (SOC Pilot 1)
+
+Tarih: 2026-11-30. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin diye yazıldı.
+
+## 1. Durum
+
+- **Depo:** `C:\Users\mehme\RUST proje\portfoy-guard`, dal `main`.
+- **Push:**
+  - Uzak depoda son commit `f724d74` (Faz 5.4 Sigma).
+  - Sonrasında **14 yerel commit var, push edilmedi.** Push yalnızca kullanıcı isteyince yapılır.
+- **Son commit:** `fbaed03` "feat: alarm ayrintisi ve dayanak olaylar (8.7)".
+- **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme) 2026-12-11 tamamlandı.** Sıradaki 8.9.
+- **Commit edilmemiş, yarım iş (bu notu yazan değil, sonraki çalışan başlatmış):**
+  - `tests/cli.rs`: yeni test `json_kaynaklari_eslemeyle_okunur` (8.8'in "önce kırmızı" testi). Uygulama henüz yok, bu yüzden test kırmızı olmalı.
+  - `docs/gunluk.md` sonunda: "Faz 8.8 — JSON satırlarını uygulama olaylarına dönüştürme" plan notu.
+  - Bunlara dokunulmadı; 8.8 bu noktadan devam ediyor.
+
+## 2. Okunacak belgeler (sırayla)
+
+1. `CLAUDE.md` ve `YOL_HARITASI.md` bölüm 0: otonom protokol, güvenlik sınırları, "Kullanıcıya SORMADAN yapma" listesi.
+2. `GOREVLER_FAZ8.md`: Pilot 1 görevleri, kararlar (K1, K1a, K1b, K2, K6), 11 maddelik kabul senaryosu. **Liste dondurulmuştur:** yeni fikir "Pilot 1 sonrası"na yazılır.
+3. `docs/tasarim-olay-semasi.md`: 8A tasarımı (D1-D10). Özellikle şu kararlara dayanılmalı:
+   - D3: olay kimliği
+   - D5: alarm ve dayanak
+   - D7: ham depo
+   - D8: sır ayıklama
+   - D9: kalıcılık sırası ve yeniden başlatma
+4. `docs/olay-sozlugu.md`: kategori, eylem ve sonuç değerleri.
+5. `docs/gunluk.md` son bölümleri ve `docs/olcumler.md` "Faz 8.2" ve "Faz 8.4" bölümleri.
+
+## 3. Sıradaki işler: 8B (sırayla; ayrıntı GOREVLER_FAZ8.md'de)
+
+**8.8 JSON-lines kaynağı ve eşleme dosyası (başlatılmış):**
+- Ayarlarda kaynak listesi, eşleme dosyası doğrulaması (alan ve değer eşleme, izinli alanlar), canlı takip.
+- Canlı takip `takip.rs` + `satir.rs` ile yapılır; konum `Konum::dosya`.
+- Tanınmayan alan depoya girmez (K1b).
+- Eylem ve kategori değerleri sözlükten seçilir; `olay_kaydi.rs`'de `Kategori`'ye yetkilendirme ve oturum eklenir.
+- Kimlik `OlayKimligi::hesapla(kaynak, konum, zaman)` ile.
+
+**8.9 Demo sitenin JSON güvenlik logu (ayrı depo `../portfoy-demo`):**
+- Parola ve parolanın özeti hiçbir loga yazılmaz.
+- İlişki kimliği oturum çerezinden türetilmez.
+
+**8.10 İkinci bağımsız uygulama:**
+- PowerShell `HttpListener`, yalnızca `127.0.0.1`, betik `ornekler/ikinci-uygulama/`.
+- Farklı alan adları (`ts`, `usr`, `src`, `evt`, `ok`).
+- Otomatik testte sabit örnek dosya `test-data/` altında.
+
+**8.11 Hesap tabanlı tespit:**
+- Kural: aynı uygulama + aynı hesapta, N başarısızdan sonra başarılı giriş. T1110, seviye yüksek.
+- Uyması ve uymaması gereken örneklerle: eşik altı, başka hesap, başka uygulama, pencere dışı, NAT.
+
+**8.12 Yeniden başlatma tutarlılığı:**
+- Açılışta ham depodan son pencere `ogren=true` ile işlenir.
+- Okuma konumu ham depoda, olaylarla aynı işlemde saklanır.
+- Kesinti testi: madde 6c.
+
+**8.13 Kaynak sağlığı:**
+- "Son olay" ve "son başarılı okuma" ayrı izlenir.
+- Sessiz kaynak ile okunamayan kaynak ayrı uyarı verir.
+
+**8B sonunda DUR ve faz raporu ver.**
+
+**Kullanıcıdan bekleyen karar:** panelde olay araması ekranı.
+- **A:** Pilot 1'den sonra, Aşama 4'te.
+- **B:** 8D'ye dar bir "olay araması v1" (8.19b) eklemek: zaman aralığı, IP, kullanıcı, eylem ve sonuç filtreleri; tablo; IP ya da kullanıcıya tıklayınca daralma.
+- **Kurallar:** serbest SQL kutusu yok; yalnızca parametreli sorgu, zaman aralığı zorunlu, en çok 500 satır.
+- Öneri B'ydi; kullanıcı henüz seçmedi.
+
+## 4. Mimari özeti (8A sonrası)
+
+```
+log satırı ─► satir.rs (satır başı baytı) ─► takip.rs (dosya parmak izi) ─► Konum
+   ─► Isleyici::satir_isle_konumlu ─► OlayKaydi (olay_kaydi.rs; kimlik = zaman 48 bit + özet 80 bit)
+   ─► Isleyici::kayit_isle ─► dedektörler (isle_kayit / isle_kimlikli: toplu olanlar penceredeki kimlikleri tutar)
+   ─► zenginlestir (seviye, kural, teknik, hesap, tetikleyen ilk, parmak izi)
+   ─► kanallar: olaylar.db (storage.rs, zincir sürüm 2, eşzamanlı) ─► SONRA ham tampon ─► olaylar-ham.db (ham_depo.rs)
+panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo salt-okunur, gösterim maskeli)
+```
+
+- **Ham depo:** `olaylar-ham.db`.
+  - Ayarlar: varsayılan açık, 30 gün, 2048 MB, `ham_depo.*`.
+  - Yazma: WAL, `synchronous=NORMAL`.
+  - Satırlar ekleme sırasıyla; tek ek indeks `ms`. IP ve hesap indeksi bilerek yok (ölçüldü).
+- **Alarm zinciri:** `olaylar.db`.
+  - Sürüm 1 kayıtlar eski formülle, sürüm 2 kayıtlar zengin alanlarla doğrulanır.
+  - Sürüm düşüşü (v2'den sonra v1) bozuk sayılır.
+  - Tekrar anahtarı `parmak_izi` (kısmi UNIQUE).
+- **Gerçek kullanıcı veritabanı:** kullanıcının `olaylar.db`'si servisin bir sonraki açılışında yedekli göç edecek (`olaylar.goc-yedek-<zaman>.db`).
+
+## 5. Çalışma kuralları (pratik)
+
+- **Döngü:** her görevde önce başarısız test, sonra uygulama, sonra `scripts\kontrol.ps1`. Kontrolün içinde fmt, clippy `-D warnings`, test, audit ve deny var.
+- **Commit yalnızca kontrolün çıkış kodu 0 ise.** Kontrol ile commit koşulsuz zincirlenmez; bir kez kırmızıyken commit atıldı.
+  ```powershell
+  .\scripts\kontrol.ps1; if ($LASTEXITCODE -eq 0) { git add -A; git commit -m "..." }
+  ```
+- **Davranış değişikliğinde 5 tohum karşılaştırması:**
+  ```powershell
+  foreach ($t in 42,7,2026,11,99) { target\release\portfoy-guard.exe --degerlendir uretilen\f1-$t\access.log uretilen\f1-$t\etiketler.csv --ayarlar uretilen\yok.json > uretilen\f5\yeni-$t.md }
+  ```
+  Karşılaştırılacak dosya `uretilen\f5\s-kapali-<tohum>.md` (8A boyunca bayt bayt aynı kaldı).
+- **Hız ölçümü:**
+  ```powershell
+  target\release\portfoy-guard.exe --benchmark uretilen\f1-42\access.log --ayarlar uretilen\yok.json
+  ```
+  Bugünkü değerler: kanalsız ~276 000, SQLite ~154 000, + ham depo ~79 000 satır/sn.
+- **Dosya düzenleme:** Edit ya da `sed` kullan.
+  - PowerShell 5.1 `Set-Content`/`Get-Content -Raw` kullanma: Türkçe karakterleri bozar, BOM ekler.
+  - `ayarlar.json` gibi dosyalar `[IO.File]::WriteAllText` ile (BOM'suz) yazılır.
+  - Perl `s|...|` deseninde `\|` kullanma: ayırıcıyla çakışır.
+- **Yasaklar:**
+  - `.env`, `ayarlar.json`, `panel-sifre.hash`, `*.db` dosyalarının içeriği okunmaz.
+  - Testler geçici dizin kullanır.
+  - Saldırı simülasyonu yalnızca `127.0.0.1` ve `portfoy-demo`.
+  - Test IP'leri belgeleme bloklarından.
+- **Sormadan yapılmaz:** sistem kurulumu, dış bağlantı, kullanıcı verisini silme, otomatik engelleme, push.
+
+## 6. Bilinen sınırlar ve açık riskler
+
+- **Oturum alarmının dayanağı:** yalnızca tetikleyen istek. Önceki kullanım kanıt metninde.
+- **Kısa sır:** sıradan adlı bir parametredeki kısa sır (`?ref=k9x2`) ham depoda kalabilir. Gösterimde maskeli; kabul edilmiş kalan risk.
+- **Ham depo kapalıyken:** dayanak olay gösterilemez ve 8.12 toparlanması olmaz (henüz uygulanmadı).
+- **Alarm ayrıntısındaki ilişkili kayıtlar:** zaman aralığı taranıp filtrelenerek bulunuyor. Çok yoğun sitede yavaşlayabilir; Aşama 4'te ölçülecek.
+- **BOM'lu `ayarlar.json` okunamıyor:** düzeltilmedi, günlükte not olarak duruyor.
+- **`chrono` bakımsız (RUSTSEC-2026-0543):** `kontrol.ps1`'de gerekçeli istisna.

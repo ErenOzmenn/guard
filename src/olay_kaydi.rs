@@ -121,11 +121,13 @@ impl Konum {
     }
 }
 
-/// Olay kategorisi (docs/olay-sozlugu.md). `yetkilendirme` ve `oturum` JSON kaynağıyla (8.8) eklenir.
+/// Olay kategorisi (docs/olay-sozlugu.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kategori {
     Web,
     KimlikDogrulama,
+    Yetkilendirme,
+    Oturum,
     HesapYonetimi,
     Islem,
     Tls,
@@ -136,6 +138,8 @@ impl Kategori {
         match self {
             Kategori::Web => "web",
             Kategori::KimlikDogrulama => "kimlik_dogrulama",
+            Kategori::Yetkilendirme => "yetkilendirme",
+            Kategori::Oturum => "oturum",
             Kategori::HesapYonetimi => "hesap_yonetimi",
             Kategori::Islem => "islem",
             Kategori::Tls => "tls",
@@ -167,6 +171,49 @@ pub enum OlayGovdesi {
     Log(LogKaydi),
     Hesap(HesapOlayi),
     Tls(TlsGozlemi),
+    /// JSON-lines uygulama olayı (8.8): eşlemenin izin verdiği ek alanlar.
+    Json(JsonGovde),
+}
+
+/// JSON kaynağından gelen olayın gövdesi. Ortak alanlar (kullanıcı, IP, eylem) `OlayKaydi`'nda; burada yalnızca
+/// eşlemenin `izinli` listesindeki alanlar (metin olarak). Tanınmayan alan hiç alınmaz (K1b).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonGovde {
+    pub zaman: DateTime<FixedOffset>,
+    pub alanlar: std::collections::BTreeMap<String, String>,
+}
+
+/// Olay sözlüğü (docs/olay-sozlugu.md): izinli eylemler ve kategorileri. JSON eşlemesi yalnızca bunları üretebilir.
+pub const SOZLUK: [(&str, Kategori); 13] = [
+    ("http_istek", Kategori::Web),
+    ("authn_login_success", Kategori::KimlikDogrulama),
+    ("authn_login_fail", Kategori::KimlikDogrulama),
+    ("authn_login_lock", Kategori::KimlikDogrulama),
+    ("authn_password_change", Kategori::HesapYonetimi),
+    ("user_created", Kategori::HesapYonetimi),
+    ("user_deleted", Kategori::HesapYonetimi),
+    ("authz_fail", Kategori::Yetkilendirme),
+    ("session_created", Kategori::Oturum),
+    ("session_terminated", Kategori::Oturum),
+    ("session_expired", Kategori::Oturum),
+    ("islem_olusturuldu", Kategori::Islem),
+    ("tls_gozlem", Kategori::Tls),
+];
+
+/// Sözlükteki eylem: kendi `'static` adı ve kategorisi (bilinmeyen eylem `None`).
+pub fn sozluk_eylemi(eylem: &str) -> Option<(&'static str, Kategori)> {
+    SOZLUK.iter().copied().find(|(e, _)| *e == eylem)
+}
+
+/// Sonuç verilmemişse eylemden (sözlük kuralı): `*_success`, `*_created` başarılı; `*_fail` başarısız.
+pub fn eylemden_sonuc(eylem: &str) -> Sonuc {
+    if eylem.ends_with("_success") || eylem.ends_with("_created") {
+        Sonuc::Basarili
+    } else if eylem.ends_with("_fail") {
+        Sonuc::Basarisiz
+    } else {
+        Sonuc::Bilinmiyor
+    }
 }
 
 /// Ortak olay kaydı.
@@ -210,6 +257,7 @@ impl OlayKaydi {
             OlayGovdesi::Log(k) => Olay::Log(k),
             OlayGovdesi::Hesap(h) => Olay::Hesap(h),
             OlayGovdesi::Tls(g) => Olay::Tls(g),
+            OlayGovdesi::Json(j) => Olay::Json(j),
         }
     }
 
@@ -360,6 +408,13 @@ impl OlayKaydi {
             OlayGovdesi::Hesap(HesapOlayi::Islem { sembol, tur, tutar, .. }) => {
                 json!({ "sembol": sembol, "tur": tur, "tutar": tutar })
             }
+            // İzinli alanlar; değerlerdeki token benzeri parçalar yine maskelenir.
+            OlayGovdesi::Json(j) => serde_json::Value::Object(
+                j.alanlar
+                    .iter()
+                    .map(|(a, d)| (a.clone(), serde_json::Value::String(depo_metni(d))))
+                    .collect(),
+            ),
             OlayGovdesi::Tls(g) => json!({
                 "hedef": g.hedef,
                 "hata": g.hata,

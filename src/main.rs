@@ -16,6 +16,7 @@ mod detectors;
 mod giris;
 mod ham_depo;
 mod isleyici;
+mod json_kaynak;
 mod korelasyon;
 mod kurallar;
 mod maske;
@@ -329,12 +330,52 @@ fn paneli_baslat(
 /// Log dosyasını bir kez tarar; site veritabanı verildiyse onu da analiz eder.
 fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
     let sonuc = tek_seferlik_tara(Path::new(&ayarlar.kaynaklar.log_yolu), isleyici);
+    json_kaynaklarini_tara(ayarlar, isleyici);
     // Tek seferlik taramada geçmişin kendisi incelenmek istenir: sessiz öğrenme yok.
     if let Some(mut hesap) = SiteDbKaynagi::kur_ve_ogret(ayarlar, isleyici, false) {
         println!("\nHesap alarmları (site veritabanı):");
         hesap.kontrol_et(isleyici);
     }
     sonuc
+}
+
+/// JSON-lines uygulama olayı kaynaklarını (8.8) baştan sona bir kez işler; kaynak başına ve toplam sayaç yazar.
+/// Okunamayan kaynak ya da eşleme uyarı verir, diğerleri işlenmeye devam eder.
+fn json_kaynaklarini_tara(ayarlar: &Ayarlar, isleyici: &mut Isleyici) {
+    if ayarlar.kaynaklar.json.is_empty() {
+        return;
+    }
+    let mut toplam = json_kaynak::JsonSayac::default();
+    for j in &ayarlar.kaynaklar.json {
+        let esleme = match json_kaynak::Esleme::yukle(Path::new(j.esleme.trim())) {
+            Ok(e) => e,
+            Err(h) => {
+                eprintln!("Uyarı: {h}; kaynak atlandı");
+                continue;
+            }
+        };
+        let yol = Path::new(j.dosya.trim());
+        match json_kaynak::dosyayi_tara(yol, &esleme, isleyici) {
+            Ok(s) => {
+                println!(
+                    "JSON kaynağı {} ({}): {} olay, {} eşlenmeyen, {} bozuk satır",
+                    yol.display(),
+                    esleme.uygulama,
+                    s.olay,
+                    s.eslenmeyen,
+                    s.bozuk
+                );
+                toplam.olay += s.olay;
+                toplam.eslenmeyen += s.eslenmeyen;
+                toplam.bozuk += s.bozuk;
+            }
+            Err(h) => eprintln!("Uyarı: JSON kaynağı {} okunamadı: {h}", yol.display()),
+        }
+    }
+    println!(
+        "JSON kaynakları toplam: {} olay, {} eşlenmeyen, {} bozuk satır",
+        toplam.olay, toplam.eslenmeyen, toplam.bozuk
+    );
 }
 
 /// Dosyayı baştan sona bir kez okur, sonunda en çok 401/403 alan IP'leri yazdırır.
