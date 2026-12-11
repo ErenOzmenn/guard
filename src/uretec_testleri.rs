@@ -176,3 +176,55 @@ fn zincir_bolumu_tek_ip_uc_asama_sirali_ve_varsayilanda_yok() {
         }
     }
 }
+
+// --- Faz 8.11: JSON uygulama senaryoları ---
+
+#[test]
+fn json_senaryosu_tekrarlanabilir_ve_erisim_logundan_bagimsiz() {
+    let a = uret_json(&kucuk(7));
+    assert_eq!(a, uret_json(&kucuk(7)));
+    assert_ne!(a, uret_json(&kucuk(8)));
+    // Erişim logu JSON üretiminden etkilenmez (ayrı rastgele akış): önce/sonra aynı.
+    let (once, _) = hepsi(&kucuk(7));
+    let _ = uret_json(&kucuk(7));
+    assert_eq!(once, hepsi(&kucuk(7)).0);
+}
+
+#[test]
+fn json_senaryosu_demo_eslemesiyle_okunur_ve_etiketleri_tutarli() {
+    use crate::json_kaynak::{Ceviri, Esleme};
+    use crate::olay_kaydi::Konum;
+    let esleme = Esleme::metinden(include_str!("../kaynaklar/portfoy-demo.json")).unwrap();
+    let satirlar = uret_json(&kucuk(42));
+    let mut onceki = None;
+    let mut bolumler = std::collections::BTreeMap::<u32, (u32, u32)>::new();
+    let mut notlar = std::collections::BTreeSet::new();
+    for (i, s) in satirlar.iter().enumerate() {
+        let Ok(Ceviri::Olay(k)) = esleme.cevir(&s.metin, &Konum::satir(i as u64 + 1)) else {
+            panic!("eşlenemedi: {}", s.metin);
+        };
+        assert!(onceki.is_none_or(|o| o <= k.zaman), "zaman sırası bozuk");
+        onceki = Some(k.zaman);
+        assert_eq!(k.kullanici.as_deref(), Some(s.etiket.hesap.as_str()));
+        if s.etiket.bolum > 0 {
+            assert_eq!(s.etiket.tur, HESAP_GIRIS_TURU);
+            let b = bolumler.entry(s.etiket.bolum).or_default();
+            if k.eylem == "authn_login_fail" {
+                b.0 += 1;
+            } else {
+                b.1 += 1;
+            }
+        }
+        notlar.insert(s.etiket.not);
+    }
+    assert!(!bolumler.is_empty());
+    for (bolum, (hata, basari)) in &bolumler {
+        assert!(
+            (6..=15).contains(hata) && *basari == 1,
+            "bölüm {bolum}: {hata} hata, {basari} başarı"
+        );
+    }
+    for not in ["zor:unutkan", "zor:nat", "zor:yanlis_sifre"] {
+        assert!(notlar.contains(not), "{not} senaryosu yok: {notlar:?}");
+    }
+}

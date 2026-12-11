@@ -168,6 +168,14 @@ pub(crate) fn dedektor_listesi(a: &Ayarlar) -> Vec<KuruluDedektor> {
     if a.oturum.aktif {
         ekle(anahtar(&a.oturum), Box::new(OturumDedektoru::new(a.oturum.clone())));
     }
+    if a.hesap_giris.aktif {
+        ekle(
+            anahtar(&a.hesap_giris),
+            Box::new(crate::detectors::hesap_giris::HesapGirisDedektoru::new(
+                a.hesap_giris.clone(),
+            )),
+        );
+    }
     if a.id_tarama.aktif {
         ekle(
             anahtar(&a.id_tarama),
@@ -463,6 +471,7 @@ fn tur_tablosu(tur: &str) -> (Seviye, Option<&'static str>) {
         "oturum_ele_gecirme" => (Seviye::Yuksek, Some("T1550.004")),
         "id_tarama" => (Seviye::Yuksek, None),
         "hesap_riski" => (Seviye::Yuksek, Some("T1078")),
+        "hesap_giris" => (Seviye::Yuksek, Some("T1110")),
         "tls_sertifika" => (Seviye::Orta, None),
         _ => (Seviye::Orta, None),
     }

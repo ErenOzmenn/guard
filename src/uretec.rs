@@ -602,3 +602,166 @@ impl Rastgele {
         &liste[i.min(liste.len() - 1)]
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Uygulama güvenlik logu senaryoları (Faz 8.11)
+//
+// Erişim logundan BAĞIMSIZ bir JSON-lines güvenlik logu (demo sitenin biçimi: ts, event, user, ip; guard bunu
+// kaynaklar/portfoy-demo.json eşlemesiyle okur). Kendi rastgele akışı var: erişim logu ve onun etiketleri bu
+// bölüm eklenmeden önceki çıktıyla bayt bayt aynı kalır.
+//
+// - normal: gün boyu başarılı girişler; bir kısmı 1-2 yanlış şifreden sonra ("zor:yanlis_sifre").
+// - zor:unutkan: 3-4 yanlış şifre, ardından başarılı giriş (varsayılan eşik 5'in altı).
+// - zor:nat: tek ofis IP'sinden 8-15 FARKLI hesap 1-2 yanlış şifreden sonra giriyor (IP başına çok hata,
+//   hesap başına az: hesap tabanlı kural alarm vermemeli).
+// - hesap_giris: hedef hesaba 6-15 başarısız giriş (tek IP ya da dağıtık), ardından başarılı giriş.
+
+/// JSON senaryosundaki saldırı türü (guard'ın alarm türüyle aynı).
+pub const HESAP_GIRIS_TURU: &str = "hesap_giris";
+/// Saldırıların hedeflediği hesaplar (normal kullanıcılardan ayrı adlar).
+const HEDEF_HESAPLAR: [&str; 5] = ["admin", "root", "destek", "muhasebe", "yonetici"];
+const OFIS_IP: &str = "198.51.100.200";
+
+/// JSON satırının etiketi.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonEtiket {
+    /// "normal" ya da `HESAP_GIRIS_TURU`.
+    pub tur: &'static str,
+    /// Saldırı bölümü (1'den); normal satırda 0.
+    pub bolum: u32,
+    pub hesap: String,
+    pub not: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonSatir {
+    pub metin: String,
+    pub etiket: JsonEtiket,
+}
+
+struct GirisOlayi {
+    ms: u64,
+    hesap: String,
+    ip: String,
+    basarili: bool,
+    etiket: JsonEtiket,
+}
+
+/// Güvenlik logunu üretir (zaman sıralı). Süre ve bölüm sayısı erişim loguyla aynı ayarlardan türer.
+pub fn uret_json(ayar: &UretecAyari) -> Vec<JsonSatir> {
+    let mut r = Rastgele::new(ayar.tohum ^ 0x4A53_4F4E_0811_0811);
+    let hiz = if ayar.ortalama_hiz.is_finite() && ayar.ortalama_hiz > 0.0 {
+        ayar.ortalama_hiz
+    } else {
+        2.0
+    };
+    let sure_ms = ((ayar.satir as f64 / hiz * 1000.0) as u64).max(3_600_000);
+    let kullanicilar: Vec<(String, String)> = (1..=150u32)
+        .map(|i| {
+            let ip = if i % 2 == 0 {
+                format!("192.0.2.{}", i % 200 + 1)
+            } else {
+                format!("198.51.100.{}", i % 180 + 1)
+            };
+            (format!("k{i:03}"), ip)
+        })
+        .collect();
+    let normal = |hesap: &str, not: &'static str| JsonEtiket {
+        tur: "normal",
+        bolum: 0,
+        hesap: hesap.to_string(),
+        not,
+    };
+    let mut olaylar: Vec<GirisOlayi> = Vec::new();
+    let mut ekle = |ms: u64, hesap: &str, ip: &str, basarili: bool, etiket: JsonEtiket| {
+        olaylar.push(GirisOlayi {
+            ms,
+            hesap: hesap.to_string(),
+            ip: ip.to_string(),
+            basarili,
+            etiket,
+        })
+    };
+
+    // Normal girişler: saatte ortalama 25.
+    let giris_sayisi = (sure_ms / 3_600_000).max(1) * 25;
+    for _ in 0..giris_sayisi {
+        let (hesap, ip) = r.sec(&kullanicilar).clone();
+        let mut ms = r.aralik(0, sure_ms);
+        let (hata, not) = if r.olasilik(0.02) {
+            (r.aralik(3, 4), "zor:unutkan")
+        } else if r.olasilik(0.06) {
+            (r.aralik(1, 2), "zor:yanlis_sifre")
+        } else {
+            (0, "")
+        };
+        for _ in 0..hata {
+            ekle(ms, &hesap, &ip, false, normal(&hesap, not));
+            ms += r.aralik(5_000, 60_000);
+        }
+        ekle(ms, &hesap, &ip, true, normal(&hesap, not));
+    }
+
+    let adet = ((ayar.satir as f64 / 100_000.0) * ayar.yogunluk).round().max(1.0) as u32;
+    // NAT: tek IP, çok hesap, hesap başına 1-2 hata.
+    for _ in 0..adet {
+        let mut ms = r.aralik(0, sure_ms);
+        let kisi = r.aralik(8, 15) as usize;
+        let bas = r.aralik(0, (kullanicilar.len() - kisi) as u64) as usize;
+        for (hesap, _) in &kullanicilar[bas..bas + kisi] {
+            for _ in 0..r.aralik(1, 2) {
+                ekle(ms, hesap, OFIS_IP, false, normal(hesap, "zor:nat"));
+                ms += r.aralik(2_000, 20_000);
+            }
+            ekle(ms, hesap, OFIS_IP, true, normal(hesap, "zor:nat"));
+            ms += r.aralik(2_000, 20_000);
+        }
+    }
+    // Saldırı bölümleri.
+    for bolum in 1..=adet {
+        let hedef = *r.sec(&HEDEF_HESAPLAR);
+        let dagitik = r.olasilik(0.5);
+        let saldirgan = format!("203.0.113.{}", bolum % 250 + 1);
+        let etiket = JsonEtiket {
+            tur: HESAP_GIRIS_TURU,
+            bolum,
+            hesap: hedef.to_string(),
+            not: if dagitik { "dagitik" } else { "" },
+        };
+        let mut ms = r.aralik(0, sure_ms);
+        for k in 0..r.aralik(6, 15) {
+            let ip = if dagitik {
+                format!("203.0.113.{}", (bolum as u64 * 7 + k * 13) % 250 + 1)
+            } else {
+                saldirgan.clone()
+            };
+            ekle(ms, hedef, &ip, false, etiket.clone());
+            ms += r.aralik(5_000, 40_000);
+        }
+        ekle(ms, hedef, &saldirgan, true, etiket);
+    }
+
+    olaylar.sort_by_key(|o| o.ms);
+    olaylar
+        .into_iter()
+        .map(|o| {
+            let zaman = ayar.baslangic + TimeDelta::milliseconds(o.ms as i64);
+            let olay = if o.basarili {
+                "authn_login_success"
+            } else {
+                "authn_login_fail"
+            };
+            let metin = serde_json::json!({
+                "ts": zaman.format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
+                "event": olay,
+                "user": o.hesap,
+                "ip": o.ip,
+            })
+            .to_string();
+            JsonSatir {
+                metin,
+                etiket: o.etiket,
+            }
+        })
+        .collect()
+}

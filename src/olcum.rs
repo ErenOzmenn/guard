@@ -937,6 +937,96 @@ pub fn degerlendir(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kayna
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------
+// JSON uygulama senaryoları (Faz 8.11): hesap tabanlı giriş kuralının bölüm bazında ölçümü.
+
+/// `--degerlendir-json` sonucu.
+#[derive(Debug, Default, PartialEq)]
+pub struct JsonDegerlendirme {
+    pub satir: usize,
+    pub eslenmeyen: usize,
+    /// Etiketlerdeki saldırı bölümü sayısı ve alarmla yakalananlar.
+    pub bolum: u32,
+    pub yakalanan: u32,
+    pub alarm: usize,
+    /// Normal satırda tetiklenen alarmlar, etiket notuna göre ("" = not yok).
+    pub yanlis: BTreeMap<String, usize>,
+}
+
+/// Satırlar demo sitenin eşlemesiyle (kaynaklar/portfoy-demo.json) çevrilir ve yalnızca hesap tabanlı giriş
+/// kuralından geçirilir. Alarmı tetikleyen satırın etiketi bölümü belirler.
+pub fn degerlendir_json_hesapla(
+    satirlar: &[String],
+    etiketler: &[EtiketSatiri],
+    ayar: &crate::ayarlar::HesapGirisAyarlari,
+) -> Result<JsonDegerlendirme, String> {
+    use crate::json_kaynak::{Ceviri, Esleme};
+    use crate::olay::OlayDedektoru;
+    if satirlar.len() != etiketler.len() {
+        return Err(format!("{} satır ama {} etiket", satirlar.len(), etiketler.len()));
+    }
+    let esleme = Esleme::metinden(include_str!("../kaynaklar/portfoy-demo.json"))?;
+    let mut dedektor = crate::detectors::hesap_giris::HesapGirisDedektoru::new(ayar.clone());
+    let bolumler: BTreeSet<u32> = etiketler.iter().filter(|e| e.bolum > 0).map(|e| e.bolum).collect();
+    let mut yakalanan = BTreeSet::new();
+    let mut d = JsonDegerlendirme {
+        satir: satirlar.len(),
+        bolum: bolumler.len() as u32,
+        ..Default::default()
+    };
+    for (i, (satir, etiket)) in satirlar.iter().zip(etiketler).enumerate() {
+        let kayit = match esleme.cevir(satir, &crate::olay_kaydi::Konum::satir(i as u64 + 1)) {
+            Ok(Ceviri::Olay(k)) => k,
+            Ok(Ceviri::Eslenmeyen) | Err(_) => {
+                d.eslenmeyen += 1;
+                continue;
+            }
+        };
+        if dedektor.isle_kayit(&kayit).is_some() {
+            d.alarm += 1;
+            if etiket.bolum > 0 {
+                yakalanan.insert(etiket.bolum);
+            } else {
+                *d.yanlis.entry(etiket.not.clone()).or_default() += 1;
+            }
+        }
+    }
+    d.yakalanan = yakalanan.len() as u32;
+    Ok(d)
+}
+
+/// `--degerlendir-json JSONL CSV`: `loggen --json-cikti` ile üretilen güvenlik logunda hesap tabanlı giriş
+/// kuralının bölüm bazında ölçümü (Markdown).
+pub fn degerlendir_json(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_kaynagi: &str) -> Result<(), String> {
+    let satirlar = satirlari_oku(log).map_err(|h| format!("{}: {h}", log.display()))?;
+    let metin = fs::read_to_string(etiket_yolu).map_err(|h| format!("{}: {h}", etiket_yolu.display()))?;
+    let etiketler = etiketleri_oku(&metin)?;
+    let a = &ayarlar.hesap_giris;
+    let d = degerlendir_json_hesapla(&satirlar, &etiketler, a)?;
+    println!("## JSON uygulama senaryosu: {}", log.display());
+    println!();
+    println!("- Satır: {} (eşlenmeyen {})", d.satir, d.eslenmeyen);
+    println!(
+        "- Ayarlar: {ayar_kaynagi}; hesap_giris eşik {}, pencere {} dk",
+        a.esik, a.pencere_dk
+    );
+    println!();
+    println!("| Kural | Alarm | Bölüm | Yakalanan | Recall | YP | YP (zor:unutkan) | YP (zor:nat) |");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
+    let yp: usize = d.yanlis.values().sum();
+    let not = |n: &str| d.yanlis.get(n).copied().unwrap_or(0);
+    println!(
+        "| hesap_giris | {} | {} | {} | {} | {yp} | {} | {} |",
+        d.alarm,
+        d.bolum,
+        d.yakalanan,
+        oran(u64::from(d.yakalanan), u64::from(d.bolum)),
+        not("zor:unutkan"),
+        not("zor:nat"),
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -1247,5 +1337,46 @@ mod testler {
         let d = degerlendir_hesapla(&satirlar, &etiketler, &Ayarlar::default()).unwrap();
         assert!(d.sigma.is_empty());
         let _ = std::fs::remove_dir_all(&dizin);
+    }
+
+    /// 8.11: üretecin JSON senaryosunda hesap tabanlı kural her bölümü yakalar; unutkan ve NAT senaryoları
+    /// yanlış pozitif vermez. Eşik bölümlerin en büyüğünün üstüne çıkınca hiçbiri yakalanmaz (ölçüm gerçek).
+    #[test]
+    fn json_senaryosu_hesap_giris_olcumu() {
+        let ayar = crate::uretec::UretecAyari {
+            satir: 200_000,
+            tohum: 11,
+            ..Default::default()
+        };
+        let uretilen = crate::uretec::uret_json(&ayar);
+        let satirlar: Vec<String> = uretilen.iter().map(|s| s.metin.clone()).collect();
+        let mut csv = String::from("satir,etiket,tur,bolum,hesap,not\n");
+        for (i, s) in uretilen.iter().enumerate() {
+            let e = &s.etiket;
+            let etiket = if e.bolum > 0 { "saldiri" } else { "normal" };
+            csv.push_str(&format!(
+                "{},{etiket},{},{},{},{}\n",
+                i + 1,
+                e.tur,
+                e.bolum,
+                e.hesap,
+                e.not
+            ));
+        }
+        let etiketler = etiketleri_oku(&csv).unwrap();
+        let varsayilan = crate::ayarlar::HesapGirisAyarlari::default();
+        let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
+        assert_eq!(d.satir, satirlar.len());
+        assert_eq!(d.eslenmeyen, 0);
+        assert_eq!(d.bolum, 10, "200 000 satır, yoğunluk 5");
+        assert_eq!(d.yakalanan, d.bolum, "{d:?}");
+        assert!(d.yanlis.is_empty(), "{d:?}");
+        let yuksek = crate::ayarlar::HesapGirisAyarlari { esik: 16, ..varsayilan };
+        let d = degerlendir_json_hesapla(&satirlar, &etiketler, &yuksek).unwrap();
+        assert_eq!((d.yakalanan, d.alarm), (0, 0));
+        assert!(
+            degerlendir_json_hesapla(&satirlar[1..], &etiketler, &yuksek).is_err(),
+            "satır/etiket sayısı"
+        );
     }
 }

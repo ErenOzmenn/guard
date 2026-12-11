@@ -307,3 +307,80 @@ fn kaynak_kodda_ikinci_uygulamaya_ozel_kod_yok() {
     );
     assert!(bulunan.is_empty(), "uygulamaya özel iz: {bulunan:?}");
 }
+
+/// 8.11 kabul 2, 7, 8 uçtan uca (iki JSON kaynağı, gerçek eşleme dosyaları, tek seferlik tarama):
+/// - ornek-uygulama/root: 5 başarısız (dağıtık IP) + başarılı → TAM BİR alarm;
+/// - portfoy-demo/admin 5 başarısız + ornek-uygulama/admin 4 başarısız + başarılı → alarm YOK (hesap uygulamaya bağlı);
+/// - aynı IP'den 5 farklı hesap başarısız + biri başarılı → alarm YOK (NAT).
+#[test]
+fn hesap_tabanli_giris_tespiti_uctan_uca() {
+    let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let d = dizin("hesap-giris");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    std::fs::copy(kok.join("kaynaklar/ornek-uygulama.json"), d.join("ornek.json")).unwrap();
+    std::fs::copy(kok.join("kaynaklar/portfoy-demo.json"), d.join("demo.json")).unwrap();
+    let bas = chrono::Utc::now() - chrono::TimeDelta::minutes(5);
+    let ms = |s: i64| (bas + chrono::TimeDelta::seconds(s)).timestamp_millis();
+    let ornek_satir = |s: i64, eylem: &str, ad: &str, ip: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"@timestamp": ms(s), "action": eylem, "actor": {"name": ad},
+                "client": {"address": ip}, "host": {"name": "ornek-uygulama"}})
+        )
+    };
+    let mut demo = String::new();
+    for i in 0..5 {
+        let ts = (bas + chrono::TimeDelta::seconds(i)).to_rfc3339();
+        demo.push_str(&format!(
+            "{}\n",
+            serde_json::json!({"ts": ts, "event": "authn_login_fail", "user": "admin", "ip": "203.0.113.40"})
+        ));
+    }
+    let mut ornek = String::new();
+    let ipler = [
+        "203.0.113.10",
+        "198.51.100.11",
+        "192.0.2.12",
+        "203.0.113.13",
+        "198.51.100.14",
+    ];
+    for (i, ip) in ipler.iter().enumerate() {
+        ornek.push_str(&ornek_satir(10 + i as i64, "user.login.failure", "root", ip));
+    }
+    ornek.push_str(&ornek_satir(20, "user.login.success", "root", "203.0.113.99"));
+    for i in 0..4 {
+        ornek.push_str(&ornek_satir(30 + i, "user.login.failure", "admin", "203.0.113.40"));
+    }
+    ornek.push_str(&ornek_satir(40, "user.login.success", "admin", "203.0.113.40"));
+    for (i, ad) in ["u1", "u2", "u3", "u4", "u5"].iter().enumerate() {
+        ornek.push_str(&ornek_satir(50 + i as i64, "user.login.failure", ad, "203.0.113.50"));
+    }
+    ornek.push_str(&ornek_satir(60, "user.login.success", "u1", "203.0.113.50"));
+    std::fs::write(d.join("demo.jsonl"), demo).unwrap();
+    std::fs::write(d.join("ornek.jsonl"), ornek).unwrap();
+    let ayar = serde_json::json!({"kaynaklar": {"log_yolu": "web.log", "json": [
+        {"dosya": "demo.jsonl", "esleme": "demo.json"},
+        {"dosya": "ornek.jsonl", "esleme": "ornek.json"}]}});
+    std::fs::write(d.join("test.json"), ayar.to_string()).unwrap();
+
+    let c = calistir(&d, &["--ayarlar", "test.json", "--db", "test.db"]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let db = rusqlite::Connection::open(d.join("test.db")).unwrap();
+    let mut s = db
+        .prepare("SELECT ip, aciklama FROM alarmlar WHERE tur = 'hesap_giris'")
+        .unwrap();
+    let alarmlar: Vec<(String, String)> = s
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(alarmlar.len(), 1, "{alarmlar:?}");
+    assert_eq!(alarmlar[0].0, "203.0.113.99");
+    assert!(
+        alarmlar[0].1.starts_with("ornek-uygulama/root: 5 başarısız"),
+        "{alarmlar:?}"
+    );
+    drop(s);
+    drop(db);
+    std::fs::remove_dir_all(d).unwrap();
+}

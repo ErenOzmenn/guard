@@ -963,3 +963,21 @@ Testler: `ikinci_uygulama_yalnizca_eslemeyle_baglanir` gerçek eşleme dosyalar�
 `kaynak_kodda_ikinci_uygulamaya_ozel_kod_yok` src/ altında uygulama adı ve alan adlarını arıyor. Rust kodu
 değişmediği için testler ilk koşuda yeşil geçti; bu kabulün kendisi. Ayırt edicilik mutasyonla doğrulandı:
 eşlemede `actor.name` bozulunca test kırmızı.
+
+### 2026-12-11 — 8.11 Hesap tabanlı giriş tespiti
+Yeni dedektör `detectors/hesap_giris.rs` (tür `hesap_giris`, yüksek, T1110). Anahtar (uygulama, kullanıcı).
+Başarısız girişler penceresiyle tutuluyor. Başarılı giriş, penceredeki başarısızlar eşiğe ulaştıysa tek alarm
+veriyor ve seriyi sıfırlıyor. Dayanak: başarısızlar, tetikleyen olarak başarılı giriş. Ayar `hesap_giris`
+(aktif, esik 5 [2-100], pencere_dk 15 [1-1440]). Bellek sınırları: hesap başına 100 başarısız, 50 000 hesap.
+Kararlar:
+- Aynı giriş iki kaynaktan gelebilir (demo site: site DB + JSON log). Başarılı giriş yalnızca KENDİ kaynağındaki
+  başarısızlarla değerlendiriliyor; aksi halde 3 gerçek hata 6 sayılırdı. Test `baska_kaynagin_kopyasi_cift_sayilmaz`.
+- Yalnızca ortak olay kaydıyla çalışıyor (`isle_kayit`). Kimliksiz yolda (`isle_olay`, `--acikla`) sessiz.
+- NAT: korelasyonun (5.3, IP'ye göre zincir) `asama` tablosuna `hesap_giris` EKLENMEDİ. Eklenseydi aynı ofis
+  IP'sindeki iki hesabın alarmı tek zincirde birleşirdi. "Ortak IP ipucu" gösterimi vaka ekranının işi (8C);
+  burada kural düzeyinde aynı IP'den farklı hesapların birleşmediği sınanıyor.
+Testler: 8 birim (eşik, eşik altı, başka hesap, başka uygulama, pencere dışı/içi, NAT, çift kaynak, bellek sınırı);
+uçtan uca `hesap_tabanli_giris_tespiti_uctan_uca` (iki JSON kaynağı, kabul 2/7/8: tam bir alarm).
+Üreteç: `uret_json` ayrı rastgele akışla JSON güvenlik logu üretiyor; `loggen --json-cikti`, ölçüm
+`--degerlendir-json`. 5 tohum sonuçları olcumler.md'de (recall 1.0/1.0/1.0/1.0/0.98, YP 0). Üreteç ve ölçüm
+testleri uygulamayla aynı adımda yazıldı. Ölçüm testi önce boş gövdeyle kırmızı görüldü.

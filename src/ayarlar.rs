@@ -50,6 +50,7 @@ pub struct Ayarlar {
     pub populasyon: PopulasyonAyarlari,
     pub beyaz_liste: BeyazListeAyarlari,
     pub oturum: OturumAyarlari,
+    pub hesap_giris: HesapGirisAyarlari,
     pub id_tarama: IdTaramaAyarlari,
     pub tls: TlsAyarlari,
     pub capa: CapaAyarlari,
@@ -157,6 +158,26 @@ impl Default for PopulasyonAyarlari {
 }
 
 /// Oturum ele geçirme dedektörü (log satırında oturum özeti alanı gerekir; bkz. parser).
+/// Hesap tabanlı giriş tespiti (8.11): aynı uygulamada aynı hesapta, pencere içinde en az `esik` başarısız
+/// girişten sonra başarılı giriş.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HesapGirisAyarlari {
+    pub aktif: bool,
+    pub esik: usize,
+    pub pencere_dk: i64,
+}
+
+impl Default for HesapGirisAyarlari {
+    fn default() -> Self {
+        HesapGirisAyarlari {
+            aktif: true,
+            esik: 5,
+            pencere_dk: 15,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OturumAyarlari {
@@ -554,6 +575,17 @@ impl Ayarlar {
         }
         if !(1..=86_400).contains(&b.pencere_sn) {
             h.push("Brute force penceresi 1-86400 sn olmalı.".to_string());
+        }
+
+        let hg = &self.hesap_giris;
+        let maks_hg = crate::detectors::hesap_giris::MAKS_BASARISIZ;
+        if !(2..=maks_hg).contains(&hg.esik) {
+            h.push(format!(
+                "Hesap giriş eşiği 2-{maks_hg} olmalı (hesap başına en çok {maks_hg} başarısız giriş tutulur)."
+            ));
+        }
+        if !(1..=1440).contains(&hg.pencere_dk) {
+            h.push("Hesap giriş penceresi 1-1440 dk olmalı.".to_string());
         }
 
         let t = &self.tarama;

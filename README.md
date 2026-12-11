@@ -78,6 +78,7 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 | `oturum_ele_gecirme` | Aynı oturum farklı makine + tarayıcıdan; çıkıştan sonra yeniden kullanım |
 | `id_tarama` | Kısa sürede çok sayıda farklı ve ardışık ID (IDOR) |
 | `hesap_riski` | Hatalı girişler → yeni IP'den giriş → şifre değişikliği → olağan dışı büyük işlem |
+| `hesap_giris` | Aynı uygulamada aynı hesapta, pencere içinde ≥ N başarısız girişten sonra başarılı giriş (T1110; hesap = uygulama + kullanıcı, JSON uygulama loglarından) |
 | `tls_sertifika` | Sertifika süresi dolmuş/doluyor, ad uyuşmuyor |
 | `sigma` | Kullanıcının Sigma kuralları (web sunucusu alt kümesi; varsayılan kapalı) |
 

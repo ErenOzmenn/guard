@@ -12,6 +12,8 @@
 //!   --turler     saldırı türleri: virgüllü liste, "varsayilan" (6 tür) ya da "hepsi" (+ spray, stuffing)
 //!                "zincir" (Faz 5.3, çok aşamalı tek IP) yalnızca adıyla seçilir, "hepsi"ye dahil değil
 //!   --dagitik-yogunluk  spray/stuffing için 100 000 satırda bölüm sayısı (varsayılan 1)
+//!   --json-cikti JSONL  ayrıca uygulama güvenlik logu senaryosu (8.11) yaz; etiketleri JSONL yanında
+//!                      <ad>-etiketler.csv (sütunlar aynı, ip yerine hesap). Erişim logunu değiştirmez.
 //!
 //! etiketler.csv sütunları: satir,etiket,tur,bolum,ip,not
 //!   satir: 1'den başlayan satır numarası; etiket: normal|saldiri; tur: normal ya da saldırı türü;
@@ -30,7 +32,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::process;
 use std::time::Instant;
-use uretec::{uret, UretecAyari, DAGITIK_TURLER, SALDIRI_TURLERI, ZINCIR_TURU};
+use uretec::{uret, uret_json, UretecAyari, DAGITIK_TURLER, SALDIRI_TURLERI, ZINCIR_TURU};
 
 fn main() {
     if let Err(hata) = calistir() {
@@ -43,6 +45,7 @@ fn calistir() -> Result<(), String> {
     let mut ayar = UretecAyari::default();
     let mut cikti = PathBuf::from("uretilen/access.log");
     let mut etiket_yolu: Option<PathBuf> = None;
+    let mut json_cikti: Option<PathBuf> = None;
 
     let mut argumanlar = std::env::args().skip(1);
     while let Some(a) = argumanlar.next() {
@@ -56,6 +59,7 @@ fn calistir() -> Result<(), String> {
             "--etiketler" => etiket_yolu = Some(PathBuf::from(deger()?)),
             "--dagitik-yogunluk" => ayar.dagitik_yogunluk = ondalik(&deger()?, &a)?,
             "--turler" => ayar.turler = turleri_oku(&deger()?)?,
+            "--json-cikti" => json_cikti = Some(PathBuf::from(deger()?)),
             diger => return Err(format!("bilinmeyen seçenek: {diger}")),
         }
     }
@@ -119,6 +123,43 @@ fn calistir() -> Result<(), String> {
     for (tur, bolum, satir) in &ozet.saldirilar {
         println!("{tur:<15} {bolum:>8} {satir:>10}");
     }
+    if let Some(yol) = json_cikti {
+        json_yaz(&ayar, &yol)?;
+    }
+    Ok(())
+}
+
+/// Uygulama güvenlik logu senaryosu ve etiketleri (8.11).
+fn json_yaz(ayar: &UretecAyari, yol: &std::path::Path) -> Result<(), String> {
+    let ad = yol.file_stem().and_then(|s| s.to_str()).unwrap_or("guvenlik");
+    let etiket_yolu = yol.with_file_name(format!("{ad}-etiketler.csv"));
+    let satirlar = uret_json(ayar);
+    let mut log = BufWriter::new(File::create(yol).map_err(|h| format!("{}: {h}", yol.display()))?);
+    let mut csv = BufWriter::new(File::create(&etiket_yolu).map_err(|h| format!("{}: {h}", etiket_yolu.display()))?);
+    let yaz = |log: &mut BufWriter<File>, csv: &mut BufWriter<File>| -> io::Result<u32> {
+        writeln!(csv, "satir,etiket,tur,bolum,hesap,not")?;
+        let mut bolumler = std::collections::BTreeSet::new();
+        for (i, s) in satirlar.iter().enumerate() {
+            let e = &s.etiket;
+            if e.bolum > 0 {
+                bolumler.insert(e.bolum);
+            }
+            writeln!(log, "{}", s.metin)?;
+            let etiket = if e.bolum > 0 { "saldiri" } else { "normal" };
+            writeln!(csv, "{},{etiket},{},{},{},{}", i + 1, e.tur, e.bolum, e.hesap, e.not)?;
+        }
+        log.flush()?;
+        csv.flush()?;
+        Ok(bolumler.len() as u32)
+    };
+    let bolum = yaz(&mut log, &mut csv).map_err(|h| format!("yazılamadı: {h}"))?;
+    println!(
+        "
+JSON güvenlik logu: {} ({} satır, {bolum} hesap_giris bölümü)",
+        yol.display(),
+        satirlar.len()
+    );
+    println!("JSON etiketleri:    {}", etiket_yolu.display());
     Ok(())
 }
 

@@ -316,3 +316,30 @@ Tohum 42 Faz 1 verisi, 1 M satır, release, `--benchmark` (yeni satır "uçtan u
   IP indeksi ~24 µs. Kimliğe zaman öneki eklenince eklemeler indeksin sonuna yapılıyor.
 - Ham depo olay başına ≈ 6 µs ekliyor. 2 GB kota ≈ 5,5 M olay; günde 100 000 istek alan bir site için ≈ 38 MB/gün.
 - Değerlendirme çıktısı (5 tohum) 8.3 sonrasıyla aynı (ham depo değerlendirmede kullanılmıyor).
+
+## Faz 8.11: hesap tabanlı giriş tespiti, JSON uygulama senaryosu (5 tohum, 2026-12-11)
+
+Veri: `loggen --satir 1000000 --tohum <t> --turler hepsi --json-cikti <dizin>\guvenlik.jsonl`. Komut:
+`portfoy-guard --degerlendir-json guvenlik.jsonl guvenlik-etiketler.csv`. Varsayılan ayar: eşik 5, pencere 15 dk.
+Senaryo: ~6 000 satır/tohum. Normal girişlerin %6'sında 1-2, %2'sinde 3-4 yanlış şifre var (`zor:unutkan`).
+50 NAT bölümünde tek ofis IP'sinden 8-15 farklı hesap 1-2 hatadan sonra giriyor (`zor:nat`). 50 saldırı bölümü:
+6-15 başarısız giriş, yarısı dağıtık IP'den, ardından başarılı giriş.
+
+| Tohum | Satır | Alarm | Bölüm | Yakalanan | Recall | YP | YP (unutkan) | YP (NAT) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 42 | 5 930 | 50 | 50 | 50 | 1.000 | 0 | 0 | 0 |
+| 7 | 5 953 | 50 | 50 | 50 | 1.000 | 0 | 0 | 0 |
+| 2026 | 5 966 | 50 | 50 | 50 | 1.000 | 0 | 0 | 0 |
+| 11 | 6 045 | 50 | 50 | 50 | 1.000 | 0 | 0 | 0 |
+| 99 | 5 995 | 49 | 50 | 49 | 0.980 | 0 | 0 | 0 |
+
+- Tohum 99'daki kaçırma: iki bağımsız bölüm (32 ve 37) aynı hesaba (`muhasebe`) iki dakika arayla çakıştı.
+  Bölüm 37'nin başarılı girişi seriyi tüketip tek alarm verdi. Bölüm 32'nin başarılı girişinde eşik kadar
+  başarısız kalmadı. Kural tasarım gereği hesap başına seri başına bir alarm veriyor; hesap o pencerede bir kez
+  ele geçirilmiş sayılıyor. Üreteç sonuç görüldükten sonra 1.000 çıksın diye değiştirilmedi.
+- Bu senaryo kolay: saldırılar eşiğin üstünde (6+), normal hatalar altında (≤ 4). Recall'ün 1'e yakın çıkması
+  beklenir. Ölçümün asıl işi, NAT ve unutkan kullanıcıda yanlış pozitif olmadığını göstermek; 5 tohumda 0.
+  Eşik 16'ya çıkınca hiçbir bölüm yakalanmıyor (birim test `json_senaryosu_hesap_giris_olcumu`). Ölçüm kurala
+  bağlı ve gerçek.
+- Erişim logu ve etiketleri `--json-cikti` ile üretilince de Faz 1 verisiyle (`uretilen\f1-<t>`) bayt bayt aynı
+  (5 tohumda dosya özeti karşılaştırıldı). `--degerlendir` çıktısı 8.10 ikilisiyle 5 tohumda satır satır aynı.

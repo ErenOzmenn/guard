@@ -18,6 +18,7 @@
 //   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
+//   --degerlendir-json JSONL CSV  loggen --json-cikti senaryosunda hesap tabanlı giriş kuralının ölçümü (8.11).
 //   --tekrar-oynat LOG        Eski logu dedektörlerden geçir; Telegram'a ve denetim kaydına YAZMAZ.
 //   --ozet DOSYA              --tekrar-oynat sonucunu JSON olarak da yaz.
 //   --acikla SATIR|DOSYA:N    Bir log satırının neden alarm verdiğini/vermediğini açıkla.
@@ -46,6 +47,8 @@ pub enum Komut {
     Benchmark(PathBuf),
     /// (log, etiketler.csv)
     Degerlendir(PathBuf, PathBuf),
+    /// (JSON güvenlik logu, etiketler.csv): `--degerlendir-json` (8.11).
+    DegerlendirJson(PathBuf, PathBuf),
     TekrarOynat {
         log: PathBuf,
         ozet: Option<PathBuf>,
@@ -73,6 +76,7 @@ impl Komut {
             Komut::SifreSifirla => "--panel-sifresi-sifirla",
             Komut::Benchmark(_) => "--benchmark",
             Komut::Degerlendir(..) => "--degerlendir",
+            Komut::DegerlendirJson(..) => "--degerlendir-json",
             Komut::TekrarOynat { .. } => "--tekrar-oynat",
             Komut::Acikla(_) => "--acikla",
             Komut::HesapAcikla(_) => "--hesap-acikla",
@@ -89,6 +93,7 @@ impl Komut {
             self,
             Komut::Benchmark(_)
                 | Komut::Degerlendir(..)
+                | Komut::DegerlendirJson(..)
                 | Komut::TekrarOynat { .. }
                 | Komut::Acikla(_)
                 | Komut::HesapAcikla(_)
@@ -106,6 +111,7 @@ impl Komut {
             Komut::SifreSifirla
             | Komut::Benchmark(_)
             | Komut::Degerlendir(..)
+            | Komut::DegerlendirJson(..)
             | Komut::TekrarOynat { .. }
             | Komut::Acikla(_)
             | Komut::TlsDenetle(_)
@@ -162,6 +168,11 @@ impl Argumanlar {
                     let log = PathBuf::from(d("--degerlendir")?);
                     let etiketler = PathBuf::from(d("--degerlendir")?);
                     komutlar.push(Komut::Degerlendir(log, etiketler));
+                }
+                "--degerlendir-json" => {
+                    let log = PathBuf::from(d("--degerlendir-json")?);
+                    let etiketler = PathBuf::from(d("--degerlendir-json")?);
+                    komutlar.push(Komut::DegerlendirJson(log, etiketler));
                 }
                 "--tekrar-oynat" => komutlar.push(Komut::TekrarOynat {
                     log: PathBuf::from(d("--tekrar-oynat")?),

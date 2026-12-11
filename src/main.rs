@@ -145,6 +145,7 @@ async fn cevrimdisi(komut: &Komut, arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
     let sonuc = match komut {
         Komut::Benchmark(log) => olcum::benchmark(log, ayarlar, &kaynak),
         Komut::Degerlendir(log, etiketler) => olcum::degerlendir(log, etiketler, ayarlar, &kaynak),
+        Komut::DegerlendirJson(log, etiketler) => olcum::degerlendir_json(log, etiketler, ayarlar, &kaynak),
         Komut::TekrarOynat { log, ozet } => tekrar::calistir(log, ozet.as_deref(), ayarlar, &kaynak),
         Komut::Acikla(hedef) => acikla::calistir(hedef, ayarlar),
         Komut::HesapAcikla(kullanici) => acikla::hesap_calistir(kullanici, ayarlar),
