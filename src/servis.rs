@@ -80,6 +80,10 @@ impl Kaynak for SiteDbKaynagi {
             Ok(olaylar) => {
                 let zaman = Local::now().format("%H:%M:%S");
                 CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("izleniyor (son kontrol {zaman})"));
+                self.durum.saglik.erisim_tamam("site_db");
+                for _ in &olaylar {
+                    self.durum.saglik.olay("site_db");
+                }
                 Ok(olaylar
                     .into_iter()
                     .map(|o| KaynakOlayi {
@@ -91,6 +95,8 @@ impl Kaynak for SiteDbKaynagi {
             // Site o an veritabanını kilitlemiş olabilir: bir sonraki turda yeniden denenir.
             Err(hata) => {
                 CalismaDurumu::yaz(&self.durum.site_db_durumu, format!("hata: {hata}"));
+                // Sağlık kaydına yalnızca tür (içerik yok): SQLite hata metni yol ya da sorgu içerebilir.
+                self.durum.saglik.hata("site_db", "okuma hatası");
                 Err(format!("site veritabanı okunamadı: {hata}"))
             }
         }
@@ -113,12 +119,19 @@ fn log_takibini_baslat(
     CalismaDurumu::yaz(&durum.log_durumu, "izleniyor");
     let durum = durum.clone();
     let gorev = tokio::spawn(async move {
-        takip::takip_et(&yol, baslangic, &durum.uzun_satir, |satir: String, konum: Konum| {
-            let g = gonderici.clone();
-            async move {
-                let _ = g.send((satir, konum)).await;
-            }
-        })
+        let saglik = Some((durum.saglik.clone(), String::from(crate::isleyici::KAYNAK_ERISIM_LOGU)));
+        takip::takip_et_saglikli(
+            &yol,
+            baslangic,
+            &durum.uzun_satir,
+            saglik,
+            |satir: String, konum: Konum| {
+                let g = gonderici.clone();
+                async move {
+                    let _ = g.send((satir, konum)).await;
+                }
+            },
+        )
         .await
     });
     (gorev, alici)
@@ -162,20 +175,44 @@ pub fn json_takibini_baslat(
         let sira = eslemeler.len();
         let yol = PathBuf::from(j.dosya.trim());
         let bas = baslangic(&esleme.kaynak_adi());
+        let sessizlik = (j.sessizlik_dk > 0).then(|| chrono::TimeDelta::minutes(j.sessizlik_dk as i64));
+        durum.saglik.kaydet(&esleme.kaynak_adi(), sessizlik);
+        let saglik = Some((durum.saglik.clone(), esleme.kaynak_adi()));
         println!("JSON kaynağı takip ediliyor: {} ({})", yol.display(), esleme.uygulama);
         eslemeler.push((yol.clone(), esleme));
         let g = gonderici.clone();
         let durum = durum.clone();
         gorevler.push(tokio::spawn(async move {
-            let sonuc = takip::takip_et(&yol, bas, &durum.uzun_satir, |satir: String, konum: Konum| {
-                let g = g.clone();
-                async move {
-                    let _ = g.send((sira, satir, konum)).await;
+            // Takip yalnızca açılışta dosya açılamazsa biter: kaynak "okunamıyor" olur ve 5 sn'de bir yeniden
+            // denenir (dosya sonradan gelebilir, 8.13). Diğer uygulamaların kaynakları etkilenmez.
+            let mut uyarildi = false;
+            loop {
+                let sonuc = takip::takip_et_saglikli(
+                    &yol,
+                    bas.clone(),
+                    &durum.uzun_satir,
+                    saglik.clone(),
+                    |satir: String, konum: Konum| {
+                        let g = g.clone();
+                        async move {
+                            let _ = g.send((sira, satir, konum)).await;
+                        }
+                    },
+                )
+                .await;
+                let Err(h) = sonuc else { break };
+                if !uyarildi {
+                    eprintln!(
+                        "Uyarı: JSON kaynağı {} açılamıyor ({:?}); yeniden denenecek",
+                        yol.display(),
+                        h.kind()
+                    );
+                    uyarildi = true;
                 }
-            })
-            .await;
-            if let Err(h) = sonuc {
-                eprintln!("Uyarı: JSON kaynağı {} takibi durdu: {h}", yol.display());
+                if let Some((s, ad)) = &saglik {
+                    s.hata(ad, &format!("{:?}", h.kind()));
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }));
     }
@@ -226,6 +263,12 @@ pub async fn calistir(
             .map_or(takip::Baslangic::Son, takip::Baslangic::Devam)
     };
     let log_baslangic = baslangic(crate::isleyici::KAYNAK_ERISIM_LOGU);
+    let log_sessizlik = |a: &Ayarlar| {
+        (a.kaynaklar.log_sessizlik_dk > 0).then(|| chrono::TimeDelta::minutes(a.kaynaklar.log_sessizlik_dk as i64))
+    };
+    durum
+        .saglik
+        .kaydet(crate::isleyici::KAYNAK_ERISIM_LOGU, log_sessizlik(&ayarlar));
     if let takip::Baslangic::Devam(k) = &log_baslangic {
         println!("Erişim logu kayıtlı konumdan devam ediyor ({k})");
     }
@@ -246,6 +289,7 @@ pub async fn calistir(
     let mut ayar_kanali_acik = true;
     // Ham olay deposu tamponu: dolunca zaten yazılır; sakin trafikte de en geç 2 sn'de bir (8.4).
     let mut ham_zamanlayici = tokio::time::interval(Duration::from_secs(2));
+    let mut saglik_zamanlayici = tokio::time::interval(Duration::from_secs(30));
 
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -256,7 +300,15 @@ pub async fn calistir(
             j = json.alici.recv(), if json_acik => match j {
                 Some((sira, satir, konum)) => {
                     if let (Some((yol, esleme)), Some(sayac)) = (json.eslemeler.get(sira), json.sayaclar.get_mut(sira)) {
+                        let (olay, bozuk) = (sayac.olay, sayac.bozuk);
                         json_kaynak::satir_isle(esleme, &satir, &konum, isleyici, sayac, yol);
+                        let ad = esleme.kaynak_adi();
+                        if sayac.olay > olay {
+                            durum.saglik.olay(&ad);
+                        }
+                        if sayac.bozuk > bozuk {
+                            durum.saglik.ayristirma_hatasi(&ad);
+                        }
                     }
                 }
                 None => json_acik = false,
@@ -264,7 +316,12 @@ pub async fn calistir(
             // Yeni log satırı. `if log_acik`: takip durduysa bu dal beklenmez.
             satir = alici.recv(), if log_acik => match satir {
                 Some((satir, konum)) => {
-                    isleyici.satir_isle_konumlu(&satir, &konum);
+                    let ad = crate::isleyici::KAYNAK_ERISIM_LOGU;
+                    match isleyici.satir_isle_konumlu(&satir, &konum) {
+                        Some(_) => durum.saglik.olay(ad),
+                        None if !satir.is_empty() => durum.saglik.ayristirma_hatasi(ad),
+                        None => {}
+                    }
                 }
                 // Gönderen taraf kapandı: log görevi bitti, yani bir hata oluştu.
                 None => {
@@ -275,6 +332,7 @@ pub async fn calistir(
                         Err(hata) => hata.to_string(),
                     };
                     eprintln!("Uyarı: log takibi durdu: {neden}");
+                    durum.saglik.hata(crate::isleyici::KAYNAK_ERISIM_LOGU, "takip durdu");
                     CalismaDurumu::yaz(&durum.log_durumu, format!("hata: {neden}"));
                     if !panelli {
                         return Err(io::Error::other(neden));
@@ -284,6 +342,13 @@ pub async fn calistir(
 
             // Site veritabanı kontrol zamanı. `if hesap.is_some()`: kapalıysa beklenmez.
             _ = ham_zamanlayici.tick() => isleyici.ham_bosalt(),
+            // Kaynak sağlığı (8.13): yeni açılan uyarılar alarm olarak.
+            _ = saglik_zamanlayici.tick() => {
+                for alarm in durum.saglik.denetle(chrono::Local::now().fixed_offset()) {
+                    eprintln!("Uyarı: {}", alarm.aciklama);
+                    isleyici.harici_alarm(alarm);
+                }
+            }
             _ = zamanlayici.tick(), if hesap.is_some() => {
                 if let Some(h) = hesap.as_mut() {
                     h.kontrol_et(isleyici);
@@ -315,6 +380,7 @@ pub async fn calistir(
                 if yeni.kaynaklar.site_db_kontrol_sn != ayarlar.kaynaklar.site_db_kontrol_sn {
                     zamanlayici = tokio::time::interval(Duration::from_secs(yeni.kaynaklar.site_db_kontrol_sn));
                 }
+                durum.saglik.kaydet(crate::isleyici::KAYNAK_ERISIM_LOGU, log_sessizlik(&yeni));
                 ayarlar = yeni;
                 println!("Ayarlar güncellendi ve uygulandı.");
             }
@@ -391,10 +457,12 @@ mod testler {
             crate::ayarlar::JsonKaynakAyari {
                 dosya: d.join("yok.jsonl").to_string_lossy().into_owned(),
                 esleme: d.join("kotu.json").to_string_lossy().into_owned(),
+                sessizlik_dk: 0,
             },
             crate::ayarlar::JsonKaynakAyari {
                 dosya: log.to_string_lossy().into_owned(),
                 esleme: esleme.to_string_lossy().into_owned(),
+                sessizlik_dk: 0,
             },
         ];
         let mut t = json_takibini_baslat(

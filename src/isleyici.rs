@@ -55,6 +55,8 @@ pub struct CalismaDurumu {
     pub telegram_durumu: Mutex<String>,
     /// Beyaz liste kuralı -> dedektörlere gönderilmeyen satır/alarm sayısı (görünürlük kaybolmasın).
     pub beyaz_liste: Mutex<BTreeMap<String, u64>>,
+    /// Kaynak sağlığı (8.13): kaynak başına son olay, son okuma, son hata, olay/sn, ayrıştırma hatası.
+    pub saglik: Arc<crate::kaynak_sagligi::KaynakSagligi>,
 }
 
 impl CalismaDurumu {
@@ -462,6 +464,13 @@ impl Isleyici {
         }
     }
 
+    /// Dedektör dışından gelen alarm (kaynak sağlığı, 8.13): zenginleştirilip kanallara gönderilir.
+    pub fn harici_alarm(&mut self, mut alarm: Alarm) {
+        zenginlestir(&mut alarm, None);
+        self.durum.alarm_say(alarm.tur);
+        kanallara_gonder(&mut self.kanallar, &alarm);
+    }
+
     /// Kaynağın son işlenen satırının konumunu not eder (yalnızca dosya konumu; ham depo bağlıysa). Konum,
     /// tampon boşaltılınca o satıra kadarki olaylarla aynı işlemde kalıcı olur (8.12, D9). Alarmlar o anda zaten
     /// yazılmıştır: `isle_ortak` kanallara eşzamanlı gönderir, boşaltma ondan sonra gelir.
@@ -608,6 +617,7 @@ fn tur_tablosu(tur: &str) -> (Seviye, Option<&'static str>) {
         "hesap_riski" => (Seviye::Yuksek, Some("T1078")),
         "hesap_giris" => (Seviye::Yuksek, Some("T1110")),
         "tls_sertifika" => (Seviye::Orta, None),
+        "kaynak_sagligi" => (Seviye::Orta, None),
         _ => (Seviye::Orta, None),
     }
 }
@@ -1020,5 +1030,23 @@ mod testler {
         assert!(u.contains("dakikayla kuruldu"), "{u}");
         drop(i);
         let _ = std::fs::remove_dir_all(&dizin);
+    }
+
+    /// 8.13: kaynak sağlığı alarmı kanallara `kaynak_sagligi` türü, orta seviye ve kendi kuralıyla gider.
+    #[test]
+    fn kaynak_sagligi_alarmi_kanallara_gider() {
+        let toplayici = crate::alert::AlarmToplayici::default();
+        let mut i = Isleyici::new(&Ayarlar::default(), vec![Box::new(toplayici.clone())]);
+        let s = crate::kaynak_sagligi::KaynakSagligi::default();
+        s.hata("json:app", "NotFound");
+        for a in s.denetle(Local::now().fixed_offset()) {
+            i.harici_alarm(a);
+        }
+        let a = toplayici.bosalt();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].tur, "kaynak_sagligi");
+        assert_eq!(a[0].ek.seviye, Some(Seviye::Orta));
+        assert_eq!(a[0].ek.kural.as_deref(), Some("guard:kaynak_sagligi:okunamiyor"));
+        assert_eq!(i.durum.alarm_sayilari.lock().unwrap().get("kaynak_sagligi"), Some(&1));
     }
 }

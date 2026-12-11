@@ -267,6 +267,7 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "beyaz_liste": c.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default(),
         "ozet_24s": ozet,
         "yeni_alarm": depo.yeni_alarm_sayisi().unwrap_or(0),
+        "kaynak_sagligi": c.saglik.ozet(Local::now().fixed_offset()),
         "kaynaklar": {
             "log_yolu": ayarlar.kaynaklar.log_yolu,
             "log_durumu": CalismaDurumu::oku(&c.log_durumu),

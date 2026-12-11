@@ -382,6 +382,8 @@ pub struct KaynakAyarlari {
     pub uygulama: String,
     /// JSON-lines uygulama olayı kaynakları (8.8): her biri log dosyası + eşleme dosyası.
     pub json: Vec<JsonKaynakAyari>,
+    /// Erişim logunda bu kadar dakika olay gelmezse "beklenen sürede olay yok" uyarısı (8.13); 0: denetlenmez.
+    pub log_sessizlik_dk: u64,
 }
 
 /// Bir JSON-lines kaynağı (8.8). Değişiklik yeniden başlatınca geçerli olur.
@@ -392,7 +394,13 @@ pub struct JsonKaynakAyari {
     pub dosya: String,
     /// Eşleme dosyası (src/json_kaynak.rs başındaki biçim).
     pub esleme: String,
+    /// Bu kadar dakika olay gelmezse "beklenen sürede olay yok" uyarısı (8.13); 0: denetlenmez.
+    #[serde(default)]
+    pub sessizlik_dk: u64,
 }
+
+/// Kaynak sessizlik eşiğinin üst sınırı (dakika, 1 hafta).
+pub const MAKS_SESSIZLIK_DK: u64 = 7 * 24 * 60;
 
 /// Aynı anda izlenebilecek en çok JSON kaynağı.
 pub const MAKS_JSON_KAYNAK: usize = 20;
@@ -405,6 +413,7 @@ impl Default for KaynakAyarlari {
             site_db_kontrol_sn: 5,
             uygulama: String::from("site"),
             json: Vec::new(),
+            log_sessizlik_dk: 0,
         }
     }
 }
@@ -553,6 +562,11 @@ impl Ayarlar {
         // Uygulama adı olay kimliğine ve hesap varlığına girer: kısa, boşluksuz, küçük harf.
         if !crate::json_kaynak::uygulama_adi_gecerli(&k.uygulama) {
             h.push("Uygulama adı 1-64 karakter olmalı (küçük harf, rakam, - _ .).".to_string());
+        }
+        if k.log_sessizlik_dk > MAKS_SESSIZLIK_DK || k.json.iter().any(|j| j.sessizlik_dk > MAKS_SESSIZLIK_DK) {
+            h.push(format!(
+                "Sessizlik eşiği en çok {MAKS_SESSIZLIK_DK} dk (1 hafta) olabilir; 0 kapalı."
+            ));
         }
         if k.json.len() > MAKS_JSON_KAYNAK {
             h.push(format!("En çok {MAKS_JSON_KAYNAK} JSON kaynağı tanımlanabilir."));
@@ -847,6 +861,7 @@ mod testler {
         let kaynak = |esleme: &std::path::Path| JsonKaynakAyari {
             dosya: String::from("a.jsonl"),
             esleme: esleme.to_string_lossy().into_owned(),
+            sessizlik_dk: 0,
         };
         let mut a = Ayarlar::default();
         a.kaynaklar.json = vec![kaynak(&iyi)];
@@ -858,6 +873,15 @@ mod testler {
         assert!(a.dogrula().is_err());
         a.kaynaklar.json = vec![kaynak(&iyi); MAKS_JSON_KAYNAK + 1];
         assert!(a.dogrula().is_err());
+        // 8.12: iki kaynak aynı uygulama adını paylaşamaz (kalıcı konum anahtarı).
+        a.kaynaklar.json = vec![kaynak(&iyi), kaynak(&iyi)];
+        assert!(a.dogrula().unwrap_err().iter().any(|h| h.contains("birden çok kez")));
+        // 8.13: sessizlik eşiği sınırlı.
+        a.kaynaklar.json = vec![kaynak(&iyi)];
+        a.kaynaklar.json[0].sessizlik_dk = MAKS_SESSIZLIK_DK + 1;
+        assert!(a.dogrula().unwrap_err().iter().any(|h| h.contains("Sessizlik eşiği")));
+        a.kaynaklar.json[0].sessizlik_dk = 60;
+        assert!(a.dogrula().is_ok());
         // Bilinmeyen alan (yazım hatası) ayar dosyasında reddedilir.
         assert!(serde_json::from_str::<JsonKaynakAyari>(r#"{"dosya":"a","esleme":"b","fazla":1}"#).is_err());
         let _ = std::fs::remove_dir_all(&dizin);

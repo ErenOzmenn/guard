@@ -17,6 +17,7 @@ mod giris;
 mod ham_depo;
 mod isleyici;
 mod json_kaynak;
+mod kaynak_sagligi;
 mod korelasyon;
 mod kurallar;
 mod maske;

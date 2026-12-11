@@ -7,6 +7,7 @@
 // atlanır ve `uzun_satir` sayacı artar; tamamlanmış dev bir satır bile belleğe alınmaz.
 // Geri çağırım bir future döner: alıcı yavaşsa (sınırlı kanal doluysa) okuma bekler (geri basınç), satır düşmez.
 
+use crate::kaynak_sagligi::KaynakSagligi;
 use crate::olay_kaydi::{DosyaParmakIzi, Konum};
 use crate::satir::{SatirOkuyucu, Sonuc, MAKS_SATIR};
 use same_file::Handle;
@@ -57,21 +58,54 @@ fn devam_noktasi(konum: &str, parmak: Option<DosyaParmakIzi>, boyut: u64) -> Opt
 
 /// Yeni veri yokken iki kontrol arasındaki bekleme.
 const BEKLEME: Duration = Duration::from_millis(250);
+/// Boşta bu kadar turda bir erişim kontrolü (dosyayı yeniden açmayı dene; izin kaldırıldı mı, 8.13).
+const ERISIM_KONTROLU_TUR: u32 = 8;
+
+/// Kaynak sağlığı bildirimi: kayıt ve kaynak adı (8.13).
+pub type SaglikBildirimi = Option<(std::sync::Arc<KaynakSagligi>, String)>;
 
 /// `yol`daki dosyayı takip eder, her tam satır için `her_satir`ı çağırır (ve bekler).
 /// `bastan` false ise sadece bundan sonra eklenen satırları okur. Atlanan uzun satırlar `uzun_satir`a sayılır.
 /// Her satırla dosyadaki konumu (parmak izi + satır başı baytı) verilir: kalıcı olay kimliği (8.2).
-/// Normalde hiç bitmez; sadece dosya açılamazsa / okunamazsa `Err` döner.
+/// Normalde hiç bitmez; yalnızca açılışta dosya açılamazsa `Err` döner.
+#[cfg(test)]
 pub async fn takip_et<F, G>(
     yol: &Path,
     baslangic: impl Into<Baslangic>,
     uzun_satir: &AtomicU64,
+    her_satir: F,
+) -> io::Result<()>
+where
+    F: FnMut(String, Konum) -> G,
+    G: std::future::Future<Output = ()>,
+{
+    takip_et_saglikli(yol, baslangic, uzun_satir, None, her_satir).await
+}
+
+/// `takip_et`, kaynak sağlığı bildirimiyle (8.13): erişim kontrolü (dosya var mı, açılabiliyor mu) ve okuma
+/// hataları `saglik`a yazılır. Takip sırasında dosya silinir, izni kaldırılır ya da okuma hatası olursa görev
+/// bitmez: bekler, yeniden açar. Geri gelen dosya aynıysa (parmak izi aynı, boyu yetiyor) kaldığı yerden sürer.
+pub async fn takip_et_saglikli<F, G>(
+    yol: &Path,
+    baslangic: impl Into<Baslangic>,
+    uzun_satir: &AtomicU64,
+    saglik: SaglikBildirimi,
     mut her_satir: F,
 ) -> io::Result<()>
 where
     F: FnMut(String, Konum) -> G,
     G: std::future::Future<Output = ()>,
 {
+    let bildir = |s: Bildirim| {
+        if let Some((k, ad)) = &saglik {
+            match s {
+                Bildirim::Okundu => k.okundu(ad),
+                Bildirim::Erisim => k.erisim_tamam(ad),
+                Bildirim::Hata(tur) => k.hata(ad, &format!("{tur:?}")),
+            }
+        }
+    };
+    let mut bos_tur: u32 = 0;
     let (mut okuyucu, mut kimlik) = ac(yol).await?;
     let mut d = DosyaDurumu {
         parmak: parmak_izi_oku(yol).await,
@@ -99,9 +133,24 @@ where
     };
     let mut satir = SatirOkuyucu::default();
     satir.konumdan_basla(konum);
+    bildir(Bildirim::Erisim);
 
     loop {
-        let veri = okuyucu.fill_buf().await?;
+        // Okuma hatası görevi bitirmez (8.13): bildir, bekle, yeniden aç (aynı dosyaysa kaldığı yerden).
+        if let Err(h) = okuyucu.fill_buf().await {
+            bildir(Bildirim::Hata(h.kind()));
+            sleep(BEKLEME * 4).await;
+            if let Ok((o, k)) = ac(yol).await {
+                (okuyucu, kimlik) = (o, k);
+                konum = yeniden_konumlan(&mut okuyucu, yol, &mut d, konum).await;
+                satir.konumdan_basla(konum);
+            }
+            continue;
+        }
+        let veri = match okuyucu.fill_buf().await {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
 
         if veri.is_empty() {
             // Dosyanın sonundayız: yeni veri gelmesini bekle. Yarım satır (nginx yazarken yakaladık)
@@ -113,9 +162,15 @@ where
             // - create: dosya yeniden adlandırılır (access.log -> access.log.1), yerine yenisi
             //   açılır -> yoldaki dosya artık açık tuttuğumuz dosya değildir.
             // Dosya o an yoksa (rotation tam ortasında) sadece beklemeye devam et.
-            let Ok(yoldaki) = fs::metadata(yol).await else {
-                continue;
+            let yoldaki = match fs::metadata(yol).await {
+                Ok(m) => m,
+                Err(h) => {
+                    // Dosya yok (silindi ya da rotasyonun ortası) ya da erişilemiyor: bildir, beklemeye devam.
+                    bildir(Bildirim::Hata(h.kind()));
+                    continue;
+                }
             };
+            bos_tur = bos_tur.wrapping_add(1);
             // Kopyala-kırp için boyut, yeniden adlandırıp yerine koyma için kimlik (boyutu ne olursa olsun).
             if yoldaki.len() < konum || yer_degisti(yol, kimlik.as_ref()).await {
                 // Yeni dosyaya geçmeden önce eski dosyaya son anda yazılmış satırları oku.
@@ -126,6 +181,7 @@ where
                     }
                     let b = satir.besle(veri);
                     okuyucu.consume(b.tuketilen);
+                    konum += b.tuketilen as u64;
                     // Yol artık yeni dosyayı gösterebilir: parmak izi tembel hesaplanmaz.
                     satir_isle(
                         &mut satir,
@@ -144,11 +200,23 @@ where
                     }
                     Some(crate::satir::Okunan::Uzun) | None => {}
                 }
-                (okuyucu, kimlik) = ac(yol).await?;
-                konum = 0;
-                d.atla_kadar = None;
-                satir.konumdan_basla(0);
-                d.parmak = parmak_izi_oku(yol).await;
+                match ac(yol).await {
+                    Ok((o, k)) => {
+                        (okuyucu, kimlik) = (o, k);
+                        d.atla_kadar = None;
+                        konum = yeniden_konumlan(&mut okuyucu, yol, &mut d, konum).await;
+                        satir.konumdan_basla(konum);
+                        bildir(Bildirim::Erisim);
+                    }
+                    // Yeni dosya açılamıyor (izin): bildir, sonraki turda yeniden denenir.
+                    Err(h) => bildir(Bildirim::Hata(h.kind())),
+                }
+            } else if bos_tur.is_multiple_of(ERISIM_KONTROLU_TUR) {
+                // Erişim kontrolü: açık tanıtıcıdan okumak sürse de dosya yeniden açılabiliyor mu (izin, 8.13).
+                match File::open(yol).await {
+                    Ok(_) => bildir(Bildirim::Erisim),
+                    Err(h) => bildir(Bildirim::Hata(h.kind())),
+                }
             }
             continue;
         }
@@ -156,6 +224,7 @@ where
         let b = satir.besle(veri);
         okuyucu.consume(b.tuketilen);
         konum += b.tuketilen as u64;
+        bildir(Bildirim::Okundu);
         satir_isle(
             &mut satir,
             b.sonuc,
@@ -166,6 +235,27 @@ where
             &mut her_satir,
         )
         .await;
+    }
+}
+
+/// Sağlık bildirimi türü.
+enum Bildirim {
+    Okundu,
+    Erisim,
+    Hata(io::ErrorKind),
+}
+
+/// Yeniden açılan dosyada nereden devam edileceği: aynı dosya geri geldiyse (parmak izi aynı, boyu yetiyor) kaldığı
+/// yer (`konum`), değilse (yeni dosya, kırpılmış) baş. Parmak izi ve okuyucu konumu güncellenir.
+async fn yeniden_konumlan(okuyucu: &mut BufReader<File>, yol: &Path, d: &mut DosyaDurumu, konum: u64) -> u64 {
+    let yeni = parmak_izi_oku(yol).await;
+    let boy = fs::metadata(yol).await.map(|m| m.len()).unwrap_or(0);
+    let ayni = yeni.is_some() && yeni == d.parmak && boy >= konum;
+    d.parmak = yeni;
+    if ayni && okuyucu.seek(SeekFrom::Start(konum)).await.is_ok() {
+        konum
+    } else {
+        0
     }
 }
 
@@ -467,5 +557,101 @@ mod testler {
             .collect();
         assert_eq!(bas, ["yeni bir", "yeni iki"]);
         let _ = fs::remove_file(&yol).await;
+    }
+
+    /// 8.13 kabulü: takip sırasında dosya silinince kaynak "okunamıyor" olur; aynı içerikle geri gelince
+    /// okuma kaldığı yerden sürer (eski satırlar ikinci kez verilmez) ve uyarı kapanır.
+    #[tokio::test]
+    async fn silinip_geri_gelen_dosya_kaldigi_yerden() {
+        use crate::kaynak_sagligi::KaynakSagligi;
+        let yol = gecici_dosya("silinen");
+        fs::write(&yol, "bir\niki\n").await.unwrap();
+        let saglik = std::sync::Arc::new(KaynakSagligi::default());
+        let mut satirlar = Vec::new();
+        let uzun = AtomicU64::new(0);
+        let gozlem = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let takip = takip_et_saglikli(
+            &yol,
+            Baslangic::Bastan,
+            &uzun,
+            Some((saglik.clone(), String::from("log"))),
+            |s: String, _k| {
+                satirlar.push(s);
+                async {}
+            },
+        );
+        let yazici = {
+            let (yol, saglik, gozlem) = (yol.clone(), saglik.clone(), gozlem.clone());
+            async move {
+                sleep(Duration::from_millis(600)).await;
+                fs::remove_file(&yol).await.unwrap();
+                sleep(Duration::from_millis(1200)).await;
+                let durum = |s: &KaynakSagligi| s.ozet(chrono::Local::now().fixed_offset())[0].durum;
+                gozlem.lock().unwrap().push(durum(&saglik));
+                fs::write(&yol, "bir\niki\nuc\n").await.unwrap();
+                sleep(Duration::from_millis(3000)).await;
+                gozlem.lock().unwrap().push(durum(&saglik));
+            }
+        };
+        let _ = timeout(Duration::from_millis(5500), async { tokio::join!(takip, yazici) }).await;
+        assert_eq!(*gozlem.lock().unwrap(), ["okunamıyor", "sağlıklı"]);
+        assert_eq!(
+            satirlar,
+            ["bir", "iki", "uc"],
+            "kaldığı yerden: eski satırlar tekrar verilmez"
+        );
+        let _ = fs::remove_file(&yol).await;
+    }
+
+    /// 8.13 kabulü (Unix: izin bitleri): okuma izni kaldırılınca "okunamıyor" (açık tanıtıcıdan okuma
+    /// sürer), izin geri verilince uyarı kapanır.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn izni_kaldirilan_dosya() {
+        use crate::kaynak_sagligi::KaynakSagligi;
+        use std::os::unix::fs::PermissionsExt;
+        let yol = gecici_dosya("izin");
+        fs::write(&yol, "bir\n").await.unwrap();
+        let saglik = std::sync::Arc::new(KaynakSagligi::default());
+        let mut satirlar = Vec::new();
+        let uzun = AtomicU64::new(0);
+        let gozlem = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let takip = takip_et_saglikli(
+            &yol,
+            Baslangic::Bastan,
+            &uzun,
+            Some((saglik.clone(), String::from("log"))),
+            |s: String, _k| {
+                satirlar.push(s);
+                async {}
+            },
+        );
+        let yazici = {
+            let (yol, saglik, gozlem) = (yol.clone(), saglik.clone(), gozlem.clone());
+            async move {
+                sleep(Duration::from_millis(300)).await;
+                std::fs::set_permissions(&yol, std::fs::Permissions::from_mode(0o000)).unwrap();
+                sleep(Duration::from_millis(2500)).await;
+                let durum = |s: &KaynakSagligi| s.ozet(chrono::Local::now().fixed_offset())[0].durum;
+                gozlem.lock().unwrap().push(durum(&saglik));
+                std::fs::set_permissions(&yol, std::fs::Permissions::from_mode(0o644)).unwrap();
+                ekle(&yol, b"iki\n").await;
+                sleep(Duration::from_millis(2500)).await;
+                gozlem.lock().unwrap().push(durum(&saglik));
+            }
+        };
+        let _ = timeout(Duration::from_millis(6000), async { tokio::join!(takip, yazici) }).await;
+        // root izin bitlerini aşar: o ortamda ilk gözlem "sağlıklı" olur, test anlamsız.
+        if kok_kullanici() {
+            return;
+        }
+        assert_eq!(*gozlem.lock().unwrap(), ["okunamıyor", "sağlıklı"]);
+        assert_eq!(satirlar, ["bir", "iki"]);
+        let _ = fs::remove_file(&yol).await;
+    }
+
+    #[cfg(unix)]
+    fn kok_kullanici() -> bool {
+        std::env::var("USER").is_ok_and(|u| u == "root")
     }
 }

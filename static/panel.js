@@ -127,11 +127,41 @@ async function durumuYenile() {
   kaynakYaz("#kay-tg-durum", null,
     d.kaynaklar.telegram_durumu + (d.telegram_dusen ? ` · kuyruk taştı: ${d.telegram_dusen} mesaj atıldı` : ""), "");
 
+  saglikYaz(d.kaynak_sagligi || []);
+
   // Beyaz liste: hangi kural kaç satırı dedektörlerden geçirmeden atladı (görünürlük).
   const beyaz = Object.entries(d.beyaz_liste || {});
   const toplam = beyaz.reduce((t, [, n]) => t + n, 0);
   $("#beyaz-durum").textContent = beyaz.length ? `${toplam} satır atlandı` : "eşleşme yok";
   $("#beyaz-ayrinti").textContent = beyaz.map(([kural, n]) => `${kural}: ${n}`).join(" · ");
+}
+
+/** Kaynak sağlığı tablosu (8.13). Bütün değerler textContent ile (kaynak adı ayardan gelir). */
+function saglikYaz(kaynaklar) {
+  const govde = $("#saglik-satirlari");
+  govde.replaceChildren();
+  if (!kaynaklar.length) {
+    const tr = ogeYap("tr");
+    const td = ogeYap("td", "bos", "Henüz kaynak yok.");
+    td.colSpan = 6;
+    tr.append(td);
+    govde.append(tr);
+    return;
+  }
+  const sinif = { "sağlıklı": "iyi", "sessiz": "uyari", "okunamıyor": "kotu" };
+  for (const k of kaynaklar) {
+    const tr = ogeYap("tr");
+    const hata = k.son_hata ? `${k.son_hata} (${k.son_hata_zamani})` : "–";
+    tr.append(
+      ogeYap("td", "", k.ad),
+      ogeYap("td", "durum " + (sinif[k.durum] || "kapali"), k.durum),
+      ogeYap("td", "", k.son_olay || "henüz yok"),
+      ogeYap("td", "", (k.olay_sn * 60).toFixed(1)),
+      ogeYap("td", "", k.ayristirma_hatasi),
+      ogeYap("td", "", hata),
+    );
+    govde.append(tr);
+  }
 }
 
 function kaynakYaz(durumSecici, yolSecici, durum, yol) {
