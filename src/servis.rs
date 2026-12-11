@@ -105,7 +105,7 @@ pub const LOG_KUYRUK_SINIRI: usize = 10_000;
 /// İşleyici yetişemezse kanal dolar ve okuma bekler (geri basınç): satır düşmez, veri zaten diskte.
 fn log_takibini_baslat(
     yol: &str,
-    bastan: bool,
+    baslangic: takip::Baslangic,
     durum: &Arc<CalismaDurumu>,
 ) -> (LogGorevi, mpsc::Receiver<(String, Konum)>) {
     let (gonderici, alici) = mpsc::channel::<(String, Konum)>(LOG_KUYRUK_SINIRI);
@@ -113,7 +113,7 @@ fn log_takibini_baslat(
     CalismaDurumu::yaz(&durum.log_durumu, "izleniyor");
     let durum = durum.clone();
     let gorev = tokio::spawn(async move {
-        takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String, konum: Konum| {
+        takip::takip_et(&yol, baslangic, &durum.uzun_satir, |satir: String, konum: Konum| {
             let g = gonderici.clone();
             async move {
                 let _ = g.send((satir, konum)).await;
@@ -142,7 +142,12 @@ impl Drop for JsonTakibi {
 
 /// Her JSON kaynağını ayrı görevde takip eder; satırlar tek bir SINIRLI kanalda (geri basınç, satır düşmez).
 /// Eşlemesi geçersiz ya da dosyası açılamayan kaynak uyarıyla atlanır; diğerleri çalışır.
-pub fn json_takibini_baslat(ayarlar: &Ayarlar, bastan: bool, durum: &Arc<CalismaDurumu>) -> JsonTakibi {
+/// `baslangic`: kaynak adına (`json:<uygulama>`) göre nereden okunacağı (8.12: kayıtlı konumdan devam).
+pub fn json_takibini_baslat(
+    ayarlar: &Ayarlar,
+    baslangic: impl Fn(&str) -> takip::Baslangic,
+    durum: &Arc<CalismaDurumu>,
+) -> JsonTakibi {
     let (gonderici, alici) = mpsc::channel::<(usize, String, Konum)>(LOG_KUYRUK_SINIRI);
     let mut eslemeler = Vec::new();
     let mut gorevler = Vec::new();
@@ -156,12 +161,13 @@ pub fn json_takibini_baslat(ayarlar: &Ayarlar, bastan: bool, durum: &Arc<Calisma
         };
         let sira = eslemeler.len();
         let yol = PathBuf::from(j.dosya.trim());
+        let bas = baslangic(&esleme.kaynak_adi());
         println!("JSON kaynağı takip ediliyor: {} ({})", yol.display(), esleme.uygulama);
         eslemeler.push((yol.clone(), esleme));
         let g = gonderici.clone();
         let durum = durum.clone();
         gorevler.push(tokio::spawn(async move {
-            let sonuc = takip::takip_et(&yol, bastan, &durum.uzun_satir, |satir: String, konum: Konum| {
+            let sonuc = takip::takip_et(&yol, bas, &durum.uzun_satir, |satir: String, konum: Konum| {
                 let g = g.clone();
                 async move {
                     let _ = g.send((sira, satir, konum)).await;
@@ -193,10 +199,40 @@ pub async fn calistir(
 ) -> io::Result<()> {
     let durum = isleyici.durum.clone();
 
+    // 8.12 (D9): dedektör durumu ham depodaki son pencereden kurulur, kaynaklar kayıtlı konumdan devam eder.
+    // `--bastan`: her şey baştan işlenir (ham depo ve alarmlar kimlikle tekilleşir), öğrenmeye gerek yok.
+    if !bastan {
+        let simdi = chrono::Local::now().fixed_offset();
+        let pencere = crate::isleyici::ogrenme_penceresi(&ayarlar);
+        let ozet = isleyici.depodan_ogren(simdi, pencere);
+        if let Some(o) = &ozet {
+            println!(
+                "Dedektör durumu ham depodan kuruldu: {} olay (son {} dk; {} site DB/TLS olayı atlandı)",
+                o.olay,
+                pencere.num_minutes(),
+                o.atlanan
+            );
+        }
+        if let Some(uyari) = crate::isleyici::durum_kurma_uyarisi(ozet.as_ref(), simdi, pencere) {
+            eprintln!("Uyarı: {uyari}");
+        }
+    }
+    let baslangic = |kaynak: &str| -> takip::Baslangic {
+        if bastan {
+            return takip::Baslangic::Bastan;
+        }
+        isleyici
+            .kayitli_konum(kaynak)
+            .map_or(takip::Baslangic::Son, takip::Baslangic::Devam)
+    };
+    let log_baslangic = baslangic(crate::isleyici::KAYNAK_ERISIM_LOGU);
+    if let takip::Baslangic::Devam(k) = &log_baslangic {
+        println!("Erişim logu kayıtlı konumdan devam ediyor ({k})");
+    }
     println!("Takip ediliyor: {} (durdurmak için Ctrl+C)", ayarlar.kaynaklar.log_yolu);
-    let (mut log_gorevi, mut alici) = log_takibini_baslat(&ayarlar.kaynaklar.log_yolu, bastan, &durum);
+    let (mut log_gorevi, mut alici) = log_takibini_baslat(&ayarlar.kaynaklar.log_yolu, log_baslangic, &durum);
     let mut log_acik = true;
-    let mut json = json_takibini_baslat(&ayarlar, bastan, &durum);
+    let mut json = json_takibini_baslat(&ayarlar, baslangic, &durum);
     let mut json_acik = !json.eslemeler.is_empty();
 
     let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici, true);
@@ -269,7 +305,7 @@ pub async fn calistir(
 
                 if yeni.kaynaklar.log_yolu != ayarlar.kaynaklar.log_yolu || !log_acik {
                     log_gorevi.abort();
-                    (log_gorevi, alici) = log_takibini_baslat(&yeni.kaynaklar.log_yolu, false, &durum);
+                    (log_gorevi, alici) = log_takibini_baslat(&yeni.kaynaklar.log_yolu, takip::Baslangic::Son, &durum);
                     log_acik = true;
                     println!("Log takibi: {}", yeni.kaynaklar.log_yolu);
                 }
@@ -304,7 +340,7 @@ mod testler {
         let metin: String = (0..toplam).map(|i| format!("satir {i}\n")).collect();
         tokio::fs::write(&yol, metin).await.unwrap();
         let durum = Arc::new(CalismaDurumu::default());
-        let (gorev, mut alici) = log_takibini_baslat(&yol.to_string_lossy(), true, &durum);
+        let (gorev, mut alici) = log_takibini_baslat(&yol.to_string_lossy(), takip::Baslangic::Bastan, &durum);
 
         tokio::time::sleep(Duration::from_millis(700)).await;
         assert!(alici.len() <= LOG_KUYRUK_SINIRI, "kuyruk {} satıra büyüdü", alici.len());
@@ -361,7 +397,11 @@ mod testler {
                 esleme: esleme.to_string_lossy().into_owned(),
             },
         ];
-        let mut t = json_takibini_baslat(&ayarlar, true, &Arc::new(CalismaDurumu::default()));
+        let mut t = json_takibini_baslat(
+            &ayarlar,
+            |_| takip::Baslangic::Bastan,
+            &Arc::new(CalismaDurumu::default()),
+        );
         assert_eq!(t.eslemeler.len(), 1, "geçersiz eşlemeli kaynak atlanmalı");
         let parmak = crate::olay_kaydi::DosyaParmakIzi::bastan(format!("{}\n", satirlar[0]).as_bytes());
         let mut bayt = 0u64;
@@ -376,5 +416,210 @@ mod testler {
         }
         drop(t);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // --- 8.12: yeniden başlatma tutarlılığı (kabul 6a, 6b, 6c) ---
+    // Servisin açılış sırası (depodan öğren → kayıtlı konumdan devam) gerçek takip, gerçek olay veritabanı ve
+    // gerçek ham depo ile kuruluyor; JSON kaynağı ve hesap tabanlı giriş kuralı (eşik 5) kullanılıyor.
+
+    const ESLEME_812: &str = r#"{"uygulama":"app","zaman":"ts","eylem":"event","kullanici":"user","kaynak_ip":"ip",
+        "degerler":{"fail":"authn_login_fail","ok":"authn_login_success"}}"#;
+
+    struct Ortam812 {
+        dizin: PathBuf,
+        log: PathBuf,
+        ayar: Ayarlar,
+    }
+
+    impl Ortam812 {
+        fn yeni(ad: &str) -> Self {
+            let dizin = std::env::temp_dir().join(format!("pg-812-{ad}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dizin);
+            std::fs::create_dir_all(&dizin).unwrap();
+            let log = dizin.join("app.jsonl");
+            std::fs::write(&log, "").unwrap();
+            Ortam812 {
+                dizin,
+                log,
+                ayar: Ayarlar::default(),
+            }
+        }
+
+        fn ekle(&self, satirlar: &[String]) {
+            use std::io::Write;
+            let mut d = std::fs::OpenOptions::new().append(true).open(&self.log).unwrap();
+            for s in satirlar {
+                writeln!(d, "{s}").unwrap();
+            }
+        }
+
+        fn isleyici(&self, ek: Vec<Box<dyn crate::alert::AlarmKanali>>) -> Isleyici {
+            let mut kanallar: Vec<Box<dyn crate::alert::AlarmKanali>> = vec![Box::new(
+                crate::storage::OlayDeposu::ac(&self.dizin.join("olaylar.db")).unwrap(),
+            )];
+            kanallar.extend(ek);
+            let mut i = Isleyici::new(&self.ayar, kanallar);
+            i.ham_depo_bagla(
+                crate::ham_depo::HamDepo::ac(&self.dizin.join("ham.db")).unwrap(),
+                &self.ayar.ham_depo,
+            );
+            i
+        }
+
+        /// Servisin açılışı ve takibi: öğren, kayıtlı konumdan (ya da baştan) oku, satırları işle.
+        async fn calistir(&self, i: &mut Isleyici, bastan: bool) {
+            let esleme = json_kaynak::Esleme::metinden(ESLEME_812).unwrap();
+            let baslangic = if bastan {
+                takip::Baslangic::Bastan
+            } else {
+                let simdi = chrono::Local::now().fixed_offset();
+                i.depodan_ogren(simdi, crate::isleyici::ogrenme_penceresi(&self.ayar));
+                i.kayitli_konum(&esleme.kaynak_adi())
+                    .map_or(takip::Baslangic::Bastan, takip::Baslangic::Devam)
+            };
+            let mut satirlar = Vec::new();
+            let uzun = std::sync::atomic::AtomicU64::new(0);
+            let takip = takip::takip_et(&self.log, baslangic, &uzun, |s: String, k: Konum| {
+                satirlar.push((s, k));
+                async {}
+            });
+            let _ = tokio::time::timeout(Duration::from_millis(700), takip).await;
+            let mut sayac = json_kaynak::JsonSayac::default();
+            for (s, k) in &satirlar {
+                json_kaynak::satir_isle(&esleme, s, k, i, &mut sayac, &self.log);
+            }
+        }
+
+        /// `hesap_giris` alarmlarının dayanak listeleri.
+        fn alarmlar(&self) -> Vec<Vec<String>> {
+            let db = rusqlite::Connection::open(self.dizin.join("olaylar.db")).unwrap();
+            let mut s = db
+                .prepare("SELECT dayanak FROM alarmlar WHERE tur = 'hesap_giris' ORDER BY id")
+                .unwrap();
+            s.query_map([], |r| r.get::<_, String>(0))
+                .unwrap()
+                .map(|d| serde_json::from_str(&d.unwrap()).unwrap())
+                .collect()
+        }
+    }
+
+    fn giris_812(eylem: &str, kullanici: &str, saniye: i64) -> String {
+        let ts =
+            (chrono::Local::now() - chrono::TimeDelta::minutes(5) + chrono::TimeDelta::seconds(saniye)).to_rfc3339();
+        serde_json::json!({"ts": ts, "event": eylem, "user": kullanici, "ip": "203.0.113.7"}).to_string()
+    }
+
+    fn basarisizlar_812() -> Vec<String> {
+        (0..5).map(|i| giris_812("fail", "admin", i)).collect()
+    }
+
+    /// 6a: aynı kayıtlar yeniden okununca (kayıtlı konumdan devam da, `--bastan` da) ikinci alarm yok.
+    #[tokio::test]
+    async fn yeniden_okumada_ikinci_alarm_yok() {
+        let o = Ortam812::yeni("6a");
+        o.ekle(&basarisizlar_812());
+        o.ekle(&[giris_812("ok", "admin", 10)]);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        assert_eq!(o.alarmlar().len(), 1);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, true).await;
+        drop(i);
+        assert_eq!(o.alarmlar().len(), 1, "yeniden okuma ikinci alarm üretmemeli");
+        let _ = std::fs::remove_dir_all(&o.dizin);
+    }
+
+    /// 6b: başarısızlar kaydedildikten sonra guard yeniden başlar, sonra başarılı giriş gelir: tam bir alarm,
+    /// dayanakta beş başarısız ve başarılı giriş.
+    #[tokio::test]
+    async fn yarim_tespit_yeniden_baslatmadan_sonra_tamamlanir() {
+        let o = Ortam812::yeni("6b");
+        o.ekle(&basarisizlar_812());
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        assert!(o.alarmlar().is_empty());
+        o.ekle(&[giris_812("ok", "admin", 10)]);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        let a = o.alarmlar();
+        assert_eq!(a.len(), 1, "ne iki ne sıfır");
+        assert_eq!(a[0].len(), 6, "tetikleyen + 5 başarısız: {:?}", a[0]);
+        let _ = std::fs::remove_dir_all(&o.dizin);
+    }
+
+    /// 6c (i): süreç alarm yazıldıktan sonra, konum ve ham olaylar kalıcı olmadan kesilir (`mem::forget`:
+    /// tampon boşaltılmaz). Yeniden açılışta toplu iş yeniden işlenir: tam bir alarm, doğru dayanak.
+    #[tokio::test]
+    async fn alarm_sonrasi_konum_oncesi_kesinti() {
+        let o = Ortam812::yeni("6c1");
+        o.ekle(&basarisizlar_812());
+        o.ekle(&[giris_812("ok", "admin", 10)]);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        assert_eq!(o.alarmlar().len(), 1, "alarm eşzamanlı yazılmış olmalı");
+        let once = o.alarmlar();
+        std::mem::forget(i);
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        assert_eq!(o.alarmlar(), once, "tam bir alarm, aynı dayanak");
+        let _ = std::fs::remove_dir_all(&o.dizin);
+    }
+
+    /// Alarm anında ham depoya bakan kanal: tetikleyen satırın konumu o anda kalıcı mı?
+    struct KonumGozcusu {
+        ham: PathBuf,
+        gorulen: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    }
+
+    impl crate::alert::AlarmKanali for KonumGozcusu {
+        fn gonder(&mut self, _alarm: &crate::detectors::Alarm) -> io::Result<()> {
+            let k = crate::ham_depo::HamDepo::salt_okunur_ac(&self.ham)
+                .ok()
+                .and_then(|h| h.konum("json:app").ok().flatten());
+            if let Ok(mut g) = self.gorulen.lock() {
+                g.push(k);
+            }
+            Ok(())
+        }
+        fn ad(&self) -> &'static str {
+            "konum_gozcusu"
+        }
+    }
+
+    /// 6c (ii): "konum yazıldı, alarm yazılmadı" sırası oluşamaz. Tetikleyen satır tamponu dolduran 1000. olay
+    /// (aynı çağrıda boşaltma olur); alarm kanallara ulaştığı anda ham depodaki konum hâlâ tetikleyenden ÖNCE.
+    #[tokio::test]
+    async fn konum_alarmdan_once_kalici_olamaz() {
+        let o = Ortam812::yeni("6c2");
+        let mut satirlar: Vec<String> = (0..994).map(|i| giris_812("ok", &format!("u{i}"), 0)).collect();
+        satirlar.extend(basarisizlar_812());
+        satirlar.push(giris_812("ok", "admin", 10));
+        o.ekle(&satirlar);
+        let gorulen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let gozcu = KonumGozcusu {
+            ham: o.dizin.join("ham.db"),
+            gorulen: gorulen.clone(),
+        };
+        let mut i = o.isleyici(vec![Box::new(gozcu)]);
+        o.calistir(&mut i, false).await;
+        // Tampon tetikleyenle birlikte boşaltıldı: konum şimdi tetikleyen satır.
+        let son = i.kayitli_konum("json:app").expect("konum kalıcı olmalı");
+        drop(i);
+        let g = gorulen.lock().unwrap().clone();
+        assert_eq!(g.len(), 1, "tek alarm");
+        assert_ne!(
+            g[0].as_deref(),
+            Some(son.as_str()),
+            "alarm anında konum tetikleyen satırı göstermemeli"
+        );
+        assert_eq!(o.alarmlar().len(), 1);
+        let _ = std::fs::remove_dir_all(&o.dizin);
     }
 }

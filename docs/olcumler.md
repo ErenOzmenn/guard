@@ -343,3 +343,10 @@ Senaryo: ~6 000 satır/tohum. Normal girişlerin %6'sında 1-2, %2'sinde 3-4 yan
   bağlı ve gerçek.
 - Erişim logu ve etiketleri `--json-cikti` ile üretilince de Faz 1 verisiyle (`uretilen\f1-<t>`) bayt bayt aynı
   (5 tohumda dosya özeti karşılaştırıldı). `--degerlendir` çıktısı 8.10 ikilisiyle 5 tohumda satır satır aynı.
+
+## Faz 8.12: yeniden başlatma (2026-12-11)
+
+- `--benchmark` (tohum 42, 1 M satır, release): uçtan uca + SQLite + ham depo 80 984 satır/sn (8.4'te ~79 k).
+  Not: benchmark satırları `satir:<n>` konumuyla işliyor. Dosya konumu kaydı (satır başına bir harita yazımı)
+  bu ölçümde ÇALIŞMIYOR; maliyeti ölçülmedi.
+- Değerlendirme çıktısı (Faz 1 verisi, 5 tohum) 8.10 ikilisiyle satır satır aynı.

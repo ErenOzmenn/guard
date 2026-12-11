@@ -23,6 +23,22 @@ pub enum Varlik {
     Hesap(String, String),
 }
 
+/// Ham depodan okunan bir olay satırı (durum kurma için `OlayKaydi::depodan` ile geri çevrilir).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepoSatiri {
+    pub kimlik: String,
+    pub zaman: String,
+    pub kaynak: String,
+    pub uygulama: String,
+    pub kategori: String,
+    pub eylem: String,
+    pub sonuc: String,
+    pub kaynak_ip: Option<String>,
+    pub kullanici: Option<String>,
+    pub makine: Option<String>,
+    pub ayrinti: String,
+}
+
 pub struct HamDepo {
     baglanti: Connection,
 }
@@ -102,6 +118,16 @@ impl HamDepo {
                  ayrinti   TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_ham_ms ON olaylar(ms);
+             -- Kaynakların son kalıcı satırının konumu (8.12, D9): olaylarla AYNI işlemde yazılır.
+             CREATE TABLE IF NOT EXISTS kaynak_konumlari (
+                 kaynak TEXT PRIMARY KEY,
+                 konum  TEXT NOT NULL
+             );
+             -- Küçük anahtar-değer tablosu: silinen_son_ms (temizliğin sildiği en yeni olay, durum kurma uyarısı).
+             CREATE TABLE IF NOT EXISTS bilgi (
+                 anahtar TEXT PRIMARY KEY,
+                 deger   INTEGER NOT NULL
+             );
              -- IP ve hesap indeksi YOK (8.4 ölçümü: rastgele sıralı indeksler yazmayı yavaşlatıyor). Bir
              -- varlığın son kayıtları zaman aralığıyla (idx_ham_ms) daraltılarak aranır; kapsamlı arama ayrı aşama.
              ",
@@ -111,7 +137,14 @@ impl HamDepo {
 
     /// Olayları tek işlemle yazar. Aynı kimlik ikinci kez yazılmaz (yeniden işleme idempotent, D9).
     /// Dönüş: yeni yazılan kayıt sayısı.
+    #[cfg(test)]
     pub fn yaz(&mut self, olaylar: &[SaklananOlay]) -> rusqlite::Result<usize> {
+        self.yaz_konumlu(olaylar, &[])
+    }
+
+    /// Olayları ve kaynakların yeni konumlarını (kaynak, `Konum` metni) TEK işlemle yazar (8.12, D9): konum ancak
+    /// o konuma kadarki olaylarla birlikte kalıcı olur. Alarmlar bundan önce `olaylar.db`'ye yazılmış olmalı.
+    pub fn yaz_konumlu(&mut self, olaylar: &[SaklananOlay], konumlar: &[(String, String)]) -> rusqlite::Result<usize> {
         let islem = self.baglanti.transaction()?;
         let mut yeni = 0;
         {
@@ -139,9 +172,79 @@ impl HamDepo {
                     o.ayrinti.to_string()
                 ])?;
             }
+            let mut konum = islem.prepare_cached(
+                "INSERT INTO kaynak_konumlari (kaynak, konum) VALUES (?1, ?2)
+                 ON CONFLICT(kaynak) DO UPDATE SET konum = excluded.konum",
+            )?;
+            for (kaynak, k) in konumlar {
+                konum.execute(params![kaynak, k])?;
+            }
         }
         islem.commit()?;
         Ok(yeni)
+    }
+
+    /// Kaynağın son kalıcı satırının konumu (`Konum` metni; 8.12).
+    pub fn konum(&self, kaynak: &str) -> rusqlite::Result<Option<String>> {
+        self.baglanti
+            .query_row(
+                "SELECT konum FROM kaynak_konumlari WHERE kaynak = ?1",
+                params![kaynak],
+                |s| s.get(0),
+            )
+            .optional()
+    }
+
+    /// Temizliğin (süre ya da kota) sildiği en yeni olayın zamanı (UTC ms). Hiç silinmediyse `None`.
+    pub fn silinen_son_ms(&self) -> rusqlite::Result<Option<i64>> {
+        self.baglanti
+            .query_row("SELECT deger FROM bilgi WHERE anahtar = 'silinen_son_ms'", [], |s| {
+                s.get(0)
+            })
+            .optional()
+    }
+
+    fn silinen_kaydet(&self, ms: Option<i64>) -> rusqlite::Result<()> {
+        if let Some(ms) = ms {
+            self.baglanti.execute(
+                "INSERT INTO bilgi (anahtar, deger) VALUES ('silinen_son_ms', ?1)
+                 ON CONFLICT(anahtar) DO UPDATE SET deger = MAX(deger, excluded.deger)",
+                params![ms],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `bas_ms` (UTC ms) ve sonrasındaki olaylar, zaman sırasıyla (durum kurma, 8.12). En çok `limit` olay.
+    pub fn pencere_olaylari(
+        &self,
+        bas_ms: i64,
+        limit: usize,
+        mut her: impl FnMut(DepoSatiri),
+    ) -> rusqlite::Result<usize> {
+        let mut s = self.baglanti.prepare(
+            "SELECT kimlik, zaman, kaynak, uygulama, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, ayrinti
+               FROM olaylar WHERE ms >= ?1 ORDER BY ms, id LIMIT ?2",
+        )?;
+        let mut satirlar = s.query(params![bas_ms, i64::try_from(limit).unwrap_or(i64::MAX)])?;
+        let mut adet = 0;
+        while let Some(r) = satirlar.next()? {
+            her(DepoSatiri {
+                kimlik: r.get(0)?,
+                zaman: r.get(1)?,
+                kaynak: r.get(2)?,
+                uygulama: r.get(3)?,
+                kategori: r.get(4)?,
+                eylem: r.get(5)?,
+                sonuc: r.get(6)?,
+                kaynak_ip: r.get(7)?,
+                kullanici: r.get(8)?,
+                makine: r.get(9)?,
+                ayrinti: r.get(10)?,
+            });
+            adet += 1;
+        }
+        Ok(adet)
     }
 
     /// Kimliğiyle bir olay (alarm ayrıntısı, 8.7). Yoksa (süresi dolup silinmiş olabilir) `None`.
@@ -216,6 +319,12 @@ impl HamDepo {
     /// Dönüş: silinen kayıt sayısı.
     pub fn temizle(&mut self, simdi: DateTime<FixedOffset>, saklama_gun: i64, kota_bayt: u64) -> rusqlite::Result<u64> {
         let sinir = simdi.timestamp_millis() - saklama_gun * GUN_MS;
+        let en_yeni: Option<i64> =
+            self.baglanti
+                .query_row("SELECT MAX(ms) FROM olaylar WHERE ms < ?1", params![sinir], |s| {
+                    s.get(0)
+                })?;
+        self.silinen_kaydet(en_yeni)?;
         let mut silinen = self
             .baglanti
             .execute("DELETE FROM olaylar WHERE ms < ?1", params![sinir])? as u64;
@@ -231,6 +340,12 @@ impl HamDepo {
                 .query_row("SELECT COUNT(*) FROM olaylar", [], |s| s.get(0))?;
             let tasma = (kullanilan - kota_bayt) as f64 / kullanilan as f64;
             let adim = ((kayit as f64 * tasma).ceil() as i64).clamp(1, SILME_ADIMI);
+            let en_yeni: Option<i64> = self.baglanti.query_row(
+                "SELECT MAX(ms) FROM (SELECT ms FROM olaylar ORDER BY ms LIMIT ?1)",
+                params![adim],
+                |s| s.get(0),
+            )?;
+            self.silinen_kaydet(en_yeni)?;
             let n = self.baglanti.execute(
                 "DELETE FROM olaylar WHERE id IN (SELECT id FROM olaylar ORDER BY ms LIMIT ?1)",
                 params![adim],
@@ -408,5 +523,109 @@ mod testler {
             varsayilan_yol(Path::new("olaylar.db"), " ozel.db "),
             PathBuf::from("ozel.db")
         );
+    }
+
+    /// 8.12: konum olaylarla aynı işlemde yazılır ve güncellenir; olaylar yeniden yazılınca çoğalmaz.
+    #[test]
+    fn konum_olaylarla_birlikte_yazilir() {
+        let mut d = HamDepo::ac(Path::new(":memory:")).unwrap();
+        assert_eq!(d.konum("erisim_logu").unwrap(), None);
+        let olaylar = [olay(1, z(0), "/a"), olay(2, z(0), "/b")];
+        let k = |s: &str| vec![(String::from("erisim_logu"), s.to_string())];
+        assert_eq!(d.yaz_konumlu(&olaylar, &k("dosya:ab:10")).unwrap(), 2);
+        assert_eq!(d.konum("erisim_logu").unwrap().as_deref(), Some("dosya:ab:10"));
+        assert_eq!(
+            d.yaz_konumlu(&olaylar, &k("dosya:ab:20")).unwrap(),
+            0,
+            "aynı kimlik ikinci kez yazılmaz"
+        );
+        assert_eq!(d.konum("erisim_logu").unwrap().as_deref(), Some("dosya:ab:20"));
+        // Konum yazılamazsa olaylar da yazılmaz (tek işlem): tablo kaldırılınca hata ve olay sayısı aynı.
+        d.baglanti.execute_batch("DROP TABLE kaynak_konumlari").unwrap();
+        assert!(d.yaz_konumlu(&[olay(3, z(0), "/c")], &k("dosya:ab:30")).is_err());
+        assert_eq!(d.durum().unwrap().kayit, 2);
+    }
+
+    /// 8.12: temizlik sildiği en yeni olayın zamanını kaydeder (durum kurma uyarısı); pencere okuması sıralı.
+    #[test]
+    fn silinen_son_zaman_ve_pencere_olaylari() {
+        let mut d = HamDepo::ac(Path::new(":memory:")).unwrap();
+        d.yaz(&[olay(1, z(-40), "/eski"), olay(3, z(0), "/c"), olay(2, z(-1), "/b")])
+            .unwrap();
+        assert_eq!(d.silinen_son_ms().unwrap(), None);
+        d.temizle(z(0), 30, u64::MAX).unwrap();
+        assert_eq!(d.silinen_son_ms().unwrap(), Some(z(-40).timestamp_millis()));
+        let mut yollar = Vec::new();
+        let adet = d
+            .pencere_olaylari(z(-2).timestamp_millis(), 10, |s| {
+                yollar.push(serde_json::from_str::<serde_json::Value>(&s.ayrinti).unwrap()["yol"].to_string())
+            })
+            .unwrap();
+        assert_eq!(adet, 2);
+        assert_eq!(yollar, ["\"/b\"", "\"/c\""]);
+        assert_eq!(d.pencere_olaylari(0, 1, |_| {}).unwrap(), 1, "limit");
+    }
+
+    /// 8.12: erişim logu ve JSON olayı depodan aynı kimlik ve alanlarla geri kurulur; site DB olayı kurulmaz.
+    #[test]
+    fn depodan_geri_kurma() {
+        use crate::olay_kaydi::{JsonGovde, Kategori, OlayGovdesi, OlayKimligi, Sonuc};
+        let l = LogKaydi {
+            ip: String::from("203.0.113.1"),
+            zaman: z(0),
+            metot: String::from("POST"),
+            yol: String::from("/api/login?token=abcdef0123456789abcdef"),
+            durum: 401,
+            user_agent: String::from("curl/8"),
+            oturum: Some(String::from("0123456789abcdef")),
+        };
+        let log = OlayKaydi::logdan(l, "erisim_logu", "site", &Konum::satir(1));
+        let json = OlayKaydi {
+            kimlik: OlayKimligi::hesapla("json:app", &Konum::satir(2), &z(0)),
+            kaynak: String::from("json:app"),
+            uygulama: String::from("app"),
+            zaman: z(0),
+            kategori: Kategori::KimlikDogrulama,
+            eylem: "authn_login_fail",
+            sonuc: Sonuc::Basarisiz,
+            kaynak_ip: Some(String::from("198.51.100.2")),
+            kullanici: Some(String::from("admin")),
+            makine: Some(String::from("m1")),
+            govde: OlayGovdesi::Json(JsonGovde {
+                zaman: z(0),
+                alanlar: [(String::from("kaynak"), String::from("islem"))].into(),
+            }),
+        };
+        let mut site = json.clone();
+        site.kaynak = String::from("site_db");
+        site.kimlik = OlayKimligi::hesapla("site_db", &Konum::db("giris_denemeleri", 1), &z(0));
+        site.govde = OlayGovdesi::Hesap(crate::site_db::HesapOlayi::Giris {
+            kullanici: String::from("admin"),
+            ip: String::from("198.51.100.2"),
+            basarili: false,
+            zaman: z(0),
+        });
+        let mut d = HamDepo::ac(Path::new(":memory:")).unwrap();
+        d.yaz(&[log.saklanacak(&[]), json.saklanacak(&[]), site.saklanacak(&[])])
+            .unwrap();
+        let mut geri = Vec::new();
+        d.pencere_olaylari(0, 10, |s| geri.push(OlayKaydi::depodan(&s)))
+            .unwrap();
+        assert_eq!(geri.len(), 3);
+        let g = geri[0].as_ref().expect("erişim logu kurulmalı");
+        assert_eq!(
+            (g.kimlik, g.eylem, g.sonuc),
+            (log.kimlik, "http_istek", Sonuc::Basarisiz)
+        );
+        let k = g.log().unwrap();
+        assert_eq!((k.ip.as_str(), k.metot.as_str(), k.durum), ("203.0.113.1", "POST", 401));
+        assert!(
+            k.yol.starts_with("/api/login?token=") && !k.yol.contains("abcdef0123"),
+            "maskeli: {}",
+            k.yol
+        );
+        assert_eq!(k.oturum.as_deref(), Some("0123456789abcdef"));
+        assert_eq!(geri[1].as_ref(), Some(&json));
+        assert!(geri[2].is_none(), "site DB olayı kurulmaz");
     }
 }

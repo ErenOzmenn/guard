@@ -283,6 +283,8 @@ pub fn satir_isle(
     sayac: &mut JsonSayac,
     yol: &Path,
 ) {
+    // Konum her satırda ilerler (bozuk ve eşlenmeyen dahil; yeniden başlatmada tekrar okunmasın, 8.12).
+    isleyici.konum_kaydet(&esleme.kaynak_adi(), konum);
     match esleme.cevir(satir, konum) {
         Ok(Ceviri::Olay(k)) => {
             sayac.olay += 1;

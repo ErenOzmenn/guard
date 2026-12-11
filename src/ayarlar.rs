@@ -557,12 +557,21 @@ impl Ayarlar {
         if k.json.len() > MAKS_JSON_KAYNAK {
             h.push(format!("En çok {MAKS_JSON_KAYNAK} JSON kaynağı tanımlanabilir."));
         }
+        let mut uygulamalar = std::collections::BTreeSet::new();
         for j in &k.json {
             if j.dosya.trim().is_empty() || j.dosya.len() > 500 {
                 h.push("JSON kaynağı dosya yolu 1-500 karakter olmalı.".to_string());
             }
-            if let Err(hata) = crate::json_kaynak::Esleme::yukle(std::path::Path::new(j.esleme.trim())) {
-                h.push(hata);
+            match crate::json_kaynak::Esleme::yukle(std::path::Path::new(j.esleme.trim())) {
+                // Uygulama adı kaynağın kimliği (olay kimliği, kalıcı okuma konumu): iki dosya aynı adı paylaşamaz.
+                Ok(e) if !uygulamalar.insert(e.uygulama.clone()) => {
+                    h.push(format!(
+                        "JSON kaynaklarında uygulama adı {:?} birden çok kez kullanılmış.",
+                        e.uygulama
+                    ));
+                }
+                Ok(_) => {}
+                Err(hata) => h.push(hata),
             }
         }
 

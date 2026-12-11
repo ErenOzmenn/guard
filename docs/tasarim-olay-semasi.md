@@ -189,11 +189,21 @@ Kesinti analizi:
   belgelenmiş sınır.
 - Dosya parmak izi değişmişse (rotasyon) kayıtlı konum geçersizdir: yeni dosya baştan okunur, eski dosyanın
   kalanı 7.13'teki mantıkla okunur.
+- Uygulama (8.12): kayıtlı konum son kalıcı satırın **başı** (`dosya:<parmak>:<bayt>`, olay kimliğiyle aynı metin).
+  Devamda okuyucu o bayta konumlanır ve o satır atlanır (zaten işlenmiş); bozuk ve eşlenmeyen satırların konumu
+  da ilerler. Konum yalnızca dosya kaynakları için tutulur (erişim logu, JSON kaynakları; anahtar `erisim_logu`,
+  `json:<uygulama>`; bu yüzden JSON kaynaklarında uygulama adı tekil olmak zorunda). Site DB kaynağı açılışta
+  kendi tarihçesinden öğrenir (değişmedi) ve durum kurmada atlanır; TLS durumsuz.
+- Bilinen sınır: kesinti 1 ile 2 arasında olursa yeniden üretilen alarm olay veritabanında tekilleşir, ama
+  Telegram ve panel kanalına ikinci kez gidebilir (kanallar "yeni mi" bilgisini almıyor).
+- Durum kurmada saklanan (ayıklanmış) metinler kullanılır: sır maskeli yol, dedektörler için yeterli; en çok
+  5 M olay okunur, sınıra ulaşılırsa uyarı.
 
 ### D10. İkinci bağımsız uygulama (8.10)
 
 PowerShell `HttpListener` ile `127.0.0.1`'de birkaç uçlu giriş sayfası (kurulum gerektirmez, Rust dışı teknoloji);
-farklı alan adlarıyla (`ts`, `usr`, `src`, `evt`, `ok`) JSON satırı yazar. Betik `ornekler/ikinci-uygulama/`
+farklı alan adlarıyla JSON satırı yazar (uygulamada: `@timestamp` unix ms, `action`, `outcome`, `actor.name`,
+`client.address`, `host.name`; ilk taslaktaki `ts`/`usr`/`src` adları 8.10'da böyle netleşti). Betik `ornekler/ikinci-uygulama/`
 altında; guard'ın Rust kodunda bu uygulamaya özel hiçbir şey olmaz.
 
 ## Etki ve ölçüm

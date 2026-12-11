@@ -22,7 +22,7 @@ use crate::olay::{Kaynak, Olay, OlayDedektoru};
 use crate::olay_kaydi::{Konum, OlayKaydi, SaklananOlay};
 use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
-use chrono::{Local, TimeDelta};
+use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -103,9 +103,93 @@ pub struct Isleyici {
 }
 
 /// Ham depoya toplu yazıcı.
+/// Durum kurmada en çok bu kadar olay okunur (bellek ve açılış süresi sınırı).
+const MAKS_OGRENME: usize = 5_000_000;
+/// Durum kurma penceresinin üst sınırı (D9).
+const MAKS_OGRENME_PENCERESI_SN: i64 = 24 * 3600;
+
+/// `depodan_ogren` sonucu.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct OgrenmeOzeti {
+    /// Öğren kipinde işlenen olay.
+    pub olay: usize,
+    /// Geri kurulmayan (site DB, TLS) olay.
+    pub atlanan: usize,
+    /// Ham depo temizliğinin sildiği en yeni olay (UTC ms).
+    pub silinen_son_ms: Option<i64>,
+    pub sinira_ulasti: bool,
+}
+
+/// Durum kurma penceresi P (D9): açık dedektörlerin en uzun penceresi ya da tekrar bastırma süresi, en çok 24
+/// saat. Site DB hesap dedektörü hariç (kendi tarihçesinden öğrenir).
+pub fn ogrenme_penceresi(a: &Ayarlar) -> TimeDelta {
+    let mut sn: Vec<i64> = Vec::new();
+    if a.brute_force.aktif {
+        sn.push(a.brute_force.pencere_sn);
+    }
+    if a.tarama.hassas_yol || a.tarama.saldiri_araci || a.tarama.cok_404 {
+        sn.extend([a.tarama.pencere_404_sn, a.tarama.tekrar_sn]);
+    }
+    if a.populasyon.aktif {
+        sn.extend(
+            [
+                a.populasyon.pencere_dk,
+                a.populasyon.yavas_pencere_dk,
+                a.populasyon.tekrar_dk,
+            ]
+            .map(|d| d * 60),
+        );
+    }
+    if a.oturum.aktif {
+        sn.extend([a.oturum.pencere_dk, a.oturum.tekrar_dk].map(|d| d * 60));
+    }
+    if a.id_tarama.aktif {
+        sn.extend([a.id_tarama.pencere_sn, a.id_tarama.tekrar_dk * 60]);
+    }
+    if a.hesap_giris.aktif {
+        sn.push(a.hesap_giris.pencere_dk * 60);
+    }
+    if a.sigma.aktif {
+        sn.push(a.sigma.tekrar_sn);
+    }
+    TimeDelta::seconds(sn.into_iter().max().unwrap_or(0).clamp(0, MAKS_OGRENME_PENCERESI_SN))
+}
+
+/// Açılış uyarısı (D9, sessiz eksiklik yok): ham depo kapalıysa ya da temizlik gereken pencereden olay
+/// sildiyse. Sorun yoksa `None`.
+pub fn durum_kurma_uyarisi(
+    ozet: Option<&OgrenmeOzeti>,
+    simdi: DateTime<FixedOffset>,
+    pencere: TimeDelta,
+) -> Option<String> {
+    let Some(o) = ozet else {
+        return Some(String::from(
+            "ham olay deposu kapalı: dedektör durumu boş başlıyor ve okuma konumu saklanmıyor (kaynaklar sondan okunur)",
+        ));
+    };
+    let gereken = pencere.num_minutes();
+    if o.sinira_ulasti {
+        return Some(format!(
+            "dedektör durumu ilk {MAKS_OGRENME} olayla kuruldu (sınır); gereken {gereken} dakikanın sonu eksik olabilir"
+        ));
+    }
+    let bas = (simdi - pencere).timestamp_millis();
+    match o.silinen_son_ms {
+        Some(ms) if ms >= bas => {
+            let kurulan = (simdi.timestamp_millis() - ms).max(0) / 60_000;
+            Some(format!(
+                "dedektör durumu {kurulan} dakikayla kuruldu, gereken {gereken} dakika (eski olaylar saklama sınırıyla silinmiş)"
+            ))
+        }
+        _ => None,
+    }
+}
+
 struct HamYazici {
     depo: HamDepo,
     tampon: Vec<SaklananOlay>,
+    /// Kaynak başına son işlenen satırın konumu; tamponla aynı işlemde yazılır (8.12, D9).
+    konumlar: std::collections::BTreeMap<String, String>,
     ayar: HamDepoAyarlari,
     son_temizlik: Option<Instant>,
 }
@@ -345,6 +429,7 @@ impl Isleyici {
         self.ham = Some(HamYazici {
             depo,
             tampon: Vec::new(),
+            konumlar: Default::default(),
             ayar: ayar.clone(),
             son_temizlik: None,
         });
@@ -355,9 +440,10 @@ impl Isleyici {
     /// durdurmaz: uyarı + sayaç, o toplu iş atılır (bellek sınırlı kalsın).
     pub fn ham_bosalt(&mut self) {
         let Some(h) = self.ham.as_mut() else { return };
-        if !h.tampon.is_empty() {
+        if !h.tampon.is_empty() || !h.konumlar.is_empty() {
             let tampon = std::mem::take(&mut h.tampon);
-            if let Err(hata) = h.depo.yaz(&tampon) {
+            let konumlar: Vec<(String, String)> = std::mem::take(&mut h.konumlar).into_iter().collect();
+            if let Err(hata) = h.depo.yaz_konumlu(&tampon, &konumlar) {
                 self.durum
                     .ham_yazilamayan
                     .fetch_add(tampon.len() as u64, Ordering::Relaxed);
@@ -374,6 +460,53 @@ impl Isleyici {
                 eprintln!("Uyarı: ham olay deposu temizlenemedi: {hata}");
             }
         }
+    }
+
+    /// Kaynağın son işlenen satırının konumunu not eder (yalnızca dosya konumu; ham depo bağlıysa). Konum,
+    /// tampon boşaltılınca o satıra kadarki olaylarla aynı işlemde kalıcı olur (8.12, D9). Alarmlar o anda zaten
+    /// yazılmıştır: `isle_ortak` kanallara eşzamanlı gönderir, boşaltma ondan sonra gelir.
+    pub fn konum_kaydet(&mut self, kaynak: &str, konum: &Konum) {
+        if let Some(h) = self.ham.as_mut() {
+            if konum.metin().starts_with("dosya:") {
+                h.konumlar.insert(kaynak.to_string(), konum.metin().to_string());
+            }
+        }
+    }
+
+    /// Kaynağın ham depodaki kalıcı konumu (yeniden başlatmada kaldığı yerden devam, 8.12).
+    pub fn kayitli_konum(&self, kaynak: &str) -> Option<String> {
+        let h = self.ham.as_ref()?;
+        match h.depo.konum(kaynak) {
+            Ok(k) => k,
+            Err(hata) => {
+                eprintln!("Uyarı: {kaynak} için kayıtlı okuma konumu okunamadı: {hata}");
+                None
+            }
+        }
+    }
+
+    /// Açılışta dedektör durumunu ham depodaki son `pencere`den kurar (8.12, D9): olaylar "öğren" kipinde
+    /// işlenir, alarm üretilmez, ham depoya yeniden yazılmaz. Ham depo bağlı değilse `None`.
+    pub fn depodan_ogren(&mut self, simdi: DateTime<FixedOffset>, pencere: TimeDelta) -> Option<OgrenmeOzeti> {
+        let h = self.ham.take()?;
+        let bas = (simdi - pencere).timestamp_millis();
+        let mut ozet = OgrenmeOzeti::default();
+        let sonuc = h
+            .depo
+            .pencere_olaylari(bas, MAKS_OGRENME, |s| match OlayKaydi::depodan(&s) {
+                Some(k) => {
+                    self.isle_ortak(&k.olay(), Some(&k), true);
+                    ozet.olay += 1;
+                }
+                None => ozet.atlanan += 1,
+            });
+        ozet.silinen_son_ms = h.depo.silinen_son_ms().unwrap_or(None);
+        self.ham = Some(h);
+        match sonuc {
+            Ok(n) => ozet.sinira_ulasti = n >= MAKS_OGRENME,
+            Err(hata) => eprintln!("Uyarı: dedektör durumu ham depodan kurulamadı: {hata}"),
+        }
+        Some(ozet)
     }
 
     /// Ham deponun durumu (bağlı değilse `None`).
@@ -394,6 +527,8 @@ impl Isleyici {
         if satir.is_empty() {
             return None;
         }
+        // Bozuk satırın konumu da ilerler (yeniden başlatmada tekrar okunmasın, 8.12).
+        self.konum_kaydet(KAYNAK_ERISIM_LOGU, konum);
 
         let kayit = match self.parser.parse(satir) {
             Ok(kayit) => kayit,
@@ -811,5 +946,79 @@ mod testler {
         assert_eq!(izler(&alarmlar), izler(&toplayici2.bosalt()));
         drop(depo);
         let _ = std::fs::remove_file(&yol);
+    }
+
+    /// 8.12: durum kurma uyarıları; sessiz eksiklik yok.
+    #[test]
+    fn durum_kurma_uyarilari() {
+        let simdi = chrono::DateTime::parse_from_rfc3339("2026-12-11T12:00:00+03:00").unwrap();
+        let p = TimeDelta::minutes(60);
+        let kapali = durum_kurma_uyarisi(None, simdi, p).unwrap();
+        assert!(kapali.contains("ham olay deposu kapalı"), "{kapali}");
+        let tam = OgrenmeOzeti::default();
+        assert_eq!(durum_kurma_uyarisi(Some(&tam), simdi, p), None);
+        // Temizlik pencerenin dışını sildiyse sorun yok; içini sildiyse uyarı ve kurulabilen süre.
+        let eski = OgrenmeOzeti {
+            silinen_son_ms: Some((simdi - TimeDelta::minutes(90)).timestamp_millis()),
+            ..Default::default()
+        };
+        assert_eq!(durum_kurma_uyarisi(Some(&eski), simdi, p), None);
+        let kisa = OgrenmeOzeti {
+            silinen_son_ms: Some((simdi - TimeDelta::minutes(20)).timestamp_millis()),
+            ..Default::default()
+        };
+        let u = durum_kurma_uyarisi(Some(&kisa), simdi, p).unwrap();
+        assert!(u.contains("20 dakikayla kuruldu, gereken 60 dakika"), "{u}");
+        let sinir = OgrenmeOzeti {
+            sinira_ulasti: true,
+            ..Default::default()
+        };
+        assert!(durum_kurma_uyarisi(Some(&sinir), simdi, p).unwrap().contains("sınır"));
+    }
+
+    /// 8.12: öğrenme penceresi açık dedektörlerin en uzun penceresi, en çok 24 saat.
+    #[test]
+    fn ogrenme_penceresi_ayarlardan() {
+        let mut a = Ayarlar::default();
+        let varsayilan = ogrenme_penceresi(&a);
+        assert!(varsayilan >= TimeDelta::minutes(a.hesap_giris.pencere_dk));
+        a.hesap_giris.pencere_dk = 1440 * 3;
+        assert_eq!(ogrenme_penceresi(&a), TimeDelta::hours(24));
+        a.hesap_giris.aktif = false;
+        assert_eq!(ogrenme_penceresi(&a), varsayilan);
+    }
+
+    /// 8.12: kota temizliği pencereden olay sildiyse açılışta depodan öğrenme uyarı verecek özeti döner.
+    #[test]
+    fn kota_pencereyi_kisaltinca_uyari() {
+        let dizin = std::env::temp_dir().join(format!("pg-kota-uyari-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        let mut ham = crate::ham_depo::HamDepo::ac(&dizin.join("ham.db")).unwrap();
+        let simdi = Local::now().fixed_offset();
+        let kayit = |dk: i64, no: u64| {
+            let l = crate::parser::LogKaydi {
+                ip: String::from("203.0.113.1"),
+                zaman: simdi - TimeDelta::minutes(dk),
+                metot: String::from("GET"),
+                yol: format!("/{}", "x".repeat(400)),
+                durum: 200,
+                user_agent: String::from("x"),
+                oturum: None,
+            };
+            OlayKaydi::logdan(l, KAYNAK_ERISIM_LOGU, "site", &Konum::satir(no)).saklanacak(&[])
+        };
+        let olaylar: Vec<_> = (0..2000).map(|i| kayit(50 - (i as i64 % 50), i)).collect();
+        ham.yaz(&olaylar).unwrap();
+        ham.temizle(simdi, 30, 1).unwrap(); // 1 baytlık kota: en eskiden silinir
+        let ayar = Ayarlar::default();
+        let mut i = Isleyici::new(&ayar, Vec::new());
+        i.ham_depo_bagla(ham, &ayar.ham_depo);
+        let p = ogrenme_penceresi(&ayar);
+        let ozet = i.depodan_ogren(simdi, p);
+        let u = durum_kurma_uyarisi(ozet.as_ref(), simdi, p).expect("kota pencereyi kısalttı: uyarı");
+        assert!(u.contains("dakikayla kuruldu"), "{u}");
+        drop(i);
+        let _ = std::fs::remove_dir_all(&dizin);
     }
 }

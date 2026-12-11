@@ -981,3 +981,27 @@ uçtan uca `hesap_tabanli_giris_tespiti_uctan_uca` (iki JSON kaynağı, kabul 2/
 Üreteç: `uret_json` ayrı rastgele akışla JSON güvenlik logu üretiyor; `loggen --json-cikti`, ölçüm
 `--degerlendir-json`. 5 tohum sonuçları olcumler.md'de (recall 1.0/1.0/1.0/1.0/0.98, YP 0). Üreteç ve ölçüm
 testleri uygulamayla aynı adımda yazıldı. Ölçüm testi önce boş gövdeyle kırmızı görüldü.
+
+### 2026-12-11 — 8.12 Yeniden başlatma tutarlılığı
+D9 uygulandı:
+- Ham depoya `kaynak_konumlari` tablosu eklendi. Tampon boşaltılırken olaylar ve kaynak konumları tek işlemle
+  yazılıyor (`yaz_konumlu`). Alarmlar bundan önce eşzamanlı yazılmış oluyor (`isle_ortak` kanallara gönderir,
+  boşaltma sonra gelir).
+- Açılışta (`--bastan` değilse) `depodan_ogren`: son P dakikanın olayları depodan geri kuruluyor
+  (`OlayKaydi::depodan`) ve öğren kipinde işleniyor. P = açık dedektörlerin en uzun penceresi ya da tekrar
+  bastırma süresi, en çok 24 saat (`ogrenme_penceresi`).
+- Kaynaklar kayıtlı konumdan devam ediyor (`takip::Baslangic::Devam`). Parmak izi farklıysa dosya baştan okunuyor.
+- Ham depo kapalıysa ya da temizlik pencereden olay sildiyse açılış uyarısı veriliyor (`durum_kurma_uyarisi`).
+  Temizlik, sildiği en yeni olayın zamanını `bilgi` tablosuna yazıyor.
+Kabul testleri (servis.rs; gerçek takip, olay DB'si ve ham depo):
+- 6a: yeniden okumada (devam ve `--bastan`) ikinci alarm yok.
+- 6b: 5 başarısız, sonra yeniden başlatma, sonra başarılı giriş → tam bir alarm, dayanak 6 olay.
+- 6c-i: alarmdan sonra ama konum ve ham olaylardan önce kesinti (`mem::forget`, tampon boşaltılmıyor) → yeniden
+  işlenince tam bir alarm, aynı dayanak.
+- 6c-ii: tetikleyen satır tamponu dolduran 1000. olay. Alarm kanala ulaştığı anda ham depodaki konum tetikleyeni
+  göstermiyor. Böylece "konum yazıldı, alarm yazılmadı" sırasının oluşamadığı sınanıyor.
+Mutasyon: öğrenme kapatılınca 6b'de alarm 0 (test ayırt edici). Uyarılar için birim testler var; kota testi gerçek
+temizlikle.
+Bilinen sınır: kesinti 1 ile 2 arasında olursa yeniden üretilen alarm Telegram'a ikinci kez gidebilir; olay
+DB'sinde tektir (D9'a yazıldı). Ham depo testleri uygulamayla aynı adımda yazıldı. Kabul testleri ve mutasyon,
+uygulamanın gerçekten gerektiğini gösteriyor.

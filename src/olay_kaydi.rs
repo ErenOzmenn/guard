@@ -47,6 +47,16 @@ fn ilk_16(ozet: &[u8]) -> [u8; 16] {
     b
 }
 
+impl OlayKimligi {
+    /// 32 haneli onaltılık metinden (ham depodaki biçim).
+    pub fn metinden(metin: &str) -> Option<Self> {
+        if metin.len() != 32 {
+            return None;
+        }
+        u128::from_str_radix(metin, 16).ok().map(OlayKimligi)
+    }
+}
+
 impl fmt::Display for OlayKimligi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:032x}", self.0)
@@ -134,6 +144,21 @@ pub enum Kategori {
 }
 
 impl Kategori {
+    /// `ad()` metninden (ham depodan geri kurma, 8.12).
+    pub fn addan(ad: &str) -> Option<Self> {
+        [
+            Kategori::Web,
+            Kategori::KimlikDogrulama,
+            Kategori::Yetkilendirme,
+            Kategori::Oturum,
+            Kategori::HesapYonetimi,
+            Kategori::Islem,
+            Kategori::Tls,
+        ]
+        .into_iter()
+        .find(|k| k.ad() == ad)
+    }
+
     pub fn ad(&self) -> &'static str {
         match self {
             Kategori::Web => "web",
@@ -156,6 +181,12 @@ pub enum Sonuc {
 }
 
 impl Sonuc {
+    pub fn addan(ad: &str) -> Option<Self> {
+        [Sonuc::Basarili, Sonuc::Basarisiz, Sonuc::Bilinmiyor]
+            .into_iter()
+            .find(|s| s.ad() == ad)
+    }
+
     pub fn ad(&self) -> &'static str {
         match self {
             Sonuc::Basarili => "basarili",
@@ -260,6 +291,53 @@ impl OlayKaydi {
             OlayGovdesi::Tls(g) => Olay::Tls(g),
             OlayGovdesi::Json(j) => Olay::Json(j),
         }
+    }
+
+    /// Ham depodaki satırdan geri kurar (8.12 durum kurma). Erişim logu ve JSON kaynakları kurulur. Site DB
+    /// olayları `None`: site DB kaynağı açılışta kendi tarihçesinden öğrenir, ikinci kez öğrenilmesin. TLS
+    /// gözlemi durumsuz. Saklanan metinler ayıklanmış (maskeli) haldedir; dedektörler için yeterli.
+    pub fn depodan(s: &crate::ham_depo::DepoSatiri) -> Option<OlayKaydi> {
+        let zaman = DateTime::parse_from_rfc3339(&s.zaman).ok()?;
+        let ayrinti: serde_json::Value = serde_json::from_str(&s.ayrinti).ok()?;
+        let metin = |a: &str| ayrinti.get(a).and_then(|d| d.as_str()).map(String::from);
+        let (eylem, govde) = if s.kaynak.starts_with("json:") {
+            let alanlar = ayrinti
+                .as_object()?
+                .iter()
+                .filter_map(|(a, d)| d.as_str().map(|d| (a.clone(), d.to_string())))
+                .collect();
+            (
+                sozluk_eylemi(&s.eylem)?.0,
+                OlayGovdesi::Json(JsonGovde { zaman, alanlar }),
+            )
+        } else if s.eylem == "http_istek" {
+            let durum = u16::try_from(ayrinti.get("durum")?.as_u64()?).ok()?;
+            let kayit = LogKaydi {
+                ip: s.kaynak_ip.clone().unwrap_or_else(|| String::from("-")),
+                zaman,
+                metot: metin("metot")?,
+                yol: metin("yol")?,
+                durum,
+                user_agent: metin("user_agent").unwrap_or_default(),
+                oturum: metin("oturum"),
+            };
+            ("http_istek", OlayGovdesi::Log(kayit))
+        } else {
+            return None;
+        };
+        Some(OlayKaydi {
+            kimlik: OlayKimligi::metinden(&s.kimlik)?,
+            kaynak: s.kaynak.clone(),
+            uygulama: s.uygulama.clone(),
+            zaman,
+            kategori: Kategori::addan(&s.kategori)?,
+            eylem,
+            sonuc: Sonuc::addan(&s.sonuc)?,
+            kaynak_ip: s.kaynak_ip.clone(),
+            kullanici: s.kullanici.clone(),
+            makine: s.makine.clone(),
+            govde,
+        })
     }
 
     /// Erişim logu satırından.

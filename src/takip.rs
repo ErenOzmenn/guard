@@ -18,6 +18,43 @@ use tokio::fs::{self, File};
 use tokio::io::{AsyncBufReadExt, AsyncSeekExt, BufReader, SeekFrom};
 use tokio::time::sleep;
 
+/// Takibin nereden başlayacağı.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Baslangic {
+    /// Yalnızca bundan sonra eklenen satırlar.
+    Son,
+    /// Dosyanın başından.
+    Bastan,
+    /// Kayıtlı konumdan (8.12): o konumdaki satır zaten işlenmiştir, sonrakinden devam. Konum bu dosyaya ait
+    /// değilse (parmak izi farklı: rotasyon) ya da geçersizse baştan.
+    Devam(String),
+}
+
+impl From<bool> for Baslangic {
+    fn from(bastan: bool) -> Self {
+        if bastan {
+            Baslangic::Bastan
+        } else {
+            Baslangic::Son
+        }
+    }
+}
+
+/// Okunan dosyanın durumu: parmak izi ve (devam ederken) atlanacak son satır başı.
+struct DosyaDurumu {
+    parmak: Option<DosyaParmakIzi>,
+    /// Bu bayta kadar (dahil) başlayan satırlar zaten işlenmiştir (8.12).
+    atla_kadar: Option<u64>,
+}
+
+/// Kayıtlı konum (`dosya:<parmak>:<bayt>`) bu dosyaya aitse bayt konumu.
+fn devam_noktasi(konum: &str, parmak: Option<DosyaParmakIzi>, boyut: u64) -> Option<u64> {
+    let mut p = konum.strip_prefix("dosya:")?.rsplitn(2, ':');
+    let bayt: u64 = p.next()?.parse().ok()?;
+    let kayitli = p.next()?;
+    (parmak?.to_string() == kayitli && bayt <= boyut).then_some(bayt)
+}
+
 /// Yeni veri yokken iki kontrol arasındaki bekleme.
 const BEKLEME: Duration = Duration::from_millis(250);
 
@@ -25,18 +62,41 @@ const BEKLEME: Duration = Duration::from_millis(250);
 /// `bastan` false ise sadece bundan sonra eklenen satırları okur. Atlanan uzun satırlar `uzun_satir`a sayılır.
 /// Her satırla dosyadaki konumu (parmak izi + satır başı baytı) verilir: kalıcı olay kimliği (8.2).
 /// Normalde hiç bitmez; sadece dosya açılamazsa / okunamazsa `Err` döner.
-pub async fn takip_et<F, G>(yol: &Path, bastan: bool, uzun_satir: &AtomicU64, mut her_satir: F) -> io::Result<()>
+pub async fn takip_et<F, G>(
+    yol: &Path,
+    baslangic: impl Into<Baslangic>,
+    uzun_satir: &AtomicU64,
+    mut her_satir: F,
+) -> io::Result<()>
 where
     F: FnMut(String, Konum) -> G,
     G: std::future::Future<Output = ()>,
 {
     let (mut okuyucu, mut kimlik) = ac(yol).await?;
-    let mut konum: u64 = if bastan {
-        0
-    } else {
-        okuyucu.seek(SeekFrom::End(0)).await?
+    let mut d = DosyaDurumu {
+        parmak: parmak_izi_oku(yol).await,
+        atla_kadar: None,
     };
-    let mut parmak = parmak_izi_oku(yol).await;
+    let mut konum: u64 = match baslangic.into() {
+        Baslangic::Bastan => 0,
+        Baslangic::Son => okuyucu.seek(SeekFrom::End(0)).await?,
+        Baslangic::Devam(k) => {
+            let boyut = fs::metadata(yol).await?.len();
+            match devam_noktasi(&k, d.parmak, boyut) {
+                Some(bayt) => {
+                    d.atla_kadar = Some(bayt);
+                    okuyucu.seek(SeekFrom::Start(bayt)).await?
+                }
+                None => {
+                    eprintln!(
+                        "Bilgi: {}: kayıtlı okuma konumu bu dosyaya ait değil (döndürülmüş ya da değişmiş); baştan okunuyor",
+                        yol.display()
+                    );
+                    0
+                }
+            }
+        }
+    };
     let mut satir = SatirOkuyucu::default();
     satir.konumdan_basla(konum);
 
@@ -72,7 +132,7 @@ where
                         b.sonuc,
                         b.uzun_basladi,
                         uzun_satir,
-                        &mut parmak,
+                        &mut d,
                         None,
                         &mut her_satir,
                     )
@@ -80,14 +140,15 @@ where
                 }
                 match satir.bitir() {
                     Some(crate::satir::Okunan::Satir(s)) => {
-                        her_satir(s, Konum::dosya(parmak, satir.son_satir_basi())).await
+                        her_satir(s, Konum::dosya(d.parmak, satir.son_satir_basi())).await
                     }
                     Some(crate::satir::Okunan::Uzun) | None => {}
                 }
                 (okuyucu, kimlik) = ac(yol).await?;
                 konum = 0;
+                d.atla_kadar = None;
                 satir.konumdan_basla(0);
-                parmak = parmak_izi_oku(yol).await;
+                d.parmak = parmak_izi_oku(yol).await;
             }
             continue;
         }
@@ -100,7 +161,7 @@ where
             b.sonuc,
             b.uzun_basladi,
             uzun_satir,
-            &mut parmak,
+            &mut d,
             Some(yol),
             &mut her_satir,
         )
@@ -115,7 +176,7 @@ async fn satir_isle<F: FnMut(String, Konum) -> G, G: std::future::Future<Output 
     sonuc: Sonuc,
     uzun_basladi: bool,
     uzun_satir: &AtomicU64,
-    parmak: &mut Option<DosyaParmakIzi>,
+    d: &mut DosyaDurumu,
     tembel_yol: Option<&Path>,
     her_satir: &mut F,
 ) {
@@ -124,10 +185,17 @@ async fn satir_isle<F: FnMut(String, Konum) -> G, G: std::future::Future<Output 
         eprintln!("Uyarı: {MAKS_SATIR} bayttan uzun satır atlandı");
     }
     if sonuc == Sonuc::Satir {
-        if let (None, Some(yol)) = (*parmak, tembel_yol) {
-            *parmak = parmak_izi_oku(yol).await;
+        if let Some(sinir) = d.atla_kadar {
+            if satir.son_satir_basi() <= sinir {
+                let _ = satir.al();
+                return;
+            }
+            d.atla_kadar = None;
         }
-        let konum = Konum::dosya(*parmak, satir.son_satir_basi());
+        if let (None, Some(yol)) = (d.parmak, tembel_yol) {
+            d.parmak = parmak_izi_oku(yol).await;
+        }
+        let konum = Konum::dosya(d.parmak, satir.son_satir_basi());
         her_satir(satir.al(), konum).await;
     }
 }
@@ -351,6 +419,53 @@ mod testler {
         })
         .await;
         assert_eq!(satirlar, vec!["a", "b", "c", "d"]);
+        let _ = fs::remove_file(&yol).await;
+    }
+
+    /// İlk satırları konumlarıyla okur (baştan, 1,5 sn).
+    async fn konumlu(yol: &Path, baslangic: Baslangic) -> Vec<(String, String)> {
+        let mut satirlar = Vec::new();
+        let uzun = AtomicU64::new(0);
+        let takip = takip_et(yol, baslangic, &uzun, |s: String, k: Konum| {
+            satirlar.push((s, k.metin().to_string()));
+            async {}
+        });
+        let _ = timeout(Duration::from_millis(1500), takip).await;
+        satirlar
+    }
+
+    /// 8.12: kayıtlı konumdan devam: o konumdaki (zaten işlenmiş) satır atlanır, sonrası okunur. Kayıtlı konum
+    /// başka dosyaya aitse (rotasyon: parmak izi farklı) dosya baştan okunur.
+    #[tokio::test]
+    async fn kayitli_konumdan_devam() {
+        let yol = gecici_dosya("devam");
+        fs::write(&yol, "bir\niki\nuc\ndort\n").await.unwrap();
+        let hepsi = konumlu(&yol, Baslangic::Bastan).await;
+        assert_eq!(hepsi.len(), 4);
+        let ikinci = hepsi[1].1.clone();
+        let devam: Vec<String> = konumlu(&yol, Baslangic::Devam(ikinci.clone()))
+            .await
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(devam, ["uc", "dort"]);
+        // Aynı konumlar (kimlikler) korunur.
+        assert_eq!(konumlu(&yol, Baslangic::Devam(ikinci.clone())).await[0].1, hepsi[2].1);
+        // Başka dosya (ilk satır farklı → parmak izi farklı): baştan.
+        fs::write(&yol, "yeni bir\nyeni iki\n").await.unwrap();
+        let yeni: Vec<String> = konumlu(&yol, Baslangic::Devam(ikinci))
+            .await
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(yeni, ["yeni bir", "yeni iki"]);
+        // Bozuk ya da dosya boyunu aşan konum: baştan.
+        let bas: Vec<String> = konumlu(&yol, Baslangic::Devam(String::from("dosya:zz:x")))
+            .await
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(bas, ["yeni bir", "yeni iki"]);
         let _ = fs::remove_file(&yol).await;
     }
 }
