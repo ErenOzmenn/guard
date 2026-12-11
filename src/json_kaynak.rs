@@ -418,4 +418,27 @@ mod testler {
         let derin_nesne = format!("{}1{}", "{\"a\":".repeat(10_000), "}".repeat(10_000));
         assert!(e.cevir(&derin_nesne, &Konum::satir(1)).is_err());
     }
+
+    /// 8.9: demo sitenin eşleme dosyası yüklenir ve demonun yazdığı biçimdeki satırları çevirir.
+    #[test]
+    fn demo_site_eslemesi() {
+        let yol = Path::new(env!("CARGO_MANIFEST_DIR")).join("kaynaklar/portfoy-demo.json");
+        let e = Esleme::yukle(&yol).unwrap();
+        assert_eq!(e.kaynak_adi(), "json:portfoy-demo");
+        let k = olay(e.cevir(
+            r#"{"ts":"2026-12-11T10:00:00+03:00","event":"authz_fail","user":"ayse","ip":"203.0.113.5","kaynak":"islem"}"#,
+            &Konum::satir(1),
+        ));
+        assert_eq!(
+            (k.eylem, k.kategori),
+            ("authz_fail", crate::olay_kaydi::Kategori::Yetkilendirme)
+        );
+        assert_eq!(k.kullanici.as_deref(), Some("ayse"));
+        assert!(serde_json::to_string(&k.saklanacak(&[])).unwrap().contains("islem"));
+        let k = olay(e.cevir(
+            r#"{"ts":"2026-12-11T10:00:01+03:00","event":"authn_password_change_fail","user":"ayse","ip":"203.0.113.5"}"#,
+            &Konum::satir(2),
+        ));
+        assert_eq!(k.sonuc, crate::olay_kaydi::Sonuc::Basarisiz);
+    }
 }

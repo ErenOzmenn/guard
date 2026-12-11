@@ -9,7 +9,7 @@ Tarih: 2026-11-30. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
   - Uzak depoda son commit `f724d74` (Faz 5.4 Sigma).
   - Sonrasında **14 yerel commit var, push edilmedi.** Push yalnızca kullanıcı isteyince yapılır.
 - **Son commit:** `fbaed03` "feat: alarm ayrintisi ve dayanak olaylar (8.7)".
-- **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme) 2026-12-11 tamamlandı.** Sıradaki 8.9.
+- **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme) ve 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db) 2026-12-11 tamamlandı.** Sıradaki 8.10.
 - **Commit edilmemiş, yarım iş (bu notu yazan değil, sonraki çalışan başlatmış):**
   - `tests/cli.rs`: yeni test `json_kaynaklari_eslemeyle_okunur` (8.8'in "önce kırmızı" testi). Uygulama henüz yok, bu yüzden test kırmızı olmalı.
   - `docs/gunluk.md` sonunda: "Faz 8.8 — JSON satırlarını uygulama olaylarına dönüştürme" plan notu.

@@ -184,12 +184,13 @@ pub struct JsonGovde {
 }
 
 /// Olay sözlüğü (docs/olay-sozlugu.md): izinli eylemler ve kategorileri. JSON eşlemesi yalnızca bunları üretebilir.
-pub const SOZLUK: [(&str, Kategori); 13] = [
+pub const SOZLUK: [(&str, Kategori); 14] = [
     ("http_istek", Kategori::Web),
     ("authn_login_success", Kategori::KimlikDogrulama),
     ("authn_login_fail", Kategori::KimlikDogrulama),
     ("authn_login_lock", Kategori::KimlikDogrulama),
     ("authn_password_change", Kategori::HesapYonetimi),
+    ("authn_password_change_fail", Kategori::HesapYonetimi),
     ("user_created", Kategori::HesapYonetimi),
     ("user_deleted", Kategori::HesapYonetimi),
     ("authz_fail", Kategori::Yetkilendirme),

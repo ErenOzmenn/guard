@@ -22,6 +22,7 @@ eşlemesi) yalnızca bu değerleri üretebilir; bilinmeyen değer eşleme doğru
 | `kimlik_dogrulama` | `authn_login_fail` | Başarısız giriş | Site DB, JSON |
 | `kimlik_dogrulama` | `authn_login_lock` | Hesap kilitlendi | JSON |
 | `hesap_yonetimi` | `authn_password_change` | Şifre değişti | Site DB (`sifre_degisiklikleri`), JSON |
+| `hesap_yonetimi` | `authn_password_change_fail` | Şifre değiştirme reddedildi (mevcut şifre yanlış) | JSON (demo site) |
 | `hesap_yonetimi` | `user_created` | Hesap oluşturuldu | JSON |
 | `hesap_yonetimi` | `user_deleted` | Hesap silindi | JSON |
 | `yetkilendirme` | `authz_fail` | Yetkisiz işlem denemesi | JSON |

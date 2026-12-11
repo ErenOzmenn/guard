@@ -1,0 +1,16 @@
+{
+  "uygulama": "portfoy-demo",
+  "zaman": "ts",
+  "eylem": "event",
+  "kullanici": "user",
+  "kaynak_ip": "ip",
+  "degerler": {
+    "authn_login_success": "authn_login_success",
+    "authn_login_fail": "authn_login_fail",
+    "authn_password_change": "authn_password_change",
+    "authn_password_change_fail": "authn_password_change_fail",
+    "session_terminated": "session_terminated",
+    "authz_fail": "authz_fail"
+  },
+  "izinli": ["kaynak"]
+}

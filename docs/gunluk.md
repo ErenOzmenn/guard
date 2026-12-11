@@ -935,3 +935,16 @@ serde_json 1.0.157'ye, geri çekilmiş (yanked) serde 1.0.229 → 1.0.230'a, pin
 0.11.3'e güncellendi (yalnızca Cargo.lock). Regresyon testi: 64 KiB sınırı içinde 30 000 düzey iç içe dizi ve
 10 000 düzey nesne çökertmeden "JSON değil" / hata dönüyor. Not: aynı bulgular push edilmiş `main` (f724d74)
 için de geçerli; CI'da audit adımı kırmızı olacak, bu commit push edilince düzelir.
+
+### 2026-12-11 — 8.9 Demo sitenin JSON güvenlik logu
+portfoy-demo (ayrı depo, ccf55db) artık `logs/guvenlik.jsonl` yazıyor: `ts`, `event`, `user`, `ip`, isteğe bağlı
+`kaynak`. Olay adları OWASP Logging Vocabulary'den: authn_login_success/fail, authn_password_change(_fail),
+session_terminated, authz_fail. authz_fail yalnızca başkasının VAR OLAN işlemi istendiğinde yazılır; var olmayan
+numara gürültü sayıldığından olay üretmez. Kullanıcıya her iki durumda da "bulunamadı" denir.
+Yazılmayanlar: parola, parolanın SHA-256'sı, saklanan Argon2 özeti, oturum anahtarı, oturum özeti. Bunların
+yokluğunu demo testi `guvenlik_loguna_parola_ve_oturum_yazilmaz` sınıyor. İlişkilendirme kullanıcı adı ve IP ile
+yapılıyor; oturumdan türetilen bir kimlik loga girmiyor. JSON kaçışını serde_json yapıyor; satır bölme testi var.
+Guard tarafı: sözlüğe `authn_password_change_fail` (hesap_yonetimi) eklendi. Eşleme dosyası
+`kaynaklar/portfoy-demo.json`, birim testi `demo_site_eslemesi`.
+Canlı uçtan uca: demo geçici dizinde 127.0.0.1:3189'da çalıştırıldı (3 yanlış giriş, doğru giriş, başkasının
+işlemi, çıkış). Guard tek seferlik taraması "6 olay, 0 eşlenmeyen, 0 bozuk satır" verdi.
