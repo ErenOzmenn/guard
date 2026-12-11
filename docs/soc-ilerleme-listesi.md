@@ -107,6 +107,8 @@ Büyüklük: **S** birkaç saat, **M** bir-iki oturum, **L** birkaç oturum.
 
 ## C. Pilot 1'den sonra
 
+Kullanıcı kararı (2026-12-11): Pilot 1'den hemen sonra **Faz 9 SDK** gelir (guard'ın başka projelere paket olarak gömülmesi; kapsam `YOL_HARITASI.md`'de). Aşağıdaki aşamalar ondan sonra gelir; faz numaraları bir kaydı (Faz 10-15).
+
 | Sıra | Aşama | İçerik | Büyüklük |
 |---|---|---|---|
 | 2 | Linux `auth.log` | SSH kaba kuvvet, başarısızlar sonrası giriş, sudo, yeni kullanıcı; üreteç senaryoları | M |

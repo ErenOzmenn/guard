@@ -42,7 +42,15 @@
 - [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), [x] 5.3 korelasyon, [x] 5.4 Sigma alt kümesi
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 - [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
-- [ ] **Faz 8-14 SOC (Faz 8 = Pilot 1, görevler `GOREVLER_FAZ8.md`):** şema ve depo, yeni kaynaklar, triage/vaka, arama, tespit mühendisliği, istihbarat, müdahale. Ayrıntı `docs/soc-yol-haritasi.md`, sıra ve kararlar `docs/soc-ilerleme-listesi.md`
+- [ ] **Faz 8 SOC Pilot 1** (görevler `GOREVLER_FAZ8.md`): 8A ve 8B tamam; sırada 8C, 8D, 8E.
+- [ ] **Faz 9 SDK (kullanıcı kararı, 2026-12-11; Faz 8 bittikten sonra):** guard'ın başka projelere paket olarak gömülmesi.
+  - Cargo workspace: `guard-motor` kütüphanesi ve bugünkü program; davranış birebir aynı kalır (5 tohum ve testler kanıtlar).
+  - Kararlı açık API: başlat, olay bildir, alarm geri çağırması, kapat.
+  - `guard-axum`: tower middleware'i ve isteğe bağlı panel router'ı; demo sitede nginx'siz uçtan uca test.
+  - Gömülü kurallar: siteyi yavaşlatmaz (sınırlı kuyruk, doluysa düşür ve say), siteyi çökertmez (motor paniği yalıtılır), varsayılan yalnızca tespit, gövde/Cookie/Authorization okunmaz.
+  - Python ve Node için ince sidecar istemcileri: çok süreçli sunucularda (gunicorn, PM2) gömülü motor tespit durumunu böler, bu yüzden motor tek süreçte kalır.
+  - Belgeler ve örnek proje. Görev listesi Faz 9 başlarken `GOREVLER_FAZ9.md` olarak yazılır.
+- [ ] **Faz 10-15 SOC (önceden 9-14):** yeni kaynaklar, triage, arama, tespit mühendisliği, istihbarat, müdahale. Sıra ve kararlar `docs/soc-ilerleme-listesi.md` (C bölümü), ayrıntı `docs/soc-yol-haritasi.md`.
 
 Hızlı yol (kullanıcı isterse): 0.1'den sonra doğrudan 1.1 ve 1.2'ye geçilebilir.
 
