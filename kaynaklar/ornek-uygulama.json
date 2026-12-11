@@ -1,0 +1,15 @@
+{
+  "uygulama": "ornek-uygulama",
+  "zaman": "@timestamp",
+  "zaman_bicimi": "unix_ms",
+  "eylem": "action",
+  "kullanici": "actor.name",
+  "kaynak_ip": "client.address",
+  "makine": "host.name",
+  "degerler": {
+    "user.login.success": "authn_login_success",
+    "user.login.failure": "authn_login_fail",
+    "user.logout": "session_terminated"
+  },
+  "izinli": ["outcome"]
+}

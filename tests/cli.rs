@@ -201,3 +201,109 @@ fn json_kaynaklari_eslemeyle_okunur() {
     drop(db);
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// 8.10: ikinci bağımsız uygulama (ornekler/ikinci-uygulama, PowerShell) guard'a yalnızca eşleme dosyasıyla
+/// bağlanır. Gerçek eşleme dosyaları ve uygulamadan alınmış sabit örnek kullanılır; zaman damgaları saklama
+/// süresine takılmasın diye "şimdi"ye kaydırılır. İki uygulamanın `admin` hesabı ayrı varlıktır.
+#[test]
+fn ikinci_uygulama_yalnizca_eslemeyle_baglanir() {
+    let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let d = dizin("ikinci-uygulama");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    std::fs::copy(kok.join("kaynaklar/ornek-uygulama.json"), d.join("ornek.json")).unwrap();
+    std::fs::copy(kok.join("kaynaklar/portfoy-demo.json"), d.join("demo.json")).unwrap();
+    let simdi = chrono::Utc::now().timestamp_millis();
+    let ornek = std::fs::read_to_string(kok.join("test-data/ornek-uygulama.jsonl")).unwrap();
+    let mut kaydirilmis = String::new();
+    for (i, satir) in ornek.lines().enumerate() {
+        let mut v: serde_json::Value = serde_json::from_str(satir).unwrap();
+        v["@timestamp"] = serde_json::json!(simdi - 60_000 + i as i64);
+        kaydirilmis.push_str(&format!("{v}\n"));
+    }
+    std::fs::write(d.join("ornek.jsonl"), kaydirilmis).unwrap();
+    let demo = serde_json::json!({"ts": chrono::Utc::now().to_rfc3339(), "event": "authn_login_fail",
+        "user": "admin", "ip": "203.0.113.40"});
+    std::fs::write(d.join("demo.jsonl"), format!("{demo}\n")).unwrap();
+    let ayar = serde_json::json!({"kaynaklar": {"log_yolu": "web.log", "json": [
+        {"dosya": "ornek.jsonl", "esleme": "ornek.json"},
+        {"dosya": "demo.jsonl", "esleme": "demo.json"}]}});
+    std::fs::write(d.join("test.json"), ayar.to_string()).unwrap();
+
+    let c = calistir(&d, &["--ayarlar", "test.json", "--db", "test.db"]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let cikti = String::from_utf8_lossy(&c.stdout);
+    assert!(
+        cikti.contains("(ornek-uygulama): 5 olay, 1 eşlenmeyen, 0 bozuk satır"),
+        "{cikti}"
+    );
+
+    let db = rusqlite::Connection::open(d.join("test-ham.db")).unwrap();
+    let mut s = db
+        .prepare(
+            "SELECT kaynak, eylem, sonuc, kullanici, kaynak_ip, makine FROM olaylar
+             WHERE uygulama = 'ornek-uygulama' ORDER BY ms",
+        )
+        .unwrap();
+    let satirlar: Vec<[String; 6]> = s
+        .query_map([], |r| {
+            Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?])
+        })
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    let eylemler: Vec<&str> = satirlar.iter().map(|r| r[1].as_str()).collect();
+    assert_eq!(
+        eylemler,
+        [
+            "authn_login_fail",
+            "authn_login_fail",
+            "authn_login_success",
+            "session_terminated",
+            "authn_login_fail"
+        ]
+    );
+    assert_eq!(satirlar[0][0], "json:ornek-uygulama");
+    assert_eq!(
+        satirlar[2][3..],
+        ["admin".to_string(), "203.0.113.40".into(), "ornek-uygulama".into()]
+    );
+    assert_eq!(satirlar[4][3], "operator");
+    // Aynı ad, aynı IP; ama iki uygulamanın admin'i iki ayrı (uygulama, kullanıcı) varlığı.
+    let varlik: i64 = db
+        .query_row(
+            "SELECT COUNT(DISTINCT uygulama) FROM olaylar WHERE kullanici = 'admin'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(varlik, 2);
+    drop(s);
+    drop(db);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+/// 8.10 kabulü: guard'ın kaynak kodunda ikinci uygulamaya özel bir şey yok. Bağlantı yalnızca
+/// kaynaklar/ornek-uygulama.json'da; src/ altında uygulamanın adı ve alan adları geçmez.
+#[test]
+fn kaynak_kodda_ikinci_uygulamaya_ozel_kod_yok() {
+    fn tara(yol: &std::path::Path, bulunan: &mut Vec<String>) {
+        for g in std::fs::read_dir(yol).unwrap() {
+            let p = g.unwrap().path();
+            if p.is_dir() {
+                tara(&p, bulunan);
+            } else if let Ok(metin) = std::fs::read_to_string(&p) {
+                for iz in ["ornek-uygulama", "actor.name", "client.address", "user.login"] {
+                    if metin.contains(iz) {
+                        bulunan.push(format!("{}: {iz}", p.display()));
+                    }
+                }
+            }
+        }
+    }
+    let mut bulunan = Vec::new();
+    tara(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut bulunan,
+    );
+    assert!(bulunan.is_empty(), "uygulamaya özel iz: {bulunan:?}");
+}

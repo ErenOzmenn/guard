@@ -1,0 +1,6 @@
+{"@timestamp":1796985716755,"action":"user.login.failure","outcome":"failure","actor":{"name":"admin"},"client":{"address":"203.0.113.40"},"host":{"name":"ornek-uygulama"}}
+{"@timestamp":1796985716824,"action":"user.login.failure","outcome":"failure","actor":{"name":"admin"},"client":{"address":"203.0.113.40"},"host":{"name":"ornek-uygulama"}}
+{"@timestamp":1796985716867,"action":"user.login.success","outcome":"success","actor":{"name":"admin"},"client":{"address":"203.0.113.40"},"host":{"name":"ornek-uygulama"}}
+{"@timestamp":1796985716921,"action":"user.logout","outcome":"success","actor":{"name":"admin"},"client":{"address":"203.0.113.40"},"host":{"name":"ornek-uygulama"}}
+{"@timestamp":1796985717002,"action":"user.login.failure","outcome":"failure","actor":{"name":"operator"},"client":{"address":"198.51.100.7"},"host":{"name":"ornek-uygulama"}}
+{"@timestamp":1796985717050,"action":"page.view","outcome":"success","actor":{"name":"operator"},"client":{"address":"198.51.100.7"},"host":{"name":"ornek-uygulama"}}

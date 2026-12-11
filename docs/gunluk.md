@@ -948,3 +948,18 @@ Guard tarafı: sözlüğe `authn_password_change_fail` (hesap_yonetimi) eklendi.
 `kaynaklar/portfoy-demo.json`, birim testi `demo_site_eslemesi`.
 Canlı uçtan uca: demo geçici dizinde 127.0.0.1:3189'da çalıştırıldı (3 yanlış giriş, doğru giriş, başkasının
 işlemi, çıkış). Guard tek seferlik taraması "6 olay, 0 eşlenmeyen, 0 bozuk satır" verdi.
+
+### 2026-12-11 — 8.10 İkinci bağımsız uygulama
+`ornekler/ikinci-uygulama/sunucu.ps1`: PowerShell HttpListener ile çalışan, kurulum ve yönetici yetkisi
+istemeyen bir giriş sayfası. Yalnızca 127.0.0.1'de dinliyor. Demo siteden bilerek farklı: alan adları `@timestamp`
+(unix ms), `action`, `outcome`, `actor.name`, `client.address`, `host.name`. Parola ve oturum belirteci loga
+girmiyor. PS 5.1 tuzakları: .ps1 BOM'lu olmalı (yoksa ANSI okunur); `RandomNumberGenerator.GetBytes(int)` statik
+metodu .NET Framework'te yok, `Create()` örneği kullanıldı; log `UTF8Encoding($false)` ile BOM'suz yazılıyor.
+Canlı koşu: 127.0.0.1:3290'da 2 yanlış giriş, doğru giriş, çıkış → 4 satır. Bu satırlar IP'ler belgeleme
+bloklarına çevrilerek `test-data/ornek-uygulama.jsonl`'e alındı; buna ikinci hesap ve eşlenmeyen bir eylem
+(`page.view`) eklendi. Eşleme dosyası `kaynaklar/ornek-uygulama.json`.
+Testler: `ikinci_uygulama_yalnizca_eslemeyle_baglanir` gerçek eşleme dosyalarıyla örneği taratıyor (5 olay,
+1 eşlenmeyen), alanların doğru düştüğünü ve iki uygulamanın `admin`'inin ayrı varlık olduğunu sınıyor.
+`kaynak_kodda_ikinci_uygulamaya_ozel_kod_yok` src/ altında uygulama adı ve alan adlarını arıyor. Rust kodu
+değişmediği için testler ilk koşuda yeşil geçti; bu kabulün kendisi. Ayırt edicilik mutasyonla doğrulandı:
+eşlemede `actor.name` bozulunca test kırmızı.
