@@ -80,6 +80,7 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 | `hesap_riski` | Hatalı girişler → yeni IP'den giriş → şifre değişikliği → olağan dışı büyük işlem |
 | `hesap_giris` | Aynı uygulamada aynı hesapta, pencere içinde ≥ N başarısız girişten sonra başarılı giriş (T1110; hesap = uygulama + kullanıcı, JSON uygulama loglarından) |
 | `tls_sertifika` | Sertifika süresi dolmuş/doluyor, ad uyuşmuyor |
+| `kaynak_sagligi` | Kaynak okunamıyor (dosya yok, izin yok, okuma hatası) ya da ayarlanan sürede (`log_sessizlik_dk`, JSON kaynağında `sessizlik_dk`) olay gelmedi; düzelince kapanır, panelde "Kaynak sağlığı" tablosu |
 | `sigma` | Kullanıcının Sigma kuralları (web sunucusu alt kümesi; varsayılan kapalı) |
 
 Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi eşik"): panelde "Neden?",

@@ -1005,3 +1005,43 @@ temizlikle.
 Bilinen sınır: kesinti 1 ile 2 arasında olursa yeniden üretilen alarm Telegram'a ikinci kez gidebilir; olay
 DB'sinde tektir (D9'a yazıldı). Ham depo testleri uygulamayla aynı adımda yazıldı. Kabul testleri ve mutasyon,
 uygulamanın gerçekten gerektiğini gösteriyor.
+
+### 2026-12-11 — 8.13 Kaynak sağlığı
+`src/kaynak_sagligi.rs` kaynak başına şunları tutuyor:
+- son olay zamanı;
+- son başarılı okuma;
+- son hata (yalnızca tür ve zaman; hata metni yol ya da sorgu içerebileceği için tutulmuyor);
+- olay/sn (60 sn pencere);
+- ayrıştırma hatası sayısı.
+
+İki ayrı uyarı var, ikisi de `kaynak_sagligi` türünde ve orta seviyede alarm:
+- `guard:kaynak_sagligi:okunamiyor`: dosya yok, izin yok ya da okuma hatası.
+- `guard:kaynak_sagligi:sessiz`: kaynak okunabiliyor ama eşik boyunca olay yok. Eşik: `log_sessizlik_dk`, JSON
+  kaynağında `sessizlik_dk`; 0 kapalı, en çok 1 hafta.
+
+Her uyarı bir kez veriliyor, kaynak düzelince kapanıyor, yeniden bozulursa yeniden açılıyor. Okunamayan kaynağın
+sessizliği ayrıca uyarılmıyor.
+
+Karar: veri okunması "okunamıyor"u kapatmıyor; yalnızca erişim kontrolü (dosya yeniden açılabiliyor) kapatıyor.
+Gerekçe: izni kaldırılmış dosya açık tanıtıcıdan okunmaya devam edebilir.
+
+Takip (`takip_et_saglikli`):
+- Okuma hatasında görev bitmiyor; bekliyor ve yeniden açıyor.
+- Silinen dosya aynı içerikle geri gelirse (parmak izi aynı, boyu yetiyor) kaldığı yerden sürüyor.
+- Boşta 8 turda bir erişim kontrolü yapıyor.
+- JSON kaynağı açılışta yoksa 5 sn'de bir yeniden deneniyor.
+
+Servis 30 sn'de bir denetliyor ve alarmları `Isleyici::harici_alarm` ile normal kanallara veriyor. Panelde
+"Kaynak sağlığı" tablosu ve `/api/durum`da `kaynak_sagligi` alanı var.
+
+Testler:
+- Sessiz ile okunamayan farklı uyarı veriyor; uyarı tekrarlanmıyor; düzelince kapanıyor.
+- Silinip geri gelen dosya kaldığı yerden okunuyor ve uyarı kapanıyor. Mutasyon: devam kapatılınca satırlar
+  iki kez geldi, test kırmızı.
+- Alarm kanala `kaynak_sagligi`/orta/kuralıyla gidiyor.
+
+İzin kaldırma testi `#[cfg(unix)]`: Windows'ta izin bitleriyle sınanamıyor, bu ortamda çalıştırılmadı.
+
+Canlı deneme (geçici klasör): JSON dosyası silinince "okunamıyor (NotFound)", boş erişim logunda 1 dk sonra
+"sessiz" uyarısı geldi. 5 tohumlu `--degerlendir` çıktısı önceki ikiliyle bayt bayt aynı. Modül testleri
+uygulamayla aynı adımda yazıldı. Takip testi mutasyonla ayırt edici.
