@@ -222,9 +222,35 @@ fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
     };
     let mut isleyici = Isleyici::new(ayarlar, kanallar);
     ham_depoyu_bagla(arg, ayarlar, &mut isleyici);
-    let sonuc = tek_seferlik(ayarlar, &mut isleyici);
-    isleyici.ham_bosalt();
-    bitir(arg, ayarlar, &isleyici, sonuc)
+    let log = &ayarlar.kaynaklar.log_yolu;
+    let erisim = tek_seferlik_tara(Path::new(log), &mut isleyici);
+    let mut eksikler = json_kaynaklarini_tara(ayarlar, &mut isleyici);
+    let site = ayarlar.kaynaklar.site_db.trim();
+    if ayarlar.hesap.aktif && !site.is_empty() {
+        match SiteDbKaynagi::kur(ayarlar, &isleyici.durum) {
+            Some(mut hesap) => {
+                println!("\nHesap alarmları (site veritabanı):");
+                // Geçmişi de incele ve sorgu hatasını tarama sonucuna yansıt.
+                if let Err(hata) = isleyici.kaynaktan_isle(&mut hesap, false) {
+                    eprintln!("Uyarı: {hata}");
+                    eksikler.push(format!("site veritabanı: {site}"));
+                }
+            }
+            None => eksikler.push(format!("site veritabanı: {site}")),
+        }
+    }
+    isleyici.ham_taramayi_bitir();
+    let mut kod = if eksikler.is_empty() { 0 } else { 3 };
+    if let Err(hata) = erisim {
+        eprintln!("Hata: '{}' okunamadı: {hata}", alert::kontrol_kacir(log));
+        eksikler.push(format!("erişim logu: {log}"));
+        kod = 1;
+    }
+    ozet_yazdir(arg, &isleyici);
+    for kaynak in eksikler {
+        println!("  Okunamayan kaynak: {}", alert::kontrol_kacir(&kaynak));
+    }
+    kod
 }
 
 /// `--takip` / `--panel`: canlı takip, Telegram, çapa ve (istenirse) panel.
@@ -270,7 +296,12 @@ async fn servis_komutu(arg: &Argumanlar, ayarlar: Ayarlar, panel: bool, bastan: 
     // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
     let sonuc = servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, bastan, panel).await;
     isleyici.ham_bosalt();
-    bitir(arg, &ayarlar, &isleyici, sonuc)
+    if let Err(hata) = sonuc {
+        eprintln!("Hata: '{}' okunamadı: {hata}", ayarlar.kaynaklar.log_yolu);
+        return 1;
+    }
+    ozet_yazdir(arg, &isleyici);
+    0
 }
 
 /// Ham olay deposu açıksa açar ve işleyiciye bağlar (8.4). Açılamazsa uyarır; izleme sürer (alarmlar yine
@@ -295,18 +326,13 @@ fn ham_depoyu_bagla(arg: &Argumanlar, ayarlar: &Ayarlar, isleyici: &mut Isleyici
     }
 }
 
-/// Tarama/takip sonucu: hata varsa yazar, özet ve veritabanı toplamını gösterir; çıkış kodu.
-fn bitir(arg: &Argumanlar, ayarlar: &Ayarlar, isleyici: &Isleyici, sonuc: io::Result<()>) -> i32 {
-    if let Err(hata) = sonuc {
-        eprintln!("Hata: '{}' okunamadı: {hata}", ayarlar.kaynaklar.log_yolu);
-        return 1;
-    }
+/// Tarama veya takip sonunda işlenen kayıtları ve veritabanı toplamını gösterir.
+fn ozet_yazdir(arg: &Argumanlar, isleyici: &Isleyici) {
     isleyici.ozet_yazdir();
     // Depo kanallar listesine taşındı (ownership); toplamı okumak için ayrı bağlantı açıyoruz.
     if let Ok(toplam) = OlayDeposu::ac(&arg.db_yolu).and_then(|d| d.alarm_sayisi()) {
         println!("  veritabanı   toplam {toplam} alarm ({})", arg.db_yolu.display());
     }
-    0
 }
 
 fn paneli_baslat(
@@ -364,23 +390,11 @@ fn paneli_baslat(
     println!("Panel: http://127.0.0.1:{port}");
 }
 
-/// Log dosyasını bir kez tarar; site veritabanı verildiyse onu da analiz eder.
-fn tek_seferlik(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> io::Result<()> {
-    let sonuc = tek_seferlik_tara(Path::new(&ayarlar.kaynaklar.log_yolu), isleyici);
-    json_kaynaklarini_tara(ayarlar, isleyici);
-    // Tek seferlik taramada geçmişin kendisi incelenmek istenir: sessiz öğrenme yok.
-    if let Some(mut hesap) = SiteDbKaynagi::kur_ve_ogret(ayarlar, isleyici, false) {
-        println!("\nHesap alarmları (site veritabanı):");
-        hesap.kontrol_et(isleyici);
-    }
-    sonuc
-}
-
-/// JSON-lines uygulama olayı kaynaklarını (8.8) baştan sona bir kez işler; kaynak başına ve toplam sayaç yazar.
-/// Okunamayan kaynak ya da eşleme uyarı verir, diğerleri işlenmeye devam eder.
-fn json_kaynaklarini_tara(ayarlar: &Ayarlar, isleyici: &mut Isleyici) {
+/// Tüm JSON kaynaklarını tarar ve özet için okunamayan kaynakları döndürür.
+fn json_kaynaklarini_tara(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> Vec<String> {
+    let mut eksikler = Vec::new();
     if ayarlar.kaynaklar.json.is_empty() {
-        return;
+        return eksikler;
     }
     let mut toplam = json_kaynak::JsonSayac::default();
     for j in &ayarlar.kaynaklar.json {
@@ -388,6 +402,7 @@ fn json_kaynaklarini_tara(ayarlar: &Ayarlar, isleyici: &mut Isleyici) {
             Ok(e) => e,
             Err(h) => {
                 eprintln!("Uyarı: {h}; kaynak atlandı");
+                eksikler.push(format!("JSON: {} (eşleme: {})", j.dosya.trim(), j.esleme.trim()));
                 continue;
             }
         };
@@ -406,13 +421,17 @@ fn json_kaynaklarini_tara(ayarlar: &Ayarlar, isleyici: &mut Isleyici) {
                 toplam.eslenmeyen += s.eslenmeyen;
                 toplam.bozuk += s.bozuk;
             }
-            Err(h) => eprintln!("Uyarı: JSON kaynağı {} okunamadı: {h}", yol.display()),
+            Err(h) => {
+                eprintln!("Uyarı: JSON kaynağı {} okunamadı: {h}", yol.display());
+                eksikler.push(format!("JSON: {}", yol.display()));
+            }
         }
     }
     println!(
         "JSON kaynakları toplam: {} olay, {} eşlenmeyen, {} bozuk satır",
         toplam.olay, toplam.eslenmeyen, toplam.bozuk
     );
+    eksikler
 }
 
 /// Dosyayı baştan sona bir kez okur, sonunda en çok 401/403 alan IP'leri yazdırır.

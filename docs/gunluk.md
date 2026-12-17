@@ -1213,3 +1213,14 @@ yönetici 200, `--dogrula` 0).
   yerine 6) ve yanlış alarm çıkıyor. Olaylar ve konum birlikte bekletilecek.
 - 8F, Faz 9'dan önce bitecek: kod taşınırken davranışın aynı kaldığını kanıtlamak, aynı anda hata düzeltirken mümkün değil.
 - İş bölümü: bağımsız görevler (8F.4-8F.7) GPT'ye, alarm kaydı ve kimliğe dokunanlar (8F.1-8F.3) sonraya.
+
+### 2026-12-17 — 8F.6 Tek seferlik tarama
+Önce geçici dizinde çalışan CLI testleriyle ilk taramada süre ve kota sınırlarını, eksik kaynakları ve
+çıkış kodlarının önceliğini sınayacağım. Son tampon yazımından sonra saklama temizliğini çalıştıracağım.
+Okunamayan ek kaynakları özette belirteceğim ve sağlam kaynakları işlemeyi sürdüreceğim.
+
+- İlk koşu (`cargo test --locked --test cli tarama_8f6_`): 7 testten 6'sı düştü. Eksik JSON, eksik site ve
+  sorgu hatası 3 yerine 0 verdi. Erişim logu hatasında özet yoktu. 42 günlük kayıt kaldı ve 10 MB kota
+  denemesinde kullanılan alan 17.432.576 bayttı. Tüm kaynakların okunabildiği test geçti.
+- Son tampon yazımından sonra süre ve kota denetimi çalışıyor. Ek kaynak okuma hatalarında tarama sürüyor,
+  özet eksikleri listeliyor ve çıkış kodu 3 oluyor. Erişim logu hatasında 1 öncelikli. Aynı 7 test geçti.

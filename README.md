@@ -164,6 +164,16 @@ Her çağrı tek bir komut çalıştırır: iki komut birlikte (`--dogrula --pan
 seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula`, `--capa-yaz` ve
 `--korelasyon` veritabanını salt-okunur açar; dosya yoksa oluşturmaz, hata verir.
 
+**Tek seferlik tarama** sonunda son olaylar yazılır, ardından ham depoya süre ve kota sınırları uygulanır.
+Okunamayan kaynaklar özette adlarıyla listelenir. Guard diğer kaynakları taramayı sürdürür.
+
+| Çıkış kodu | Anlamı |
+|---|---|
+| 0 | Etkin kaynakların tümü okundu. Boş `kaynaklar.site_db` veya kapalı hesap analizi site veritabanını tarama dışında bırakır. |
+| 1 | Erişim logu okunamadı veya tarama başlatılamadı. Erişim logu hatası varsa ek kaynaklar da eksik olsa sonuç 1 olur. |
+| 2 | Komut satırı seçenekleri geçersiz. |
+| 3 | Kısmi sonuç. Erişim logu okundu ancak en az bir JSON olay dosyası veya etkin site veritabanı okunamadı. |
+
 Ayarlar `ayarlar.json`'da (yoksa varsayılanlar); panelden değiştirilince yeniden başlatmadan uygulanır, her
 değer doğrulanır. Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
 

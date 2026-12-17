@@ -443,6 +443,14 @@ impl Isleyici {
         self.ham_bosalt();
     }
 
+    /// Tek seferlik taramada son grup da süre ve kota denetiminden geçer.
+    pub fn ham_taramayi_bitir(&mut self) {
+        if let Some(h) = self.ham.as_mut() {
+            h.son_temizlik = None;
+        }
+        self.ham_bosalt();
+    }
+
     /// Tampondaki olayları ham depoya yazar; zamanı geldiyse saklama temizliği yapar. Yazma hatası servisi
     /// durdurmaz: uyarı + sayaç, o toplu iş atılır (bellek sınırlı kalsın).
     pub fn ham_bosalt(&mut self) {

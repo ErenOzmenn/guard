@@ -37,7 +37,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 
 ## Görevler
 
-### [ ] 8F.6 Tarama sonunda temizlik, eksik kaynakta çıkış kodu (O2, O4)
+### [x] 8F.6 Tarama sonunda temizlik, eksik kaynakta çıkış kodu (O2, O4)
 - **Bugün:** temizlik yalnızca depo bağlanırken ve 600 sn'de bir çalışır (`src/isleyici.rs`, `ham_bosalt`). Deney: 42 günlük
   olay ilk taramadan sonra depoda. Eksik JSON kaynağı ya da site veritabanı varken çıkış kodu 0 (`src/main.rs`,
   `tek_seferlik`, `json_kaynaklarini_tara`).
@@ -115,3 +115,7 @@ sonuç türleri (Faz 9 planı).
 
 ## Bulunanlar
 (Liste dışı sorunlar buraya: tarih, dosya, ne görüldü, nasıl üretilir.)
+
+- 2026-12-17 — `tests/cli.rs`, `acikla_alarm_dayanak_olaylari_gosterir`: örnek girişler 30 Kasım 2026 tarihine
+  sabitlenmiş. Sistem saati bu tarihten 30 günden fazla ilerideyken testi çalıştırınca ilk taramanın süre temizliği
+  örnek kayıtları siler ve beş dayanak beklentisiyle çelişir. Kod incelemesiyle görüldü, ileri tarihte çalıştırılmadı.

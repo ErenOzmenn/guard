@@ -403,3 +403,169 @@ fn hesap_tabanli_giris_tespiti_uctan_uca() {
     drop(db);
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// 8F.6: Her test kendi dizininde gerçek CLI'yi bir kez çalıştırır.
+fn tarama(d: &std::path::PathBuf, kaynaklar: serde_json::Value) -> Output {
+    let ayar = serde_json::json!({
+        "kaynaklar": kaynaklar,
+        "ham_depo": {"yol":"ham.sqlite", "saklama_gun":30, "kota_mb":10}
+    });
+    std::fs::write(d.join("tarama.json"), ayar.to_string()).unwrap();
+    calistir(d, &["--ayarlar", "tarama.json", "--db", "alarm.sqlite"])
+}
+
+fn ham_okuyucu(d: &std::path::Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(d.join("ham.sqlite"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
+}
+
+fn web_satiri(zaman: chrono::DateTime<chrono::Utc>, yol: &str, ajan: &str) -> String {
+    let tarih = zaman.format("%d/%b/%Y:%H:%M:%S %z");
+    format!("192.0.2.1 - - [{tarih}] \"GET {yol} HTTP/1.1\" 200 10 \"-\" \"{ajan}\"\n")
+}
+
+#[test]
+fn tarama_8f6_ilk_komutta_sure_ve_bos_site_db() {
+    let d = dizin("8f6-sure");
+    let simdi = chrono::Utc::now();
+    let log = web_satiri(simdi - chrono::TimeDelta::days(42), "/eski", "test") + &web_satiri(simdi, "/yeni", "test");
+    std::fs::write(d.join("web.log"), log).unwrap();
+    let c = tarama(&d, serde_json::json!({"log_yolu":"web.log", "site_db":""}));
+    assert_eq!(c.status.code(), Some(0));
+    let (adet, yol): (i64, String) = ham_okuyucu(&d)
+        .query_row(
+            "SELECT COUNT(*), json_extract(ayrinti, '$.yol') FROM olaylar",
+            [],
+            |s| Ok((s.get(0)?, s.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(adet, 1, "42 günlük olay ilk taramada silinmeli");
+    assert_eq!(yol, "/yeni");
+    assert!(String::from_utf8_lossy(&c.stdout).contains("ham depo     1 olay"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn tarama_8f6_ilk_komutta_kota() {
+    let d = dizin("8f6-kota");
+    let simdi = chrono::Utc::now();
+    let satir = web_satiri(simdi - chrono::TimeDelta::hours(1), "/urun", &"d".repeat(700));
+    let log = satir.repeat(16_000) + &web_satiri(simdi, "/son", "test");
+    std::fs::write(d.join("web.log"), log).unwrap();
+    let c = tarama(&d, serde_json::json!({"log_yolu":"web.log"}));
+    assert_eq!(c.status.code(), Some(0));
+    let db = ham_okuyucu(&d);
+    let bayt: i64 = db.query_row(
+        "SELECT (page_count - freelist_count) * page_size FROM pragma_page_count(), pragma_freelist_count(), pragma_page_size()",
+        [], |s| s.get(0)).unwrap();
+    assert!(bayt <= 10 * 1024 * 1024, "ilk tarama sonunda {bayt} bayt");
+    let son: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM olaylar WHERE json_extract(ayrinti, '$.yol') = '/son'",
+            [],
+            |s| s.get(0),
+        )
+        .unwrap();
+    assert_eq!(son, 1, "en yeni kayıt korunmalı");
+    drop(db);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+fn json_ayari(d: &std::path::Path) -> serde_json::Value {
+    let kok = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kaynaklar");
+    std::fs::copy(kok.join("portfoy-demo.json"), d.join("demo.json")).unwrap();
+    let olay =
+        serde_json::json!({"ts":chrono::Utc::now().to_rfc3339(), "event":"authn_login_success", "user":"deneme"});
+    std::fs::write(d.join("demo.jsonl"), format!("{olay}\n")).unwrap();
+    serde_json::json!({"dosya":"demo.jsonl","esleme":"demo.json"})
+}
+
+#[test]
+fn tarama_8f6_eksik_json_sonraki_kaynagi_engellemez() {
+    let d = dizin("8f6-json");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    let esleme = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("kaynaklar/ornek-uygulama.json");
+    let eksik = serde_json::json!({"dosya":"eksik.jsonl", "esleme":esleme});
+    let c = tarama(
+        &d,
+        serde_json::json!({"log_yolu":"web.log","json":[eksik, json_ayari(&d)]}),
+    );
+    assert_eq!(c.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("eksik.jsonl"));
+    let adet: i64 = ham_okuyucu(&d)
+        .query_row(
+            "SELECT COUNT(*) FROM olaylar WHERE kaynak='json:portfoy-demo' AND kullanici='deneme'",
+            [],
+            |s| s.get(0),
+        )
+        .unwrap();
+    assert_eq!(adet, 1);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn tarama_8f6_eksik_site_db() {
+    let d = dizin("8f6-site-yok");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    let c = tarama(&d, serde_json::json!({"log_yolu":"web.log","site_db":"eksik.sqlite"}));
+    assert_eq!(c.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("eksik.sqlite"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn tarama_8f6_site_sorgusu_basarisiz() {
+    let d = dizin("8f6-site-sema");
+    std::fs::write(d.join("web.log"), "").unwrap();
+    rusqlite::Connection::open(d.join("semasiz.sqlite")).unwrap();
+    let c = tarama(&d, serde_json::json!({"log_yolu":"web.log","site_db":"semasiz.sqlite"}));
+    assert_eq!(c.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("semasiz.sqlite"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn tarama_8f6_erisim_logu_hatasi_oncelikli() {
+    let d = dizin("8f6-web-yok");
+    let c = tarama(
+        &d,
+        serde_json::json!({"log_yolu":"yok.log","site_db":"eksik.sqlite","json":[json_ayari(&d)]}),
+    );
+    assert_eq!(c.status.code(), Some(1));
+    let cikti = String::from_utf8_lossy(&c.stdout);
+    assert!(cikti.contains("yok.log") && cikti.contains("eksik.sqlite"), "{cikti}");
+    let adet: i64 = ham_okuyucu(&d)
+        .query_row("SELECT COUNT(*) FROM olaylar", [], |s| s.get(0))
+        .unwrap();
+    assert_eq!(adet, 1);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn tarama_8f6_tum_kaynaklar_okundu() {
+    let d = dizin("8f6-tam");
+    std::fs::write(d.join("web.log"), web_satiri(chrono::Utc::now(), "/test", "test")).unwrap();
+    let site = rusqlite::Connection::open(d.join("site.sqlite")).unwrap();
+    site.execute_batch(
+        "CREATE TABLE kullanicilar (id, kullanici_adi);
+         CREATE TABLE giris_denemeleri (id, kullanici_adi, ip, basarili, zaman);
+         CREATE TABLE sifre_degisiklikleri (id, kullanici_id, ip, zaman);
+         CREATE TABLE islemler (id, kullanici_id, sembol, tur, adet, fiyat, zaman);",
+    )
+    .unwrap();
+    site.execute(
+        "INSERT INTO giris_denemeleri VALUES (1, 'deneme', '192.0.2.1', 1, ?1)",
+        [chrono::Utc::now().to_rfc3339()],
+    )
+    .unwrap();
+    drop(site);
+    let c = tarama(
+        &d,
+        serde_json::json!({"log_yolu":"web.log","site_db":"site.sqlite","json":[json_ayari(&d)]}),
+    );
+    assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
+    let adet: i64 = ham_okuyucu(&d)
+        .query_row("SELECT COUNT(DISTINCT kaynak) FROM olaylar", [], |s| s.get(0))
+        .unwrap();
+    assert_eq!(adet, 3);
+    std::fs::remove_dir_all(d).unwrap();
+}
