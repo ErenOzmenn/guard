@@ -262,6 +262,8 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - `hesap_giris` yavaş tahmine kör ve şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki
   tablo). "Hesap ele geçirildi" demez, "bak" der.
 - Vaka kanıtı ve üstlenme tabloları hash zincirinin dışında; zincirde yapılan işlemin kaydı var.
+- `olaylar.db` 15 saniyeden uzun kilitli kalırsa (çok yavaş disk, dosyayı tutan başka bir program) o sırada üretilen alarm
+  kalıcı kayda giremez: konsola uyarı yazılır, diğer kanallar yine denenir, alarm sonradan yeniden üretilmez.
 - Yeni bağlanan bir kaynağın ilk satırları okunup konum yazılmadan (en çok 2 sn) süreç ölürse o satırlar yeniden
   okunmaz: kayıtlı konum yoksa takip dosyanın sonundan başlar.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).

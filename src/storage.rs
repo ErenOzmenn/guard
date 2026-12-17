@@ -183,6 +183,10 @@ pub struct AlarmFiltresi {
     pub limit: i64,
 }
 
+/// Veritabanı kilitliyken en çok bu kadar beklenir. Servis yazarken panel de yazar; süre aşılırsa alarm KAYDEDİLEMEZ
+/// (uyarı basılır, okuma konumu ilerler). 2 sn yavaş diskte yetmedi (Windows CI, 2026-12-17).
+const KILIT_BEKLEME: Duration = Duration::from_secs(15);
+
 impl OlayDeposu {
     /// Verilen dosyadaki veritabanını açar (yoksa oluşturur) ve tabloyu hazırlar.
     pub fn ac(yol: &Path) -> rusqlite::Result<Self> {
@@ -226,8 +230,7 @@ impl OlayDeposu {
     }
 
     fn hazirla(baglanti: Connection) -> rusqlite::Result<Self> {
-        // Servis yazarken panel de okuyup yazabilir: kilit varsa hemen hata verme, biraz bekle.
-        baglanti.busy_timeout(Duration::from_secs(2))?;
+        baglanti.busy_timeout(KILIT_BEKLEME)?;
         baglanti.execute_batch(
             "CREATE TABLE IF NOT EXISTS alarmlar (
                  id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -794,6 +797,31 @@ mod testler {
 
     fn alarm(aciklama: &str) -> Alarm {
         alarm_zamanli(aciklama, "2026-11-27T06:11:40+03:00")
+    }
+
+    /// Başka bir yazıcı kilidi 3 sn tutarken gelen alarm kaybolmaz (yavaş disk; Windows CI'da görüldü).
+    #[test]
+    fn uzun_kilitte_alarm_kaybolmaz() {
+        let yol = std::env::temp_dir().join(format!("pg-depo-{}-kilit.db", std::process::id()));
+        let _ = std::fs::remove_file(&yol);
+        let mut depo = OlayDeposu::ac(&yol).unwrap();
+        let (alindi, bekle) = std::sync::mpsc::channel();
+        let tutan = {
+            let yol = yol.clone();
+            std::thread::spawn(move || {
+                let d = OlayDeposu::ac(&yol).unwrap();
+                let islem = d.yazma_islemi().unwrap();
+                alindi.send(()).unwrap();
+                std::thread::sleep(Duration::from_secs(3));
+                drop(islem);
+            })
+        };
+        bekle.recv().unwrap();
+        depo.gonder(&alarm("kilitliyken")).unwrap();
+        tutan.join().unwrap();
+        assert_eq!(depo.zinciri_dogrula().unwrap().kayit_sayisi, 1);
+        drop(depo);
+        let _ = std::fs::remove_file(yol);
     }
 
     fn alarm_zamanli(aciklama: &str, zaman: &str) -> Alarm {

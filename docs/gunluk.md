@@ -1174,3 +1174,17 @@ yönetici 200, `--dogrula` 0).
   görülmedi. Takılma anındaki tek yığın örneği guard kodunda değil, mio 1.2.5 in Windows bekleme döngüsündeydi
   (tokio 1.54.1, SelectorInner::feed_events). Kök neden kanıtlanmadı, bilinen bir mio/tokio kaydı bulunamadı;
   geçici çözüm eklenmedi. Tek çekirdekli Windows makinede çalıştırılacaksa önce buna dönülmeli.
+
+### 2026-12-17 — Windows CI'ın gerçek nedeni: 2 sn'lik veritabanı kilidi
+- CI günlüğü okundu (kullanıcı giriş yaptı): düşen `tests/kabul.rs` DEĞİL, yukarıdaki "olası neden" yanlıştı. Düşenler üç
+  birim testi: `eylem::eszamanli_yazicilar...` ve `kuyruk::ayni_alarmi...` ("database is locked"), `panel::suresi_dolan...`
+  (1 sn'lik oturum, akış açılmadan doldu). İlk koşuda yalnızca üçüncüsü düşmüştü.
+- Kilit hatası üründe de önemli: `olaylar.db` 2 sn'den uzun kilitli kalırsa alarm yalnızca uyarı basıp kayboluyor; okuma
+  konumu ilerlediği için yeniden de üretilmiyor.
+- Plan: başarısız test (kilit 3 sn tutulurken alarm kaydı), bekleme süresi 15 sn; oturum testi yavaş makinede daha uzun
+  ömürle yeniden dener.
+- Sonuç: kilit testi 2 sn ile burada da aynı hatayla düştü, 15 sn ile geçti. Oturum testi 1, 5, 20 sn ömürle dener; oturum
+  bitişi koddan çıkarılınca hâlâ düşüyor. Kalan sınır README'de: 15 sn'yi aşan kilitte alarm yine kaybolur (yeniden
+  deneme kuyruğu yazılmadı).
+- `tests/kabul.rs` yarışı da gerçekti (tek çekirdekte üretildi) ama CI'yı kıran o değildi: CI birim testlerde durduğu için
+  kabul testleri Windows CI'da henüz hiç çalışmadı.

@@ -1097,7 +1097,11 @@ mod testler {
 
     /// Akış 3 sn içinde kapanırsa true (sunucu bağlantıyı bitirdi).
     async fn kapandi(akis: &mut reqwest::Response) -> bool {
-        let sinir = tokio::time::Instant::now() + Duration::from_secs(3);
+        kapandi_icinde(akis, Duration::from_secs(3)).await
+    }
+
+    async fn kapandi_icinde(akis: &mut reqwest::Response, sure: Duration) -> bool {
+        let sinir = tokio::time::Instant::now() + sure;
         loop {
             match tokio::time::timeout_at(sinir, akis.chunk()).await {
                 Ok(Ok(None)) | Ok(Err(_)) => return true,
@@ -1177,11 +1181,29 @@ mod testler {
 
     #[tokio::test]
     async fn suresi_dolan_oturumun_akisi_kapanir() {
-        let (adres, _durum, sifre) = sunucu("sure").await;
-        durum_suresi(&_durum, Duration::from_secs(1));
-        let a = giris_yap(&adres, &sifre).await;
-        let mut akis = akis_ac(&adres, &a).await;
-        assert!(kapandi(&mut akis).await, "süresi dolan oturumun akışı açık kaldı");
+        let (adres, durum, sifre) = sunucu("sure").await;
+        // Yavaş makinede 1 sn'lik oturum akış açılmadan dolabiliyor (401, Windows CI): daha uzun ömürle yeniden dene.
+        for sn in [1, 5, 20] {
+            durum_suresi(&durum, Duration::from_secs(sn));
+            let a = giris_yap(&adres, &sifre).await;
+            let mut akis = istemci()
+                .get(format!("{adres}/api/canli"))
+                .header(header::COOKIE, &a)
+                .send()
+                .await
+                .unwrap();
+            if akis.status() == 401 {
+                continue;
+            }
+            assert_eq!(akis.status(), 200);
+            let sinir = Duration::from_secs(sn + 3);
+            assert!(
+                kapandi_icinde(&mut akis, sinir).await,
+                "süresi dolan oturumun akışı açık kaldı"
+            );
+            return;
+        }
+        panic!("oturum 20 sn ömürle bile akış açılmadan doldu");
     }
 
     fn durum_suresi(d: &PanelDurumu, sure: Duration) {
