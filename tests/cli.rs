@@ -1,5 +1,5 @@
 //! Derlenmiş ikiliyle komut satırı davranışı (Faz 7.15). Her test kendi geçici dizininde çalışır:
-//! projenin `olaylar.db` / `ayarlar.json` / `panel-sifre.hash` dosyalarına dokunulmaz.
+//! projenin `olaylar.db` / `ayarlar.json` / `panel-kullanicilar.json` dosyalarına dokunulmaz.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -39,15 +39,28 @@ fn uyumsuz_secenekler_cikis_kodu_2_ve_dosya_olusmaz() {
 }
 
 #[test]
-fn sifre_sifirlama_olay_veritabani_acmaz() {
-    let d = dizin("sifre");
-    let c = calistir(&d, &["--panel-sifresi-sifirla", "--ayarlar", "ayarlar.json"]);
-    assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
-    assert!(d.join("panel-sifre.hash").is_file());
+fn kullanici_ekleme_ve_sifirlama() {
+    let d = dizin("kullanici");
+    // İlk kullanıcı yönetici olmalı.
+    let c = calistir(&d, &["--kullanici-ekle", "ali", "--rol", "analist"]);
+    assert_eq!(c.status.code(), Some(1));
+    assert!(!d.join("panel-kullanicilar.json").exists());
+
+    let sifre = |c: &Output| {
+        assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
+        let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+        let s = cikti.lines().find_map(|s| s.strip_prefix("Şifre: ")).unwrap();
+        s.to_string()
+    };
+    let ilk = sifre(&calistir(&d, &["--kullanici-ekle", "ayse", "--rol", "yonetici"]));
+    let yeni = sifre(&calistir(&d, &["--kullanici-sifirla", "ayse"]));
+    assert_ne!(ilk, yeni);
+    let dosya = std::fs::read_to_string(d.join("panel-kullanicilar.json")).unwrap();
     assert!(
-        !d.join("olaylar.db").exists(),
-        "şifre sıfırlama olay veritabanı oluşturdu"
+        !dosya.contains(&ilk) && !dosya.contains(&yeni),
+        "şifre düz metin yazıldı"
     );
+    assert_eq!(calistir(&d, &["--kullanici-sifirla", "yok"]).status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&d);
 }
 

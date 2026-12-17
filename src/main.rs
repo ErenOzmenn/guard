@@ -77,8 +77,8 @@ async fn main() {
     };
 
     // Şifre sıfırlama ayar dosyasına ya da veritabanına ihtiyaç duymaz: önce, hiçbir şey açmadan.
-    if arg.komut == Komut::SifreSifirla {
-        process::exit(sifre_sifirla(&arg));
+    if let Some(kod) = kullanici_komutu(&arg) {
+        process::exit(kod);
     }
 
     let mut ayarlar = match Ayarlar::yukle(&arg.ayarlar_yolu) {
@@ -121,19 +121,26 @@ async fn main() {
     process::exit(kod);
 }
 
-/// `--panel-sifresi-sifirla`: yeni şifre üretir, hash'ini ayar dosyasının yanına yazar.
-fn sifre_sifirla(arg: &Argumanlar) -> i32 {
-    match giris::yeni_sifre_uret(&arg.sifre_yolu()) {
+/// `--kullanici-ekle` ve `--kullanici-sifirla`: ayar dosyasını ve olay veritabanını açmaz. Başka komutta None.
+fn kullanici_komutu(arg: &Argumanlar) -> Option<i32> {
+    let (yol, eski) = (arg.kullanici_yolu(), arg.eski_sifre_yolu());
+    let (ad, sonuc) = match &arg.komut {
+        Komut::KullaniciEkle { ad, rol } => (ad, giris::yerelden_ekle(&yol, &eski, ad, *rol)),
+        Komut::KullaniciSifirla(ad) => (ad, giris::yerelden_sifirla(&yol, &eski, ad)),
+        _ => return None,
+    };
+    Some(match sonuc {
         Ok(sifre) => {
-            println!("Yeni panel şifresi: {sifre}");
-            println!("Bu şifre bir daha gösterilmeyecek; panele girdikten sonra değiştirebilirsin.");
+            println!("Kullanıcı: {}", ad.trim().to_ascii_lowercase());
+            println!("Şifre: {sifre}");
+            println!("Bu şifre bir daha gösterilmeyecek; panele girdikten sonra değiştirilebilir.");
             0
         }
         Err(hata) => {
-            eprintln!("Hata: şifre kaydedilemedi: {hata}");
+            eprintln!("Hata: {hata}");
             1
         }
-    }
+    })
 }
 
 /// Ölçüm ve inceleme komutları: olay veritabanına ve kanallara (Telegram dahil) dokunmaz.
@@ -290,22 +297,23 @@ fn paneli_baslat(
             eprintln!("Uyarı: {} oluşturulamadı: {hata}", arg.ayarlar_yolu.display());
         }
     }
-    let (giris, yeni_sifre) = match GirisYoneticisi::yukle_ya_da_olustur(&arg.sifre_yolu()) {
+    let (giris, tasindi) = match GirisYoneticisi::yukle(&arg.kullanici_yolu(), &arg.eski_sifre_yolu()) {
         Ok(sonuc) => sonuc,
+        Err(hata) if hata.kind() == io::ErrorKind::NotFound => {
+            eprintln!("Panel başlatılmadı: henüz kullanıcı yok. İlk yöneticiyi oluşturup yeniden başlatın:");
+            eprintln!("  portfoy-guard --kullanici-ekle AD --rol yonetici");
+            return;
+        }
         Err(hata) => {
-            eprintln!("Hata: panel şifresi okunamadı ({}): {hata}", arg.sifre_yolu().display());
-            eprintln!("Panel başlatılmadı. Sıfırlamak için: portfoy-guard --panel-sifresi-sifirla");
+            eprintln!("Hata: panel kullanıcıları okunamadı: {hata}. Panel başlatılmadı.");
             return;
         }
     };
-    if let Some(sifre) = yeni_sifre {
-        println!();
-        println!("==================== PANEL ŞİFRESİ (ilk açılış) ====================");
-        println!("  {sifre}");
-        println!("  Bu şifre bir daha gösterilmeyecek. Not al ya da panele girip değiştir.");
-        println!("  Unutursan: portfoy-guard --panel-sifresi-sifirla");
-        println!("=====================================================================");
-        println!();
+    if tasindi {
+        println!(
+            "Panel artık kullanıcı adı ister: eski panel şifresi '{}' kullanıcısına taşındı (şifre aynı).",
+            giris::TASINAN_AD
+        );
     }
 
     let port = ayarlar.panel.port;

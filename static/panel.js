@@ -820,6 +820,69 @@ async function sifreDegistir(olay) {
   }
 }
 
+/* ---------------- Kullanıcılar ve roller (8.14) ---------------- */
+
+/** Arayüzü role göre sadeleştirir. Yetki denetimi SUNUCUDADIR; burası yalnızca çalışmayacak düğmeleri gizler. */
+async function benYukle() {
+  let ben;
+  try { ben = await api("/api/ben"); } catch (_) { return; }
+  const yonetici = ben.rol === "yonetici";
+  $("#ben").textContent = `${ben.ad} (${ben.rol})`;
+  document.querySelectorAll(".yalniz-yonetici").forEach((e) => e.classList.toggle("gizli", !yonetici));
+  $("#analist-notu").classList.toggle("gizli", yonetici);
+  $("#ayar-formu").inert = !yonetici;
+  if (yonetici) kullanicilariYukle();
+}
+
+function kullaniciMesaji(sinif, metin) {
+  const m = $("#kullanici-mesaj");
+  m.className = `mesaj ${sinif}`;
+  m.textContent = metin;
+}
+
+/** Kullanıcı isteği gönderir, sonucu ve (varsa) bir kez gösterilen şifreyi yazar, listeyi yeniler. */
+async function kullaniciIstegi(yol, metot, govde, basari) {
+  try {
+    const r = await api(yol, { metot, govde });
+    kullaniciMesaji("basari", r.sifre ? `${basari} Şifre (bir daha gösterilmez): ${r.sifre}` : basari);
+  } catch (h) {
+    kullaniciMesaji("hata", h.message);
+  }
+  await kullanicilariYukle();
+}
+
+async function kullanicilariYukle() {
+  let liste;
+  try { liste = await api("/api/kullanicilar"); } catch (_) { return; }
+  $("#kullanici-satirlari").replaceChildren(...liste.map((k) => {
+    const yol = `/api/kullanicilar/${encodeURIComponent(k.ad)}`;
+    const tr = ogeYap("tr");
+    const islem = ogeYap("td");
+    const digerRol = k.rol === "yonetici" ? "analist" : "yonetici";
+    const dugme = (metin, soru, calistir) => {
+      const b = ogeYap("button", "kucuk", metin);
+      b.type = "button";
+      b.addEventListener("click", () => { if (confirm(soru)) calistir(); });
+      islem.append(b, " ");
+    };
+    dugme(`Rolü ${digerRol} yap`, `${k.ad}: rol ${digerRol} olsun mu? Oturumları kapanır.`,
+      () => kullaniciIstegi(`${yol}/rol`, "POST", { rol: digerRol }, `${k.ad} artık ${digerRol}.`));
+    dugme("Şifreyi sıfırla", `${k.ad}: yeni şifre üretilsin mi? Oturumları kapanır.`,
+      () => kullaniciIstegi(`${yol}/sifre-sifirla`, "POST", {}, `${k.ad} için yeni şifre üretildi.`));
+    dugme("Sil", `${k.ad} silinsin mi?`,
+      () => kullaniciIstegi(yol, "DELETE", {}, `${k.ad} silindi.`));
+    tr.append(ogeYap("td", "", k.ad), ogeYap("td", "", k.rol), islem);
+    return tr;
+  }));
+}
+
+async function kullaniciEkle(olay) {
+  olay.preventDefault();
+  const v = Object.fromEntries(new FormData(olay.target));
+  await kullaniciIstegi("/api/kullanicilar", "POST", { ad: v.ad, rol: v.rol }, `${v.ad} eklendi.`);
+  olay.target.reset();
+}
+
 /* ---------------- Zincirler (Faz 5.3) ---------------- */
 
 const ASAMALAR = [
@@ -883,6 +946,8 @@ async function zincirleriYukle() {
 document.addEventListener("DOMContentLoaded", () => {
   $("#cikis").addEventListener("click", cikisYap);
   $("#sifre-formu").addEventListener("submit", sifreDegistir);
+  $("#kullanici-formu").addEventListener("submit", kullaniciEkle);
+  benYukle();
   $("#denetim-dogrula").addEventListener("click", denetimiTetikle);
   denetimiYenile();
   setInterval(denetimiYenile, 60000);

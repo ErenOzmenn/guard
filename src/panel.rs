@@ -6,16 +6,16 @@
 use crate::alert::PanelAlarmi;
 use crate::ayarlar::{chat_id_gecerli, Ayarlar};
 use crate::denetim;
-use crate::giris::{self, GirisHatasi, GirisYoneticisi};
+use crate::giris::{self, GirisHatasi, GirisYoneticisi, Kimlik, Rol};
 use crate::isleyici::CalismaDurumu;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
 use crate::telegram::TelegramIstemci;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Local};
 use serde::Deserialize;
@@ -42,6 +42,26 @@ const ACIK_YOLLAR: [&str; 4] = ["/giris", "/giris.js", "/panel.css", "/api/giris
 /// bu başlıkla istek gönderemez (tarayıcı önce izin sorar, biz izin vermeyiz): CSRF koruması.
 const ISTEK_BASLIGI: &str = "x-guard-istegi";
 
+/// Kullanıcı dosyasının yeniden okunma aralığı: CLI ile silinen kullanıcının açık oturumu da kapansın.
+const KULLANICI_TAZELEME: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// İsteğin gerektirdiği rol (8.14). Varsayılan RET: aşağıda analiste açılmamış her değiştirici uç (yeni eklenip
+/// unutulan dahil) yönetici ister. Okuma uçlarından yalnızca kullanıcı yönetimi yöneticiye özeldir.
+fn gereken_rol(metot: &Method, yol: &str) -> Rol {
+    let analiste_acik = if metot == Method::GET {
+        !yol.starts_with("/api/kullanicilar")
+    } else {
+        // Kendi oturumu ve şifresi, denetimi yeniden doğrulatma, alarm inceleme durumu.
+        matches!(yol, "/api/cikis" | "/api/sifre" | "/api/denetim/dogrula")
+            || (yol.starts_with("/api/alarmlar/") && yol.ends_with("/durum"))
+    };
+    if analiste_acik {
+        Rol::Analist
+    } else {
+        Rol::Yonetici
+    }
+}
+
 /// Panelin bütün handler'larla paylaştığı durum.
 pub struct PanelDurumu {
     pub db_yolu: PathBuf,
@@ -61,10 +81,24 @@ pub struct PanelDurumu {
 pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
     let port = durum.port;
     denetim_baslat(&durum);
+    tokio::spawn(kullanicilari_tazele(durum.clone()));
     let uygulama = yonlendirici(durum);
     // Sadece bu bilgisayardan erişilebilir.
     let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     axum::serve(dinleyici, uygulama).await
+}
+
+async fn kullanicilari_tazele(durum: Arc<PanelDurumu>) {
+    let mut son_hata = None;
+    loop {
+        tokio::time::sleep(KULLANICI_TAZELEME).await;
+        let hata = durum.giris.tazele().err();
+        // Aynı hata her turda yeniden yazılmaz.
+        if let Some(h) = hata.as_ref().filter(|_| hata != son_hata) {
+            eprintln!("Uyarı: kullanıcı dosyası okunamıyor, eldeki liste geçerli: {h}");
+        }
+        son_hata = hata;
+    }
 }
 
 /// Bütün yollar ve güvenlik katmanı (testler gerçek dinleyiciyle rastgele portta kurar).
@@ -87,6 +121,11 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/giris", post(api_giris))
         .route("/api/cikis", post(api_cikis))
         .route("/api/sifre", post(api_sifre))
+        .route("/api/ben", get(|Extension(k): Extension<Kimlik>| async { Json(k) }))
+        .route("/api/kullanicilar", get(api_kullanicilar).post(api_kullanici_ekle))
+        .route("/api/kullanicilar/{ad}", delete(api_kullanici_sil))
+        .route("/api/kullanicilar/{ad}/rol", post(api_kullanici_rol))
+        .route("/api/kullanicilar/{ad}/sifre-sifirla", post(api_kullanici_sifirla))
         .route("/api/denetim", get(api_denetim))
         .route("/api/denetim/dogrula", post(api_denetim_dogrula))
         .route("/api/durum", get(api_durum))
@@ -115,7 +154,7 @@ fn hata(kod: StatusCode, mesaj: impl Into<String>) -> Response {
 }
 
 /// Her istekten önce çalışan güvenlik kontrolleri ve her cevaba eklenen güvenlik başlıkları.
-async fn guvenlik(State(d): State<Arc<PanelDurumu>>, istek: Request, sonraki: Next) -> Response {
+async fn guvenlik(State(d): State<Arc<PanelDurumu>>, mut istek: Request, sonraki: Next) -> Response {
     // DNS rebinding'e karşı: kötü niyetli bir alan adı 127.0.0.1'e yönlendirilse bile
     // Host başlığı o alan adı olur; sadece kendi adresimizi kabul ediyoruz.
     let host = istek
@@ -125,21 +164,26 @@ async fn guvenlik(State(d): State<Arc<PanelDurumu>>, istek: Request, sonraki: Ne
         .unwrap_or("");
     let izinli = [format!("127.0.0.1:{}", d.port), format!("localhost:{}", d.port)];
     let yol = istek.uri().path().to_string();
-    let giris_yapildi = istek_anahtari(istek.headers()).is_some_and(|a| d.giris.oturum_gecerli(&a));
+    let kimlik = istek_anahtari(istek.headers()).and_then(|a| d.giris.oturum_kimligi(&a));
 
     let mut cevap = if !izinli.iter().any(|h| h == host) {
         (StatusCode::FORBIDDEN, "Geçersiz Host başlığı").into_response()
     } else if istek.method() != Method::GET && !istek.headers().contains_key(ISTEK_BASLIGI) {
         hata(StatusCode::FORBIDDEN, "Eksik güvenlik başlığı")
-    } else if !giris_yapildi && !ACIK_YOLLAR.contains(&yol.as_str()) {
-        // Giriş yapılmamış: API'ye 401, sayfalara giriş sayfasına yönlendirme.
-        if yol.starts_with("/api/") {
-            hata(StatusCode::UNAUTHORIZED, "Giriş gerekli.")
-        } else {
-            (StatusCode::FOUND, [(header::LOCATION, "/giris")]).into_response()
-        }
-    } else {
+    } else if ACIK_YOLLAR.contains(&yol.as_str()) {
         sonraki.run(istek).await
+    } else if let Some(k) = kimlik {
+        if k.rol != Rol::Yonetici && gereken_rol(istek.method(), &yol) == Rol::Yonetici {
+            hata(StatusCode::FORBIDDEN, "Bu işlem için yönetici rolü gerekli.")
+        } else {
+            istek.extensions_mut().insert(k);
+            sonraki.run(istek).await
+        }
+    } else if yol.starts_with("/api/") {
+        // Giriş yapılmamış: API'ye 401, sayfalara giriş sayfasına yönlendirme.
+        hata(StatusCode::UNAUTHORIZED, "Giriş gerekli.")
+    } else {
+        (StatusCode::FOUND, [(header::LOCATION, "/giris")]).into_response()
     };
 
     let b = cevap.headers_mut();
@@ -161,19 +205,20 @@ fn istek_anahtari(basliklar: &HeaderMap) -> Option<String> {
 
 #[derive(Deserialize)]
 struct GirisIstegi {
+    kullanici: String,
     sifre: String,
 }
 
 async fn api_giris(State(d): State<Arc<PanelDurumu>>, Json(istek): Json<GirisIstegi>) -> Response {
-    match d.giris.giris_yap(istek.sifre).await {
-        Ok(anahtar) => (
+    match d.giris.giris_yap(&istek.kullanici, istek.sifre).await {
+        Ok((anahtar, _)) => (
             [(header::SET_COOKIE, giris::oturum_cerezi(&anahtar))],
             Json(json!({ "tamam": true })),
         )
             .into_response(),
-        Err(GirisHatasi::YanlisSifre) => {
-            eprintln!("Uyarı: panele hatalı şifreyle giriş denemesi");
-            hata(StatusCode::UNAUTHORIZED, "Şifre hatalı.")
+        Err(GirisHatasi::Hatali) => {
+            eprintln!("Uyarı: panele hatalı bilgilerle giriş denemesi");
+            hata(StatusCode::UNAUTHORIZED, "Kullanıcı adı ya da şifre hatalı.")
         }
         Err(GirisHatasi::Kilitli { kalan_sn }) => hata(
             StatusCode::TOO_MANY_REQUESTS,
@@ -202,11 +247,63 @@ struct SifreIstegi {
 
 async fn api_sifre(
     State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
     basliklar: HeaderMap,
     Json(istek): Json<SifreIstegi>,
 ) -> Response {
     let anahtar = istek_anahtari(&basliklar).unwrap_or_default();
-    match d.giris.sifre_degistir(istek.eski, istek.yeni, &anahtar).await {
+    match d.giris.sifre_degistir(&ben.ad, istek.eski, istek.yeni, &anahtar).await {
+        Ok(()) => Json(json!({ "tamam": true })).into_response(),
+        Err(h) => hata(StatusCode::BAD_REQUEST, h),
+    }
+}
+
+// Kullanıcı yönetimi (8.14): yetki `guvenlik` katmanında denetlenir (yalnızca yönetici).
+
+async fn api_kullanicilar(State(d): State<Arc<PanelDurumu>>) -> Json<Vec<Kimlik>> {
+    Json(d.giris.listele())
+}
+
+#[derive(Deserialize)]
+struct YeniKullanici {
+    ad: String,
+    rol: Rol,
+}
+
+/// Üretilen şifre yalnızca bu cevapta bir kez döner.
+async fn api_kullanici_ekle(State(d): State<Arc<PanelDurumu>>, Json(istek): Json<YeniKullanici>) -> Response {
+    match d.giris.kullanici_ekle(&istek.ad, istek.rol).await {
+        Ok(sifre) => Json(json!({ "sifre": sifre })).into_response(),
+        Err(h) => hata(StatusCode::BAD_REQUEST, h),
+    }
+}
+
+async fn api_kullanici_sifirla(State(d): State<Arc<PanelDurumu>>, Path(ad): Path<String>) -> Response {
+    match d.giris.sifre_sifirla(&ad).await {
+        Ok(sifre) => Json(json!({ "sifre": sifre })).into_response(),
+        Err(h) => hata(StatusCode::BAD_REQUEST, h),
+    }
+}
+
+#[derive(Deserialize)]
+struct RolIstegi {
+    rol: Rol,
+}
+
+async fn api_kullanici_rol(
+    State(d): State<Arc<PanelDurumu>>,
+    Path(ad): Path<String>,
+    Json(istek): Json<RolIstegi>,
+) -> Response {
+    tamam_ya_da_hata(d.giris.rol_degistir(&ad, istek.rol))
+}
+
+async fn api_kullanici_sil(State(d): State<Arc<PanelDurumu>>, Path(ad): Path<String>) -> Response {
+    tamam_ya_da_hata(d.giris.kullanici_sil(&ad))
+}
+
+fn tamam_ya_da_hata(sonuc: Result<(), String>) -> Response {
+    match sonuc {
         Ok(()) => Json(json!({ "tamam": true })).into_response(),
         Err(h) => hata(StatusCode::BAD_REQUEST, h),
     }
@@ -479,7 +576,9 @@ mod testler {
         let dizin = std::env::temp_dir().join(format!("pg-panel-{}-{ad}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dizin);
         std::fs::create_dir_all(&dizin).unwrap();
-        let (giris, sifre) = GirisYoneticisi::yukle_ya_da_olustur(&dizin.join("panel-sifre.hash")).unwrap();
+        let (yol, eski) = (dizin.join("panel-kullanicilar.json"), dizin.join("panel-sifre.hash"));
+        let sifre = giris::yerelden_ekle(&yol, &eski, "ayse", Rol::Yonetici).unwrap();
+        let (giris, _) = GirisYoneticisi::yukle(&yol, &eski).unwrap();
         let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = dinleyici.local_addr().unwrap().port();
         let durum = Arc::new(PanelDurumu {
@@ -497,19 +596,23 @@ mod testler {
         denetim_baslat(&durum);
         let uygulama = yonlendirici(durum.clone());
         tokio::spawn(async move { axum::serve(dinleyici, uygulama).await });
-        (format!("http://127.0.0.1:{port}"), durum, sifre.unwrap())
+        (format!("http://127.0.0.1:{port}"), durum, sifre)
     }
 
     fn istemci() -> reqwest::Client {
         reqwest::Client::builder().no_proxy().build().unwrap()
     }
 
-    /// Giriş yapar, oturum çerezini ("guard_oturum=...") döner.
+    /// Yönetici (`ayse`) olarak giriş yapar, oturum çerezini ("guard_oturum=...") döner.
     async fn giris_yap(adres: &str, sifre: &str) -> String {
+        giris_yap_ad(adres, "ayse", sifre).await
+    }
+
+    async fn giris_yap_ad(adres: &str, ad: &str, sifre: &str) -> String {
         let c = istemci()
             .post(format!("{adres}/api/giris"))
             .header(ISTEK_BASLIGI, "1")
-            .json(&json!({ "sifre": sifre }))
+            .json(&json!({ "kullanici": ad, "sifre": sifre }))
             .send()
             .await
             .unwrap();
@@ -765,6 +868,115 @@ mod testler {
         );
         assert_eq!(zincirler[0]["adimlar"][0]["id"], 1);
         assert!(zincirler[0].get("girdi_sirasi").is_none());
+    }
+
+    /// Değiştirici istek; durum kodu ve JSON gövdesi.
+    async fn gonder(
+        adres: &str,
+        cerez: &str,
+        metot: &str,
+        yol: &str,
+        govde: serde_json::Value,
+    ) -> (u16, serde_json::Value) {
+        let c = istemci()
+            .request(metot.parse().unwrap(), format!("{adres}{yol}"))
+            .header(ISTEK_BASLIGI, "1")
+            .header(header::COOKIE, cerez)
+            .json(&govde)
+            .send()
+            .await
+            .unwrap();
+        (c.status().as_u16(), c.json().await.unwrap_or_default())
+    }
+
+    /// 8.14 kabulü: analist ayar, kural ve kullanıcı uçlarında 403 alır (etkisi de olmaz); yönetici 200.
+    #[tokio::test]
+    async fn analist_403_yonetici_200() {
+        let (adres, durum, sifre) = sunucu("rol").await;
+        let ali = durum.giris.kullanici_ekle("ali", Rol::Analist).await.unwrap();
+        let analist = giris_yap_ad(&adres, "ali", &ali).await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        let mut yeni = Ayarlar::default();
+        yeni.brute_force.esik += 7;
+        let yeni = serde_json::to_value(&yeni).unwrap();
+
+        for (metot, yol, govde) in [
+            ("PUT", "/api/ayarlar", yeni.clone()),
+            ("POST", "/api/telegram/test", json!({ "chat_id": "1" })),
+            ("POST", "/api/telegram/sohbetler", json!({})),
+            ("GET", "/api/kullanicilar", json!({})),
+            ("POST", "/api/kullanicilar", json!({ "ad": "veli", "rol": "yonetici" })),
+            ("POST", "/api/kullanicilar/ali/rol", json!({ "rol": "yonetici" })),
+            ("POST", "/api/kullanicilar/ayse/sifre-sifirla", json!({})),
+            ("DELETE", "/api/kullanicilar/ayse", json!({})),
+        ] {
+            let (kod, _) = gonder(&adres, &analist, metot, yol, govde).await;
+            assert_eq!(kod, 403, "{metot} {yol}");
+        }
+        assert_eq!(*durum.ayarlar.borrow(), Ayarlar::default(), "reddedilen ayar uygulandı");
+        assert!(!durum.ayarlar_yolu.exists(), "reddedilen ayar yazıldı");
+        assert_eq!(durum.giris.listele().len(), 2);
+
+        assert_eq!(gonder(&adres, &yonetici, "PUT", "/api/ayarlar", yeni).await.0, 200);
+        assert_eq!(
+            durum.ayarlar.borrow().brute_force.esik,
+            Ayarlar::default().brute_force.esik + 7
+        );
+        // Analistin kendi işi açık: alarm durumu (alarm yok: 404, 403 değil) ve okuma uçları.
+        let (kod, _) = gonder(
+            &adres,
+            &analist,
+            "POST",
+            "/api/alarmlar/1/durum",
+            json!({ "durum": "incelendi" }),
+        )
+        .await;
+        assert_eq!(kod, 404);
+        let (kod, ben) = gonder(&adres, &analist, "GET", "/api/ben", json!({})).await;
+        assert_eq!((kod, ben), (200, json!({ "ad": "ali", "rol": "analist" })));
+    }
+
+    /// Listede olmayan değiştirici uç (ileride eklenip unutulan dahil) yönetici ister.
+    #[test]
+    fn varsayilan_yetki_ret() {
+        for yol in ["/api/yeni-uc", "/api/ayarlar", "/api/alarmlar/1/sil", "/api/sifre/x"] {
+            assert_eq!(gereken_rol(&Method::POST, yol), Rol::Yonetici, "{yol}");
+        }
+        assert_eq!(gereken_rol(&Method::POST, "/api/alarmlar/1/durum"), Rol::Analist);
+        assert_eq!(gereken_rol(&Method::GET, "/api/alarmlar"), Rol::Analist);
+    }
+
+    /// 8.14 kabulü: silinen ya da rolü düşen kullanıcının oturumu VE akışı kapanır; diğerleri etkilenmez.
+    #[tokio::test]
+    async fn silinen_ve_rolu_dusen_kullanicinin_akisi_kapanir() {
+        let (adres, durum, sifre) = sunucu("rol-akis").await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        let mut akis_y = akis_ac(&adres, &yonetici).await;
+        let (kod, c) = gonder(
+            &adres,
+            &yonetici,
+            "POST",
+            "/api/kullanicilar",
+            json!({ "ad": "ali", "rol": "yonetici" }),
+        )
+        .await;
+        assert_eq!(kod, 200);
+        let ali = c["sifre"].as_str().unwrap().to_string();
+
+        for (metot, yol, govde) in [
+            ("POST", "/api/kullanicilar/ali/rol", json!({ "rol": "analist" })),
+            ("DELETE", "/api/kullanicilar/ali", json!({})),
+        ] {
+            let cerez = giris_yap_ad(&adres, "ali", &ali).await;
+            let mut akis = akis_ac(&adres, &cerez).await;
+            assert_eq!(gonder(&adres, &yonetici, metot, yol, govde).await.0, 200);
+            assert!(kapandi(&mut akis).await, "{metot} {yol}: akış açık kaldı");
+            assert_eq!(gonder(&adres, &cerez, "GET", "/api/durum", json!({})).await.0, 401);
+        }
+        // Son yönetici kendini silemez; oturumu ve akışı sürer.
+        let (kod, _) = gonder(&adres, &yonetici, "DELETE", "/api/kullanicilar/ayse", json!({})).await;
+        assert_eq!(kod, 400);
+        assert!(alarm_aliyor(&durum, &mut akis_y).await);
     }
 
     /// 8.7 ilk teslim: alarmdan dayanak olaylara panel API'siyle ulaşılır; girişsiz 401; gösterim maskeli.

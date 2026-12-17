@@ -11,12 +11,14 @@
   <main class="giris-kutu">
     <div class="marka"><span class="logo" aria-hidden="true">◆</span><span>Portföy Guard</span></div>
     <form id="giris-formu">
-      <label for="sifre">Panel şifresi</label>
-      <input id="sifre" name="sifre" type="password" autocomplete="current-password" required autofocus>
+      <label for="kullanici">Kullanıcı adı</label>
+      <input id="kullanici" name="kullanici" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required autofocus>
+      <label for="sifre">Şifre</label>
+      <input id="sifre" name="sifre" type="password" autocomplete="current-password" required>
       <button class="birincil" type="submit">Giriş yap</button>
       <p id="giris-mesaj" class="mesaj hata" role="alert"></p>
     </form>
-    <p class="aciklama">İlk açılışta şifre guard'ın terminaline yazılır. Unuttuysan: <code>--panel-sifresi-sifirla</code></p>
+    <p class="aciklama">İlk yönetici: <code>--kullanici-ekle AD --rol yonetici</code>. Şifreni unuttuysan yöneticiden yenisini iste ya da guard'ın bilgisayarında <code>--kullanici-sifirla AD</code> çalıştır.</p>
   </main>
 </body>
 </html>

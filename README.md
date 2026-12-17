@@ -110,7 +110,10 @@ Sırlar yalnızca `.env`'de (git'e girmez), örnek: `.env.example` (`TELEGRAM_BO
 ## Kullanım
 
 ```powershell
-# Servis + panel (http://127.0.0.1:8080; ilk açılışta panel şifresi terminale bir kez yazılır)
+# İlk kurulum: panelin ilk yöneticisi (şifre terminale bir kez yazılır)
+portfoy-guard --kullanici-ekle ayse --rol yonetici
+
+# Servis + panel (http://127.0.0.1:8080)
 portfoy-guard --panel
 
 # Panelsiz canlı takip / bir logu bir kez tara (olaylar.db'ye yazar)
@@ -134,6 +137,15 @@ loggen --satir 1000000 --tohum 42 --turler hepsi --cikti uretilen/access.log
 portfoy-guard --degerlendir uretilen/access.log uretilen/etiketler.csv
 cargo build --release --features olcum && portfoy-guard --benchmark uretilen/access.log
 ```
+
+**Panel kullanıcıları:** iki rol var. `yonetici` her şeyi yapar; `analist` alarmları inceler, ayar, kural ve kullanıcı
+değiştiremez (yetki sunucuda denetlenir). Yönetici panelin Ayarlar ekranından kullanıcı ekler, siler, rolünü değiştirir ve
+şifresini sıfırlar. Şifresini unutan yönetici için guard'ın bilgisayarında `--kullanici-sifirla AD`. Kullanıcılar ayar
+dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id özetleri).
+
+**Eski tek şifreli kurulumdan geçiş:** bir şey yapmak gerekmez. İlk açılışta `panel-sifre.hash` aynı şifreyle `yonetici`
+kullanıcısına taşınır; girişte kullanıcı adı olarak `yonetici` yazılır. Eski dosya silinmez, artık okunmaz (kullanıcı
+dosyası silinirse yeniden kullanılır; geçişten sonra elle silinebilir). `--panel-sifresi-sifirla` kaldırıldı.
 
 Her çağrı tek bir komut çalıştırır: iki komut birlikte (`--dogrula --panel`) ya da komutun kullanmadığı bir
 seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula`, `--capa-yaz` ve

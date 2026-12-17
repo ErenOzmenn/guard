@@ -207,6 +207,7 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .tg-dugmeler { display: flex; flex-wrap: wrap; gap: 8px; }
 .tg-sonuc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tg-sohbet { font-family: ui-monospace, Consolas, monospace; }
+#ayarlar > .ayar-grubu { margin-top: 18px; }
 .ayar-alt { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0; background: var(--zemin); }
 .mesaj { font-size: 14px; }
 .mesaj.basari { color: var(--basari); }

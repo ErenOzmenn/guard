@@ -15,7 +15,8 @@
 //   --korelasyon   Olay veritabanındaki alarmlardan saldırı zincirlerini yaz (salt-okunur) ve çık.
 //   --acikla-alarm ID         Alarmın kuralı, kanıtı ve dayanak olayları (ham depodan, maskeli; salt-okunur).
 //   --sigma-kontrol DIZIN     Sigma kurallarını yükle, kabul edilen ve reddedilenleri (nedeniyle) yaz.
-//   --panel-sifresi-sifirla  Panel için yeni rastgele şifre üret, ekrana yaz ve çık.
+//   --kullanici-ekle AD --rol yonetici|analist  Panel kullanıcısı oluştur; şifresi terminale bir kez yazılır.
+//   --kullanici-sifirla AD    Panel kullanıcısına yeni rastgele şifre ver, terminale bir kez yaz.
 //   --benchmark LOG           Hız (ve `--features olcum` ile bellek) ölçümü; alarm gönderilmez.
 //   --degerlendir LOG CSV     loggen etiketlerine göre precision/recall/yanlış pozitif.
 //   --degerlendir-json JSONL CSV  loggen --json-cikti senaryosunda hesap tabanlı giriş kuralının ölçümü (8.11).
@@ -29,6 +30,7 @@
 // Her çağrı TEK bir komut çalıştırır (`Komut`, 7.15). Birden fazla komut ya da komutun kullanmadığı bir seçenek
 // verilirse açıklayıcı hata (çıkış kodu 2); önceden bazı birleşimlerde önce gelen dal sessizce kazanıyordu.
 
+use crate::giris::Rol;
 use std::path::PathBuf;
 
 /// Çalıştırılacak komut.
@@ -43,7 +45,13 @@ pub enum Komut {
     },
     Dogrula,
     CapaYaz,
-    SifreSifirla,
+    /// `--kullanici-ekle AD --rol ROL` (8.14).
+    KullaniciEkle {
+        ad: String,
+        rol: Rol,
+    },
+    /// `--kullanici-sifirla AD` (8.14).
+    KullaniciSifirla(String),
     Benchmark(PathBuf),
     /// (log, etiketler.csv)
     Degerlendir(PathBuf, PathBuf),
@@ -73,7 +81,8 @@ impl Komut {
             Komut::Servis { panel: false, .. } => "--takip",
             Komut::Dogrula => "--dogrula",
             Komut::CapaYaz => "--capa-yaz",
-            Komut::SifreSifirla => "--panel-sifresi-sifirla",
+            Komut::KullaniciEkle { .. } => "--kullanici-ekle",
+            Komut::KullaniciSifirla(_) => "--kullanici-sifirla",
             Komut::Benchmark(_) => "--benchmark",
             Komut::Degerlendir(..) => "--degerlendir",
             Komut::DegerlendirJson(..) => "--degerlendir-json",
@@ -108,7 +117,8 @@ impl Komut {
             Komut::TekSeferlik | Komut::Servis { .. } => (true, true, true),
             Komut::Dogrula | Komut::CapaYaz | Komut::Korelasyon | Komut::AciklaAlarm(_) => (false, true, false),
             Komut::HesapAcikla(_) => (false, false, true),
-            Komut::SifreSifirla
+            Komut::KullaniciEkle { .. }
+            | Komut::KullaniciSifirla(_)
             | Komut::Benchmark(_)
             | Komut::Degerlendir(..)
             | Komut::DegerlendirJson(..)
@@ -138,6 +148,7 @@ impl Argumanlar {
         let mut site_db = None;
         let mut ayarlar_yolu = None;
         let (mut takip, mut panel, mut bastan, mut ozet) = (false, false, false, None);
+        let mut rol = None;
         // Komut seçenekleri, verildikleri sırayla (birden fazlası hata).
         let mut komutlar: Vec<Komut> = Vec::new();
 
@@ -159,7 +170,21 @@ impl Argumanlar {
                     komutlar.push(Komut::AciklaAlarm(id));
                 }
                 "--sigma-kontrol" => komutlar.push(Komut::SigmaKontrol(PathBuf::from(d("--sigma-kontrol")?))),
-                "--panel-sifresi-sifirla" => komutlar.push(Komut::SifreSifirla),
+                // Rol aşağıda `--rol`dan konur; verilmezse hata (sessiz varsayılan rol yok).
+                "--kullanici-ekle" => komutlar.push(Komut::KullaniciEkle {
+                    ad: d("--kullanici-ekle")?,
+                    rol: Rol::Analist,
+                }),
+                "--rol" => {
+                    let r = d("--rol")?;
+                    rol = Some(Rol::addan(&r).ok_or_else(|| format!("--rol yonetici ya da analist olmalı (verilen: {r:?})"))?);
+                }
+                "--kullanici-sifirla" => komutlar.push(Komut::KullaniciSifirla(d("--kullanici-sifirla")?)),
+                "--panel-sifresi-sifirla" => {
+                    return Err(String::from(
+                        "--panel-sifresi-sifirla kaldırıldı: --kullanici-sifirla AD kullanın (eski tek şifrenin adı: yonetici)",
+                    ))
+                }
                 "--db" => db_yolu = Some(PathBuf::from(d("--db")?)),
                 "--site-db" => site_db = Some(PathBuf::from(d("--site-db")?)),
                 "--ayarlar" => ayarlar_yolu = Some(PathBuf::from(d("--ayarlar")?)),
@@ -218,6 +243,14 @@ impl Argumanlar {
             (_, Some(_)) => return Err(String::from("--ozet yalnızca --tekrar-oynat ile kullanılır")),
             (_, None) => {}
         }
+        match (&mut komut, rol) {
+            (Komut::KullaniciEkle { rol: hedef, .. }, Some(r)) => *hedef = r,
+            (Komut::KullaniciEkle { .. }, None) => {
+                return Err(String::from("--kullanici-ekle için --rol yonetici|analist gerekli"))
+            }
+            (_, Some(_)) => return Err(String::from("--rol yalnızca --kullanici-ekle ile kullanılır")),
+            (_, None) => {}
+        }
         let (log_izinli, db_izinli, site_izinli) = komut.izinli();
         let reddet = |secenek: &str| Err(format!("{secenek} {} ile kullanılmaz", komut.ad()));
         if log_yolu.is_some() && !log_izinli {
@@ -239,8 +272,13 @@ impl Argumanlar {
         })
     }
 
-    /// Panel şifresinin hash'inin tutulduğu dosya: ayarlar dosyasının yanında.
-    pub fn sifre_yolu(&self) -> PathBuf {
+    /// Panel kullanıcıları (8.14): ayarlar dosyasının yanında.
+    pub fn kullanici_yolu(&self) -> PathBuf {
+        self.ayarlar_yolu.with_file_name("panel-kullanicilar.json")
+    }
+
+    /// 8.14 öncesinin tek panel şifresi; kullanıcı dosyası yoksa buradan taşınır.
+    pub fn eski_sifre_yolu(&self) -> PathBuf {
         self.ayarlar_yolu.with_file_name("panel-sifre.hash")
     }
 }
@@ -333,7 +371,17 @@ mod testler {
             (&["--korelasyon", "--db", "x.db"], Komut::Korelasyon),
             (&["--acikla-alarm", "7", "--db", "x.db"], Komut::AciklaAlarm(7)),
             (&["--sigma-kontrol", "k"], Komut::SigmaKontrol(p("k"))),
-            (&["--panel-sifresi-sifirla", "--ayarlar", "a.json"], Komut::SifreSifirla),
+            (
+                &["--kullanici-ekle", "ayse", "--rol", "yonetici", "--ayarlar", "a.json"],
+                Komut::KullaniciEkle {
+                    ad: String::from("ayse"),
+                    rol: Rol::Yonetici,
+                },
+            ),
+            (
+                &["--kullanici-sifirla", "ayse"],
+                Komut::KullaniciSifirla(String::from("ayse")),
+            ),
             (
                 &["--benchmark", "a.log", "--ayarlar", "a.json"],
                 Komut::Benchmark(p("a.log")),
@@ -384,6 +432,12 @@ mod testler {
         assert!(oku(&["--tekrar-oynat", "a.log", "--takip"]).is_err());
         assert!(oku(&["--tekrar-oynat", "a.log", "--benchmark", "b.log"]).is_err());
         assert!(oku(&["--ozet", "o.json"]).is_err(), "--ozet tek başına anlamsız");
+        assert!(oku(&["--kullanici-ekle", "ayse"]).is_err(), "rol açıkça verilmeli");
+        assert!(oku(&["--kullanici-ekle", "ayse", "--rol", "admin"]).is_err());
+        assert!(oku(&["--panel", "--rol", "analist"]).is_err());
+        // Kaldırılan seçenek yerine geçeni söyler.
+        let h = oku(&["--panel-sifresi-sifirla"]).unwrap_err();
+        assert!(h.contains("--kullanici-sifirla"), "{h}");
     }
 
     /// Uyumsuz birleşimler hata vermeli (önceden bazılarında önce gelen dal kazanıyordu).
@@ -397,8 +451,8 @@ mod testler {
             &["--korelasyon", "--dogrula"],
             &["--korelasyon", "--site-db", "s.db"],
             &["--sigma-kontrol", "k", "--db", "x.db"],
-            &["--panel-sifresi-sifirla", "--takip"],
-            &["--panel-sifresi-sifirla", "--dogrula"],
+            &["--kullanici-sifirla", "ayse", "--takip"],
+            &["--kullanici-ekle", "ayse", "--rol", "analist", "--dogrula"],
             &["--dogrula", "a.log"],
             &["--dogrula", "--site-db", "s.db"],
             &["--acikla", "satir", "--db", "x.db"],

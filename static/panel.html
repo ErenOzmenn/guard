@@ -22,6 +22,7 @@
     <div id="baglanti" class="baglanti" title="Canlı bağlantı durumu">
       <span class="nokta"></span><span class="metin">Bağlanıyor…</span>
     </div>
+    <span id="ben" class="soluk"></span>
     <button id="cikis" class="kucuk" type="button">Çıkış</button>
   </header>
 
@@ -123,17 +124,18 @@
 
     <!-- AYARLAR -->
     <section id="ayarlar" class="bolum">
-      <p class="aciklama">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
+      <p id="analist-notu" class="aciklama gizli">Ayarları yalnızca yönetici değiştirebilir; burada salt-okunur görünür.</p>
+      <p class="aciklama yalniz-yonetici">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
       <form id="ayar-formu" class="ayar-formu"></form>
-      <div class="ayar-alt">
+      <div class="ayar-alt yalniz-yonetici">
         <button id="ayar-kaydet" class="birincil" type="button">Kaydet ve uygula</button>
         <button id="ayar-geri" type="button">Değişiklikleri geri al</button>
         <div id="ayar-mesaj" class="mesaj" role="status"></div>
       </div>
 
       <form id="sifre-formu" class="ayar-grubu sifre-formu">
-        <h3>Panel şifresini değiştir</h3>
-        <p class="grup-aciklama">En az 10 karakter. Değiştirince bu tarayıcı dışındaki bütün oturumlar kapanır.</p>
+        <h3>Kendi şifreni değiştir</h3>
+        <p class="grup-aciklama">En az 10 karakter. Değiştirince bu tarayıcı dışındaki oturumların kapanır.</p>
         <label class="alan genis"><span class="alan-ad">Mevcut şifre</span>
           <input name="eski" type="password" autocomplete="current-password" required></label>
         <label class="alan genis"><span class="alan-ad">Yeni şifre</span>
@@ -143,6 +145,25 @@
         <button type="submit">Şifreyi değiştir</button>
         <div id="sifre-mesaj" class="mesaj" role="status"></div>
       </form>
+
+      <div class="ayar-grubu yalniz-yonetici">
+        <h3>Kullanıcılar</h3>
+        <p class="grup-aciklama">Analist alarmları inceler; ayar, kural ve kullanıcı değiştiremez. Silinen, rolü ya da şifresi değişen kullanıcının oturumları hemen kapanır.</p>
+        <div class="tablo-kap">
+          <table class="tablo">
+            <thead><tr><th>Ad</th><th>Rol</th><th>İşlem</th></tr></thead>
+            <tbody id="kullanici-satirlari"></tbody>
+          </table>
+        </div>
+        <form id="kullanici-formu" class="filtre">
+          <label>Yeni kullanıcı <input name="ad" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+          <label>Rol
+            <select name="rol"><option value="analist">analist</option><option value="yonetici">yonetici</option></select>
+          </label>
+          <button type="submit">Ekle</button>
+        </form>
+        <div id="kullanici-mesaj" class="mesaj" role="status"></div>
+      </div>
     </section>
   </main>
 </body>

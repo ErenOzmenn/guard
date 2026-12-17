@@ -1045,3 +1045,21 @@ Testler:
 Canlı deneme (geçici klasör): JSON dosyası silinince "okunamıyor (NotFound)", boş erişim logunda 1 dk sonra
 "sessiz" uyarısı geldi. 5 tohumlu `--degerlendir` çıktısı önceki ikiliyle bayt bayt aynı. Modül testleri
 uygulamayla aynı adımda yazıldı. Takip testi mutasyonla ayırt edici.
+
+### 2026-12-17 — 8.14 Kullanıcılar ve roller
+Tek panel şifresinden kullanıcı adı + şifreye geçildi. Kararlar:
+- **Dosya:** kullanıcılar ayar dosyasının yanında, `panel-kullanicilar.json` (ad, rol, Argon2id özeti). Dosya tek
+  doğru kaynak: panel her değişiklikten önce yeniden okur, ayrıca 5 sn'de bir tazeler. Böylece guard çalışırken CLI'nin
+  yaptığı değişiklik ezilmez ve oturumlara yansır. İki sürecin aynı anda yazması arasında kilit yok (bilinen sınır).
+- **İlk yönetici** yalnızca yerelden: `--kullanici-ekle AD --rol yonetici`. Kullanıcı yoksa panel açılmaz, ne yapılacağını
+  söyler. Son yönetici silinemez, rolü düşürülemez.
+- **Geçiş:** `panel-sifre.hash` aynı şifreyle `yonetici` kullanıcısına taşınır. Kullanıcı dosyası bozuksa eski şifreye
+  DÜŞÜLMEZ (hata verilir).
+- **Yetki varsayılan ret:** `panel::gereken_rol`. Analiste açıkça açılmayan her değiştirici uç yönetici ister; yeni bir uç
+  eklenip listeye konması unutulursa kapalı kalır.
+- **Oturum** açıldığı andaki rol ve şifre özetine bağlı. Silme, rol değişimi ve sıfırlama oturumu ve canlı akışı kapatır.
+- **Kilit** ada göre (5 dk'da 5) ve toplamda (20). Önceden tek sayaç vardı; bir analistin yanlışları yöneticiyi
+  kilitlerdi, başarılı bir giriş de herkesin sayacını sıfırlardı. Olmayan ad aynı hatayı alır ve aynı Argon2 işini yapar.
+
+Testler uygulamayla aynı adımda yazıldı. Mutasyon: yetki denetimi kapatılınca `analist_403_yonetici_200`, oturum kapatma
+devre dışı kalınca 5 test kırmızı. Panel geçici klasörde iki rolle elle denendi.

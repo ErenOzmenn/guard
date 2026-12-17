@@ -13,7 +13,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const cevap = await fetch("/api/giris", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Guard-Istegi": "1" },
-        body: JSON.stringify({ sifre: document.getElementById("sifre").value }),
+        body: JSON.stringify({
+          kullanici: document.getElementById("kullanici").value,
+          sifre: document.getElementById("sifre").value,
+        }),
       });
       if (cevap.ok) {
         location.href = "/";

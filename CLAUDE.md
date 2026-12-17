@@ -43,8 +43,8 @@ Ayrıntısı `YOL_HARITASI.md` bölüm 0'da; özeti:
    tetikleyiciler; `--dogrula` ve panelde "Denetim kaydı". Sondan silme için dış çapa Faz 4.3'te eklendi
    (`.capa` dosyası, isteğe bağlı Telegram'a son hash).
 9. ✅ Tarama dedektörü: hassas yollar, saldırı aracı user-agent'ları, kısa sürede çok 404
-10. ✅ Panel girişi: ilk açılışta rastgele şifre terminale yazılır, hash'i panel-sifre.hash'te;
-    `--panel-sifresi-sifirla`. 5 dk'da 5 yanlış denemede kilit.
+10. ✅ Panel girişi: kullanıcı adı + şifre, roller `yonetici` ve `analist` (8.14); kullanıcılar `panel-kullanicilar.json`'da;
+    `--kullanici-ekle AD --rol ROL`, `--kullanici-sifirla AD`. 5 dk'da aynı ada 5 (toplam 20) yanlış denemede kilit.
 
 Faz 0 öncesi fikirlerden son hash'i dışarıya çapalamak (Faz 4.3) ve saldırı senaryosu aracı (`saldiri_sim`, Faz 1.1)
 yapıldı. Açık kalanlar: panelde grafikler, e-posta kanalı (ve `YOL_HARITASI.md` Faz 5).

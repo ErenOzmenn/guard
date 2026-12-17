@@ -17,7 +17,7 @@
 | **A1. Uzak, kimliksiz** (internetten) | Siteye istediği HTTP isteğini atar; log satırının yol, user-agent, (proxy güvenilirse) IP alanlarını ve giriş formuna yazılan kullanıcı adını kontrol eder | Bütün dedektörler; ayrıca guard'ın kendisine karşı (aşağıda) |
 | **A2. Geçerli hesabı olan kullanıcı** | Kendi oturumuyla başkasının kaydını dener | `id_tarama` |
 | **A3. Çerez çalan** (XSS, kötü amaçlı eklenti, ele geçirilmiş cihaz) | Kurbanın oturumunu başka makineden kullanır | `oturum_ele_gecirme` |
-| **A4. Sunucuda yerel, yetkisiz süreç** | 127.0.0.1'e bağlanabilir (panel), dosya izinlerine göre okur | Panel girişi, Host denetimi, CSRF başlığı |
+| **A4. Sunucuda yerel, yetkisiz süreç** | 127.0.0.1'e bağlanabilir (panel), dosya izinlerine göre okur | Panel girişi (kullanıcı başına şifre, kilit), rol denetimi, Host denetimi, CSRF başlığı |
 | **A5. Sunucuda dosyaya yazabilen** | `olaylar.db`, `ayarlar.json`, kural dosyası, çapa dosyasını değiştirebilir | Hash zinciri + tetikleyiciler + **dış** çapa; ayar/kural doğrulaması |
 
 ## Guard'ın kendi saldırı yüzeyi ve önlemler
