@@ -615,11 +615,20 @@ impl Rastgele {
 // - zor:nat: tek ofis IP'sinden 8-15 FARKLI hesap 1-2 yanlış şifreden sonra giriyor (IP başına çok hata,
 //   hesap başına az: hesap tabanlı kural alarm vermemeli).
 // - hesap_giris: hedef hesaba 6-15 başarısız giriş (tek IP ya da dağıtık), ardından başarılı giriş.
+//
+// `zor` istenirse (8.20) bunlara EK olarak, ayrı rastgele akışla (temel olaylar değişmez):
+// - zor:israrci: gerçek kullanıcı kendi IP'sinden 5-9 yanlış şifreden sonra giriyor (eşiğin ÜSTÜNDE).
+// - zor:ayni_ad: birinci uygulamada `admin`e 6-15 başarısız giriş, hemen ardından İKİNCİ uygulamada `admin` başarılı.
+// - hesap_giris/yavas: 6-15 deneme, araları 4-10 dk (varsayılan pencere 15 dk).
 
 /// JSON senaryosundaki saldırı türü (guard'ın alarm türüyle aynı).
 pub const HESAP_GIRIS_TURU: &str = "hesap_giris";
 /// Saldırıların hedeflediği hesaplar (normal kullanıcılardan ayrı adlar).
 const HEDEF_HESAPLAR: [&str; 5] = ["admin", "root", "destek", "muhasebe", "yonetici"];
+/// Yavaş saldırıların hedefleri: temel senaryonun hedefleriyle çakışıp onun sonucunu değiştirmesin.
+const YAVAS_HEDEFLER: [&str; 4] = ["finans", "depo", "satis", "arsiv"];
+/// `zor:ayni_ad` senaryosunun ikinci uygulaması (satırda `app` alanı).
+pub const IKINCI_UYGULAMA: &str = "ikinci";
 const OFIS_IP: &str = "198.51.100.200";
 
 /// JSON satırının etiketi.
@@ -645,10 +654,11 @@ struct GirisOlayi {
     ip: String,
     basarili: bool,
     etiket: JsonEtiket,
+    ikinci_uygulama: bool,
 }
 
 /// Güvenlik logunu üretir (zaman sıralı). Süre ve bölüm sayısı erişim loguyla aynı ayarlardan türer.
-pub fn uret_json(ayar: &UretecAyari) -> Vec<JsonSatir> {
+pub fn uret_json(ayar: &UretecAyari, zor: bool) -> Vec<JsonSatir> {
     let mut r = Rastgele::new(ayar.tohum ^ 0x4A53_4F4E_0811_0811);
     let hiz = if ayar.ortalama_hiz.is_finite() && ayar.ortalama_hiz > 0.0 {
         ayar.ortalama_hiz
@@ -680,6 +690,7 @@ pub fn uret_json(ayar: &UretecAyari) -> Vec<JsonSatir> {
             ip: ip.to_string(),
             basarili,
             etiket,
+            ikinci_uygulama: false,
         })
     };
 
@@ -741,25 +752,80 @@ pub fn uret_json(ayar: &UretecAyari) -> Vec<JsonSatir> {
         ekle(ms, hedef, &saldirgan, true, etiket);
     }
 
+    let mut ikinci = Vec::new();
+    if zor {
+        let mut r = Rastgele::new(ayar.tohum ^ 0x5A4F_5200_0820_0820);
+        for _ in 0..adet {
+            let (hesap, ip) = r.sec(&kullanicilar).clone();
+            let mut ms = r.aralik(0, sure_ms);
+            for _ in 0..r.aralik(5, 9) {
+                ekle(ms, &hesap, &ip, false, normal(&hesap, "zor:israrci"));
+                ms += r.aralik(5_000, 60_000);
+            }
+            ekle(ms, &hesap, &ip, true, normal(&hesap, "zor:israrci"));
+        }
+        for bolum in adet + 1..=adet * 2 {
+            let hedef = *r.sec(&YAVAS_HEDEFLER);
+            let saldirgan = format!("203.0.113.{}", bolum % 250 + 1);
+            let etiket = JsonEtiket {
+                tur: HESAP_GIRIS_TURU,
+                bolum,
+                hesap: hedef.to_string(),
+                not: "yavas",
+            };
+            let mut ms = r.aralik(0, sure_ms);
+            for _ in 0..r.aralik(6, 15) {
+                ekle(ms, hedef, &saldirgan, false, etiket.clone());
+                ms += r.aralik(240_000, 600_000);
+            }
+            ekle(ms, hedef, &saldirgan, true, etiket);
+        }
+        for _ in 0..adet {
+            let mut ms = r.aralik(0, sure_ms);
+            // Hedef ad temel saldırılarınkinden ayrı: birinci uygulamadaki serisi yalnızca buradan gelsin.
+            for _ in 0..r.aralik(6, 15) {
+                ekle(
+                    ms,
+                    "ortak-admin",
+                    "203.0.113.251",
+                    false,
+                    normal("ortak-admin", "zor:ayni_ad"),
+                );
+                ms += r.aralik(5_000, 40_000);
+            }
+            ikinci.push(GirisOlayi {
+                ms,
+                hesap: String::from("ortak-admin"),
+                ip: String::from("192.0.2.250"),
+                basarili: true,
+                etiket: normal("ortak-admin", "zor:ayni_ad"),
+                ikinci_uygulama: true,
+            });
+        }
+    }
+
+    olaylar.extend(ikinci);
     olaylar.sort_by_key(|o| o.ms);
     olaylar
         .into_iter()
         .map(|o| {
             let zaman = ayar.baslangic + TimeDelta::milliseconds(o.ms as i64);
-            let olay = if o.basarili {
+            let ad = if o.basarili {
                 "authn_login_success"
             } else {
                 "authn_login_fail"
             };
-            let metin = serde_json::json!({
+            let mut olay = serde_json::json!({
                 "ts": zaman.format("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
-                "event": olay,
+                "event": ad,
                 "user": o.hesap,
                 "ip": o.ip,
-            })
-            .to_string();
+            });
+            if o.ikinci_uygulama {
+                olay["app"] = IKINCI_UYGULAMA.into();
+            }
             JsonSatir {
-                metin,
+                metin: olay.to_string(),
                 etiket: o.etiket,
             }
         })

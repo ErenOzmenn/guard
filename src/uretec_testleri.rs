@@ -181,12 +181,12 @@ fn zincir_bolumu_tek_ip_uc_asama_sirali_ve_varsayilanda_yok() {
 
 #[test]
 fn json_senaryosu_tekrarlanabilir_ve_erisim_logundan_bagimsiz() {
-    let a = uret_json(&kucuk(7));
-    assert_eq!(a, uret_json(&kucuk(7)));
-    assert_ne!(a, uret_json(&kucuk(8)));
+    let a = uret_json(&kucuk(7), false);
+    assert_eq!(a, uret_json(&kucuk(7), false));
+    assert_ne!(a, uret_json(&kucuk(8), false));
     // Erişim logu JSON üretiminden etkilenmez (ayrı rastgele akış): önce/sonra aynı.
     let (once, _) = hepsi(&kucuk(7));
-    let _ = uret_json(&kucuk(7));
+    let _ = uret_json(&kucuk(7), false);
     assert_eq!(once, hepsi(&kucuk(7)).0);
 }
 
@@ -195,7 +195,7 @@ fn json_senaryosu_demo_eslemesiyle_okunur_ve_etiketleri_tutarli() {
     use crate::json_kaynak::{Ceviri, Esleme};
     use crate::olay_kaydi::Konum;
     let esleme = Esleme::metinden(include_str!("../kaynaklar/portfoy-demo.json")).unwrap();
-    let satirlar = uret_json(&kucuk(42));
+    let satirlar = uret_json(&kucuk(42), false);
     let mut onceki = None;
     let mut bolumler = std::collections::BTreeMap::<u32, (u32, u32)>::new();
     let mut notlar = std::collections::BTreeSet::new();
@@ -227,4 +227,22 @@ fn json_senaryosu_demo_eslemesiyle_okunur_ve_etiketleri_tutarli() {
     for not in ["zor:unutkan", "zor:nat", "zor:yanlis_sifre"] {
         assert!(notlar.contains(not), "{not} senaryosu yok: {notlar:?}");
     }
+}
+
+/// 8.20: zor bölümler temel olayları değiştirmez (çıkarılınca aynı sıra kalır); üç yeni senaryo da üretilir.
+#[test]
+fn json_zor_senaryo_temel_olaylari_degistirmez() {
+    let temel = uret_json(&kucuk(42), false);
+    let zor = uret_json(&kucuk(42), true);
+    let yeni = ["zor:israrci", "zor:ayni_ad", "yavas"];
+    let kalan: Vec<_> = zor.iter().filter(|s| !yeni.contains(&s.etiket.not)).cloned().collect();
+    assert_eq!(kalan, temel);
+    for not in yeni {
+        assert!(zor.iter().any(|s| s.etiket.not == not), "{not} yok");
+    }
+    let ikinci: Vec<_> = zor.iter().filter(|s| s.metin.contains(r#""app":"ikinci""#)).collect();
+    assert!(!ikinci.is_empty());
+    assert!(ikinci
+        .iter()
+        .all(|s| s.etiket.not == "zor:ayni_ad" && s.metin.contains("authn_login_success")));
 }

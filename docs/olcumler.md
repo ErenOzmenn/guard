@@ -350,3 +350,68 @@ Senaryo: ~6 000 satır/tohum. Normal girişlerin %6'sında 1-2, %2'sinde 3-4 yan
   Not: benchmark satırları `satir:<n>` konumuyla işliyor. Dosya konumu kaydı (satır başına bir harita yazımı)
   bu ölçümde ÇALIŞMIYOR; maliyeti ölçülmedi.
 - Değerlendirme çıktısı (Faz 1 verisi, 5 tohum) 8.10 ikilisiyle satır satır aynı.
+
+## Faz 8.20: pilot 1 ölçümleri (5 tohum, 2026-12-17)
+
+Önceki JSON senaryosu (8.11) kolaydı. `loggen --json-zor` ona üç zor bölüm türü ekler (her biri tohum başına 50);
+temel olaylar değişmez (test: `json_zor_senaryo_temel_olaylari_degistirmez`). Beklentiler ölçümden önce
+`docs/gunluk.md`'ye yazıldı. Komut: `loggen --satir 1000000 --tohum <t> --turler hepsi --json-cikti g.jsonl --json-zor`,
+sonra `portfoy-guard --degerlendir-json g.jsonl g-etiketler.csv`. Varsayılan ayar: eşik 5, pencere 15 dk.
+
+Yakalanan / bölüm:
+
+| Tohum | Tek IP | Dağıtık IP | Yavaş (aralar 4-10 dk) |
+|---|---:|---:|---:|
+| 42 | 22 / 22 | 28 / 28 | 0 / 50 |
+| 7 | 24 / 24 | 26 / 26 | 0 / 50 |
+| 2026 | 24 / 24 | 26 / 26 | 0 / 50 |
+| 11 | 25 / 25 | 25 / 25 | 1 / 50 |
+| 99 | 25 / 26 | 24 / 24 | 0 / 50 |
+
+Yanlış alarm / başarılı normal giriş:
+
+| Tohum | Hatasız | 1-2 yanlış | Unutkan (3-4) | NAT | İki uygulamada aynı ad | Israrcı (5-9 yanlış) |
+|---|---:|---:|---:|---:|---:|---:|
+| 42 | 0 / 3 164 | 0 / 225 | 0 / 61 | 1 / 552 | 0 / 50 | 49 / 50 |
+| 7 | 1 / 3 207 | 0 / 191 | 0 / 52 | 1 / 584 | 0 / 50 | 47 / 50 |
+| 2026 | 0 / 3 198 | 0 / 202 | 0 / 50 | 0 / 573 | 0 / 50 | 50 / 50 |
+| 11 | 0 / 3 178 | 1 / 193 | 0 / 79 | 0 / 576 | 0 / 50 | 49 / 50 |
+| 99 | 1 / 3 186 | 0 / 196 | 0 / 68 | 0 / 577 | 0 / 50 | 49 / 50 |
+
+Ne anlatıyor:
+- **Yavaş saldırıya kör.** 250 yavaş saldırının 1'i yakalandı. 15 dakikalık pencereye 5 deneme sığmıyorsa kural
+  görmez. Pencereyi büyütmek ısrarcı kullanıcı yanlış alarmını artırır; bu denge ölçülmedi.
+- **Eşiği geçen gerçek kullanıcı alarm üretir** (250'de 244). Log, şifresini 6 kez yanlış yazan sahibi ile tahmin
+  eden saldırganı ayıramıyor. Bu yüzden alarm "hesap ele geçirildi" demez, analist karar verir.
+- İki uygulamadaki aynı hesap adı 250 denemede hiç birleşmedi.
+- Hatasız / 1-2 yanlış / NAT sütunlarındaki 5 alarm, ısrarcı bölümle aynı hesabın rastgele çakışması: kullanıcının
+  başka bir girişi ısrarcı serinin ortasına düşüyor, seriyi o bitiriyor. Zor bölümler olmadan bu sütunlar 0
+  (8.11 tablosu bugünkü ikiliyle yeniden üretildi, aynı).
+- Sentetik veri: yanlış alarm ORANI gerçek sitenin oranı değildir (ısrarcı kullanıcının gerçek sıklığı bilinmiyor).
+
+Erişim logu kuralları: Faz 1 verisinde (5 tohum) `--degerlendir` tabloları Faz 5.4 çıktısıyla aynı (dosya yolu
+satırları dışında). Faz 8'in hiçbir adımı eski kuralların sonucunu değiştirmedi.
+
+Hız (tohum 42 Faz 1 verisi, 1 M satır, release; aynı makine, başka programlar açık):
+
+| Ölçüm | Çalıştırma 1 | 2 | 3 |
+|---|---:|---:|---:|
+| `--benchmark` uçtan uca, kanalsız (satır/sn) | 222 010 | 224 881 | 282 923 |
+| + SQLite | 119 009 | 118 223 | 162 924 |
+| + SQLite + ham depo | 60 751 | 70 704 | 85 590 |
+| Tek seferlik tarama, ham depo kapalı (süre, süreç başlatma dahil) | 6,7 sn | 6,8 sn | - |
+| Tek seferlik tarama, ham depo açık | 12,3 sn | 12,3 sn | - |
+
+- Çalıştırmalar arası fark %25-40; 8.12'deki 80 984 bu aralıkta, gerileme iddiası da iyileşme iddiası da kurulamaz.
+- Tek seferlik tarama gerçek dosya konumlarıyla çalışır (8.12'de ölçülmeyen parça burada dahil): ~81 000 satır/sn.
+  Ham depo işi kabaca iki katına çıkarıyor. Canlı takibin (`--takip`) üst sınırı ayrıca ölçülmedi.
+- Ham depo: erişim logunda 1 M olay 365,1 MB (383 bayt/olay; günde 100 000 istek ≈ 38 MB/gün). JSON giriş
+  olaylarında 5 930 olay 1,4 MB (≈ 246 bayt/olay).
+
+Göç süresi (sürüm 1 veritabanı; yedek alma dahil ilk açılış; `cargo test --release goc_suresi -- --ignored --nocapture`):
+
+| Alarm kaydı | Dosya | Göç | Zincirin tam doğrulaması |
+|---:|---:|---:|---:|
+| 1 000 | 0,3 MB | 0,04 sn | 0,003 sn |
+| 100 000 | 33,1 MB | 0,16 sn | 0,28 sn |
+| 1 000 000 | 332,5 MB | 1,22 sn | 2,58 sn |

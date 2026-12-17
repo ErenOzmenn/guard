@@ -1133,3 +1133,12 @@ yönetici 200, `--dogrula` 0).
   0,4 sn. Soğuk disk ölçülmedi. Yine de süre sınırı (15 sn, sorgu kesilir) ve aynı anda en çok 2 arama var.
 - Mutasyon: uygulama filtresi, kesildi bilgisi, aralık sınırı, gösterim maskesi; dördü de kırmızı.
 - Aramalar eylem kaydına yazılmıyor (yalnızca değiştiren işlemler yazılır).
+
+### 2026-12-17 — Faz 8E planı ve 8.20 ölçüm öncesi beklentiler
+- 8.11'in JSON senaryosu kolaydı: unutkan kullanıcı en çok 4 hata (eşik 5'in altında), saldırı en az 6. 8.20 için
+  `loggen --json-zor`: aynı veriye EK bölümler (eski senaryo seçeneksiz üretilince bayt bayt aynı):
+  - `zor:israrci`: gerçek kullanıcı kendi IP'sinden 5-9 yanlış şifre, sonra doğru. **Beklenti: kural hepsinde alarm verir**
+    (tasarım gereği; kural "ele geçirildi" değil "bak" der). Amaç bu yanlış pozitifin oranını yazmak.
+  - `zor:ayni_ad`: birinci uygulamada `admin`e 6-15 başarısız, ikinci uygulamada `admin` başarılı. Beklenti: 0 alarm.
+  - `yavas` saldırı: 6-15 deneme, aralar 4-10 dk (pencere 15 dk). **Beklenti: çoğu kaçar.** Amaç körlüğü rakamla yazmak.
+- Göç süresi ve canlı dosya yolunun hızı (8.12'de "ölçülmedi" denmişti) da bu adımda ölçülecek.

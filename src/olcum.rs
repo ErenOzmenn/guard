@@ -951,6 +951,10 @@ pub struct JsonDegerlendirme {
     pub alarm: usize,
     /// Normal satırda tetiklenen alarmlar, etiket notuna göre ("" = not yok).
     pub yanlis: BTreeMap<String, usize>,
+    /// Normal başarılı girişler, nota göre: yanlış pozitif oranının paydası (kural yalnızca başarılı girişte tetiklenir).
+    pub normal_giris: BTreeMap<String, usize>,
+    /// Saldırı bölümleri nota göre: (bölüm, yakalanan).
+    pub saldiri: BTreeMap<String, (u32, u32)>,
 }
 
 /// Satırlar demo sitenin eşlemesiyle (kaynaklar/portfoy-demo.json) çevrilir ve yalnızca hesap tabanlı giriş
@@ -965,9 +969,21 @@ pub fn degerlendir_json_hesapla(
     if satirlar.len() != etiketler.len() {
         return Err(format!("{} satır ama {} etiket", satirlar.len(), etiketler.len()));
     }
-    let esleme = Esleme::metinden(include_str!("../kaynaklar/portfoy-demo.json"))?;
+    let metin = include_str!("../kaynaklar/portfoy-demo.json");
+    let esleme = Esleme::metinden(metin)?;
+    // Zor senaryonun ikinci uygulaması: aynı alanlar, başka uygulama adı (satırda `app` alanı, 8.20).
+    let mut ikinci: serde_json::Value = serde_json::from_str(metin).map_err(|h| h.to_string())?;
+    ikinci["uygulama"] = "ikinci".into();
+    let ikinci = Esleme::metinden(&ikinci.to_string())?;
+    let ikinci_mi = |satir: &str| {
+        serde_json::from_str::<serde_json::Value>(satir).is_ok_and(|v| v.get("app").is_some_and(|a| a == "ikinci"))
+    };
     let mut dedektor = crate::detectors::hesap_giris::HesapGirisDedektoru::new(ayar.clone());
-    let bolumler: BTreeSet<u32> = etiketler.iter().filter(|e| e.bolum > 0).map(|e| e.bolum).collect();
+    let bolumler: BTreeMap<u32, &str> = etiketler
+        .iter()
+        .filter(|e| e.bolum > 0)
+        .map(|e| (e.bolum, e.not.as_str()))
+        .collect();
     let mut yakalanan = BTreeSet::new();
     let mut d = JsonDegerlendirme {
         satir: satirlar.len(),
@@ -975,6 +991,7 @@ pub fn degerlendir_json_hesapla(
         ..Default::default()
     };
     for (i, (satir, etiket)) in satirlar.iter().zip(etiketler).enumerate() {
+        let esleme = if ikinci_mi(satir) { &ikinci } else { &esleme };
         let kayit = match esleme.cevir(satir, &crate::olay_kaydi::Konum::satir(i as u64 + 1)) {
             Ok(Ceviri::Olay(k)) => k,
             Ok(Ceviri::Eslenmeyen) | Err(_) => {
@@ -982,6 +999,9 @@ pub fn degerlendir_json_hesapla(
                 continue;
             }
         };
+        if etiket.bolum == 0 && kayit.eylem == "authn_login_success" {
+            *d.normal_giris.entry(etiket.not.clone()).or_default() += 1;
+        }
         if dedektor.isle_kayit(&kayit).is_some() {
             d.alarm += 1;
             if etiket.bolum > 0 {
@@ -992,6 +1012,11 @@ pub fn degerlendir_json_hesapla(
         }
     }
     d.yakalanan = yakalanan.len() as u32;
+    for (bolum, not) in bolumler {
+        let s = d.saldiri.entry(not.to_string()).or_default();
+        s.0 += 1;
+        s.1 += u32::from(yakalanan.contains(&bolum));
+    }
     Ok(d)
 }
 
@@ -1024,6 +1049,25 @@ pub fn degerlendir_json(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_
         not("zor:unutkan"),
         not("zor:nat"),
     );
+    println!();
+    println!("| Saldırı | Bölüm | Yakalanan | Recall |");
+    println!("|---|---:|---:|---:|");
+    let ad = |n: &str, bos: &str| if n.is_empty() { bos.to_string() } else { n.to_string() };
+    for (n, (bolum, yakalanan)) in &d.saldiri {
+        let r = oran(u64::from(*yakalanan), u64::from(*bolum));
+        println!("| {} | {bolum} | {yakalanan} | {r} |", ad(n, "tek_ip"));
+    }
+    println!();
+    println!("| Normal giriş | Başarılı giriş | Yanlış alarm | Oran |");
+    println!("|---|---:|---:|---:|");
+    for (n, giris) in &d.normal_giris {
+        println!(
+            "| {} | {giris} | {} | {} |",
+            ad(n, "hatasız"),
+            not(n),
+            oran(not(n) as u64, *giris as u64)
+        );
+    }
     Ok(())
 }
 
@@ -1348,22 +1392,25 @@ mod testler {
             tohum: 11,
             ..Default::default()
         };
-        let uretilen = crate::uretec::uret_json(&ayar);
-        let satirlar: Vec<String> = uretilen.iter().map(|s| s.metin.clone()).collect();
-        let mut csv = String::from("satir,etiket,tur,bolum,hesap,not\n");
-        for (i, s) in uretilen.iter().enumerate() {
-            let e = &s.etiket;
-            let etiket = if e.bolum > 0 { "saldiri" } else { "normal" };
-            csv.push_str(&format!(
-                "{},{etiket},{},{},{},{}\n",
-                i + 1,
-                e.tur,
-                e.bolum,
-                e.hesap,
-                e.not
-            ));
-        }
-        let etiketler = etiketleri_oku(&csv).unwrap();
+        let uret = |zor: bool| {
+            let uretilen = crate::uretec::uret_json(&ayar, zor);
+            let satirlar: Vec<String> = uretilen.iter().map(|s| s.metin.clone()).collect();
+            let mut csv = String::from("satir,etiket,tur,bolum,hesap,not\n");
+            for (i, s) in uretilen.iter().enumerate() {
+                let e = &s.etiket;
+                let etiket = if e.bolum > 0 { "saldiri" } else { "normal" };
+                csv.push_str(&format!(
+                    "{},{etiket},{},{},{},{}\n",
+                    i + 1,
+                    e.tur,
+                    e.bolum,
+                    e.hesap,
+                    e.not
+                ));
+            }
+            (satirlar, etiketleri_oku(&csv).unwrap())
+        };
+        let (satirlar, etiketler) = uret(false);
         let varsayilan = crate::ayarlar::HesapGirisAyarlari::default();
         let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
         assert_eq!(d.satir, satirlar.len());
@@ -1378,5 +1425,15 @@ mod testler {
             degerlendir_json_hesapla(&satirlar[1..], &etiketler, &yuksek).is_err(),
             "satır/etiket sayısı"
         );
+        // 8.20 zor senaryo: eşiğin üstünde yanılan gerçek kullanıcı alarm verir (kabul edilmiş sınır); iki
+        // uygulamadaki aynı ad birleşmez; temel saldırılar yine yakalanır, yavaş saldırıların bir kısmı kaçar.
+        let (satirlar, etiketler) = uret(true);
+        let varsayilan = crate::ayarlar::HesapGirisAyarlari::default();
+        let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
+        assert_eq!(d.normal_giris["zor:ayni_ad"], 10);
+        assert_eq!(d.yanlis.keys().collect::<Vec<_>>(), ["zor:israrci"], "{d:?}");
+        assert_eq!(d.yanlis["zor:israrci"], d.normal_giris["zor:israrci"]);
+        let (bolum, yakalanan) = d.saldiri["yavas"];
+        assert!(bolum == 10 && yakalanan < bolum, "{d:?}");
     }
 }

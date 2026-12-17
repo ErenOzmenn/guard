@@ -1292,6 +1292,10 @@ mod testler {
 
     /// 7.5 anahtarlı ama sürüm 2 sütunları olmayan (8.6 öncesi) veritabanı: 3 sürüm 1 kaydı, eski tetikleyiciler.
     fn surum1_db(yol: &Path) {
+        surum1_db_adetli(yol, 3);
+    }
+
+    fn surum1_db_adetli(yol: &Path, adet: usize) {
         let b = Connection::open(yol).unwrap();
         b.execute_batch(
             "CREATE TABLE alarmlar (id INTEGER PRIMARY KEY AUTOINCREMENT, tur TEXT NOT NULL,
@@ -1307,10 +1311,11 @@ mod testler {
         )
         .unwrap();
         let mut onceki = baslangic_hash();
-        for i in 1..=3 {
-            let zaman = format!("2026-11-30T10:00:0{i}+03:00");
+        b.execute_batch("BEGIN").unwrap();
+        for i in 1..=adet {
+            let zaman = "2026-11-30T10:00:01+03:00";
             let aciklama = format!("sürüm 1 kaydı {i}");
-            let hash = kayit_hash(&onceki, "tarama", "203.0.113.9", &zaman, &aciklama);
+            let hash = kayit_hash(&onceki, "tarama", "203.0.113.9", zaman, &aciklama);
             b.execute(
                 "INSERT INTO alarmlar (tur, ip, zaman, aciklama, onceki_hash, hash)
                  VALUES ('tarama', '203.0.113.9', ?1, ?2, ?3, ?4)",
@@ -1318,6 +1323,29 @@ mod testler {
             )
             .unwrap();
             onceki = hash;
+        }
+        b.execute_batch("COMMIT").unwrap();
+    }
+
+    /// 8.20 ölçümü (elle): `cargo test --release goc_suresi -- --ignored --nocapture`. Sürüm 1 veritabanının ilk
+    /// açılışı: yedek + göç + yeni tablolar; yanında zincirin tam doğrulaması.
+    #[test]
+    #[ignore = "ölçüm; elle çalıştırılır"]
+    fn goc_suresi() {
+        for adet in [1_000, 100_000, 1_000_000] {
+            let yol = gecici_db(&format!("sure-{adet}"));
+            surum1_db_adetli(&yol, adet);
+            let mb = std::fs::metadata(&yol).unwrap().len() as f64 / 1_048_576.0;
+            let t = std::time::Instant::now();
+            let depo = OlayDeposu::ac(&yol).unwrap();
+            let goc = t.elapsed();
+            assert_eq!(yedek_sayisi(&yol), 1);
+            let t = std::time::Instant::now();
+            let r = depo.zinciri_dogrula().unwrap();
+            assert!(r.saglam && r.kayit_sayisi as usize == adet);
+            println!("{adet} kayıt, {mb:.1} MB: göç {goc:?}, doğrulama {:?}", t.elapsed());
+            drop(depo);
+            let _ = std::fs::remove_dir_all(yol.parent().unwrap());
         }
     }
 
