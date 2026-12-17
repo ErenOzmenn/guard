@@ -59,6 +59,7 @@ pub struct Ayarlar {
     pub panel: PanelAyarlari,
     pub sigma: SigmaAyarlari,
     pub ham_depo: HamDepoAyarlari,
+    pub vaka: VakaAyarlari,
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
@@ -258,6 +259,19 @@ impl Default for HamDepoAyarlari {
             kota_mb: 2048,
             ek_sir_parametreleri: Vec::new(),
         }
+    }
+}
+
+/// Vaka kanıtı (K1a): kapanıştan bu kadar gün sonra silinir; açık vakanınki silinmez.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VakaAyarlari {
+    pub kanit_saklama_gun: i64,
+}
+
+impl Default for VakaAyarlari {
+    fn default() -> Self {
+        VakaAyarlari { kanit_saklama_gun: 365 }
     }
 }
 
@@ -634,6 +648,9 @@ impl Ayarlar {
             h.extend(hatalar);
         }
 
+        if !(1..=3650).contains(&self.vaka.kanit_saklama_gun) {
+            h.push(String::from("Vaka kanıtı saklama süresi 1-3650 gün olmalı."));
+        }
         let hd = &self.ham_depo;
         if !(1..=3650).contains(&hd.saklama_gun) || !(10..=1_048_576).contains(&hd.kota_mb) || hd.yol.len() > 500 {
             h.push("Ham depo: saklama 1-3650 gün, kota 10-1048576 MB, yol en fazla 500 karakter olmalı.".to_string());

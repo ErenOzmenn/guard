@@ -23,6 +23,7 @@
   <div class="govde">
   <nav class="menu" aria-label="Ekranlar">
     <a href="#alarmlar">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></a>
+    <a href="#vakalar">Vakalar</a>
     <a href="#zincirler">Zincirler</a>
     <a href="#kaynaklar">Kaynaklar</a>
     <a href="#ayarlar" class="yalniz-yonetici gizli">Ayarlar</a>
@@ -59,7 +60,7 @@
         </label>
         <button type="submit">Filtrele</button>
       </form>
-      <p id="alarm-sira" class="aciklama gizli">Sıra: önce üstlenilmemiş, sonra seviye, sonra en uzun bekleyen.</p>
+      <p id="alarm-sira" class="aciklama gizli">Sıra: önce sahipsiz (üstlenilmemiş, vakada değil), sonra seviye, sonra en uzun bekleyen.</p>
       <div id="alarm-mesaj" class="mesaj" role="status"></div>
       <div class="tablo-kap">
         <table class="tablo kartli kuyruk">
@@ -68,6 +69,74 @@
         </table>
       </div>
       <p id="alarm-bos" class="bos gizli">Bu filtreye uyan alarm yok.</p>
+    </section>
+
+    <!-- VAKALAR (Faz 8.18) -->
+    <section id="vakalar" class="bolum">
+      <div id="vaka-listesi">
+        <h1>Vakalar</h1>
+        <form id="vaka-yeni-formu" class="filtre">
+          <label>Yeni vaka <input name="baslik" maxlength="200" placeholder="Başlık" autocomplete="off" required></label>
+          <button type="submit">Aç</button>
+          <label class="tur-kutu"><input id="vaka-kapali" type="checkbox"> Kapalıları göster</label>
+        </form>
+        <div id="vaka-liste-mesaj" class="mesaj" role="status"></div>
+        <div class="tablo-kap">
+          <table class="tablo kartli">
+            <thead><tr><th>Seviye</th><th>Vaka</th><th>Durum</th><th>Alarm</th><th>Yaş</th><th>Atanan</th></tr></thead>
+            <tbody id="vaka-satirlari"></tbody>
+          </table>
+        </div>
+        <p id="vaka-bos" class="bos gizli"></p>
+      </div>
+
+      <div id="vaka-ayrinti" class="gizli">
+        <p><a href="#vakalar">← Vakalar</a></p>
+        <div id="vaka-mesaj" class="mesaj" role="status"></div>
+        <div id="vaka-icerik" class="gizli">
+          <h1 id="vaka-baslik" class="metin-acik"></h1>
+          <div id="vaka-ust" class="ayrinti-ust"></div>
+          <div id="vaka-islemler" class="panel-kutu vaka-islemler">
+            <div class="filtre">
+              <button id="vaka-ustlen" class="birincil" type="button">Üstlen</button>
+              <form id="vaka-devret-formu" class="filtre">
+                <label>Devret <select name="kime" required></select></label>
+                <button type="submit">Devret</button>
+              </form>
+            </div>
+            <form id="vaka-not-formu">
+              <label>Not <textarea name="metin" rows="3" maxlength="4000" required></textarea></label>
+              <button type="submit">Not ekle</button>
+            </form>
+            <form id="vaka-kapat-formu">
+              <label>Sonuç
+                <select name="sonuc" required>
+                  <option value="">Seç…</option>
+                  <option value="cozuldu">Çözüldü</option>
+                  <option value="yanlis_pozitif">Yanlış pozitif</option>
+                </select>
+              </label>
+              <label>Gerekçe (zorunlu) <textarea name="gerekce" rows="2" maxlength="4000" required></textarea></label>
+              <button type="submit">Vakayı kapat</button>
+              <p class="aciklama">Kapalı vaka değiştirilemez; alarmları “incelendi” olur.</p>
+            </form>
+            <p id="vaka-kapat-ipucu" class="aciklama">Vakayı yalnızca atanan kişi (ya da yönetici) kapatabilir.</p>
+          </div>
+          <h2>Alarmlar</h2>
+          <div class="tablo-kap">
+            <table class="tablo kartli">
+              <thead><tr><th>Seviye</th><th>Alarm</th><th>IP</th><th>Zaman</th><th>No</th></tr></thead>
+              <tbody id="vaka-alarmlari"></tbody>
+            </table>
+          </div>
+          <p id="vaka-alarm-bos" class="bos">Bu vakada alarm yok.</p>
+          <h2>Kanıt olayları</h2>
+          <p class="aciklama">Alarmlar eklenirken kopyalandı; ham kayıt silinse de burada kalır.</p>
+          <div id="vaka-kanitlari" class="tablo-kap"></div>
+          <h2>Geçmiş</h2>
+          <ol id="vaka-gecmisi" class="adimlar"></ol>
+        </div>
+      </div>
     </section>
 
     <!-- ZİNCİRLER (Faz 5.3) -->
@@ -125,7 +194,7 @@
 
       <div class="ayar-grubu">
         <h3>Kullanıcılar</h3>
-        <p class="grup-aciklama">Analist alarmları inceler; ayar, kural ve kullanıcı değiştiremez. Silinen, rolü ya da şifresi değişen kullanıcının oturumları hemen kapanır.</p>
+        <p class="grup-aciklama">Analist alarm ve vakaları inceler; ayar, kural ve kullanıcı değiştiremez. Silinen, rolü ya da şifresi değişen kullanıcının oturumları hemen kapanır.</p>
         <div class="tablo-kap">
           <table class="tablo">
             <thead><tr><th>Ad</th><th>Rol</th><th>İşlem</th></tr></thead>
@@ -144,7 +213,7 @@
 
       <div class="ayar-grubu">
         <h3>Eylem kaydı</h3>
-        <p class="grup-aciklama">Kim, ne zaman, ne yaptı: giriş, ayar, kullanıcı ve alarm işlemleri (son 200). Hash zinciriyle korunur; doğrulaması Kaynaklar ekranında.</p>
+        <p class="grup-aciklama">Kim, ne zaman, ne yaptı: giriş, ayar, kullanıcı, alarm ve vaka işlemleri (son 200). Hash zinciriyle korunur; doğrulaması Kaynaklar ekranında.</p>
         <button id="eylem-yenile" class="kucuk" type="button">Yenile</button>
         <div class="tablo-kap eylem-kap">
           <table class="tablo">
@@ -173,5 +242,19 @@
     </section>
   </main>
   </div>
+
+  <dialog id="vaka-sec" aria-labelledby="vaka-sec-ad">
+    <form id="vaka-sec-formu">
+      <h3 id="vaka-sec-ad">Vakaya ekle</h3>
+      <p id="vaka-sec-ozet" class="soluk"></p>
+      <label>Vaka <select name="vaka"></select></label>
+      <label id="vaka-sec-baslik">Başlık <input name="baslik" maxlength="200" autocomplete="off"></label>
+      <div id="vaka-sec-mesaj" class="mesaj" role="status"></div>
+      <div class="islemler">
+        <button type="submit" class="birincil">Ekle</button>
+        <button id="vaka-sec-iptal" type="button">Vazgeç</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

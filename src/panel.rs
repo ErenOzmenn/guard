@@ -12,6 +12,7 @@ use crate::isleyici::CalismaDurumu;
 use crate::kuyruk::Ustlenme;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
 use crate::telegram::TelegramIstemci;
+use crate::vaka::VakaHatasi;
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -41,6 +42,8 @@ const MODULLER: &[(&str, &str)] = &[
     ("durum.js", include_str!("../static/js/durum.js")),
     ("canli.js", include_str!("../static/js/canli.js")),
     ("alarmlar.js", include_str!("../static/js/alarmlar.js")),
+    ("vakalar.js", include_str!("../static/js/vakalar.js")),
+    ("vaka_sec.js", include_str!("../static/js/vaka_sec.js")),
     ("zincirler.js", include_str!("../static/js/zincirler.js")),
     ("kaynaklar.js", include_str!("../static/js/kaynaklar.js")),
     ("ayarlar.js", include_str!("../static/js/ayarlar.js")),
@@ -60,14 +63,20 @@ const ISTEK_BASLIGI: &str = "x-guard-istegi";
 /// Kullanıcı dosyasının yeniden okunma aralığı: CLI ile silinen kullanıcının açık oturumu da kapansın.
 const KULLANICI_TAZELEME: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Süresi dolan vaka kanıtının silinme aralığı.
+const KANIT_TEMIZLEME: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// İsteğin gerektirdiği rol (8.14). Varsayılan RET: aşağıda analiste açılmamış her değiştirici uç (yeni eklenip
 /// unutulan dahil) yönetici ister. Okuma uçlarından yalnızca kullanıcı listesi ve eylem kaydı yöneticiye özeldir.
 fn gereken_rol(metot: &Method, yol: &str) -> Rol {
     let analiste_acik = if metot == Method::GET {
         !yol.starts_with("/api/kullanicilar") && !yol.starts_with("/api/eylemler")
     } else {
-        // Kendi oturumu ve şifresi, denetimi yeniden doğrulatma, alarm inceleme.
+        // Kendi oturumu ve şifresi, denetimi yeniden doğrulatma, alarm ve vaka inceleme.
         matches!(yol, "/api/cikis" | "/api/sifre" | "/api/denetim/dogrula")
+            || yol == "/api/vakalar"
+            || (yol.starts_with("/api/vakalar/")
+                && matches!(yol.rsplit('/').next(), Some("alarmlar" | "ata" | "not" | "kapat")))
             || (yol.starts_with("/api/alarmlar/")
                 && matches!(yol.rsplit('/').next(), Some("durum" | "ustlen" | "birak")))
     };
@@ -98,6 +107,7 @@ pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
     let port = durum.port;
     denetim_baslat(&durum);
     tokio::spawn(kullanicilari_tazele(durum.clone()));
+    tokio::spawn(vaka_kaniti_temizle(durum.clone()));
     let uygulama = yonlendirici(durum);
     // Sadece bu bilgisayardan erişilebilir.
     let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
@@ -125,6 +135,20 @@ fn eylem_ekle(d: &PanelDurumu, e: &Eylem) -> Result<(), String> {
             eprintln!("Uyarı: eylem denetim kaydına yazılamadı ({}): {h}", e.eylem);
             String::from("Denetim kaydı yazılamadı; işlem yapılmadı.")
         })
+}
+
+async fn vaka_kaniti_temizle(durum: Arc<PanelDurumu>) {
+    loop {
+        let gun = durum.ayarlar.borrow().vaka.kanit_saklama_gun;
+        let sonuc =
+            OlayDeposu::ac(&durum.db_yolu).and_then(|d| d.vaka_kaniti_temizle(Local::now().fixed_offset(), gun));
+        match sonuc {
+            Ok(0) => {}
+            Ok(n) => println!("{n} kapalı vakanın kanıtı silindi (saklama süresi {gun} gün)"),
+            Err(h) => eprintln!("Uyarı: süresi dolan vaka kanıtı silinemedi: {h}"),
+        }
+        tokio::time::sleep(KANIT_TEMIZLEME).await;
+    }
 }
 
 async fn kullanicilari_tazele(durum: Arc<PanelDurumu>) {
@@ -172,6 +196,13 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
         .route("/api/alarmlar/{id}/ustlen", post(api_alarm_ustlen))
         .route("/api/alarmlar/{id}/birak", post(api_alarm_birak))
+        .route("/api/vakalar", get(api_vakalar).post(api_vaka_ac))
+        .route("/api/vakalar/{id}", get(api_vaka))
+        .route("/api/vakalar/{id}/alarmlar", post(api_vaka_alarm_ekle))
+        .route("/api/vakalar/{id}/ata", post(api_vaka_ata))
+        .route("/api/vakalar/{id}/not", post(api_vaka_not))
+        .route("/api/vakalar/{id}/kapat", post(api_vaka_kapat))
+        .route("/api/ekip", get(api_ekip))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route(
             "/api/ayar-sinirlari",
@@ -548,10 +579,9 @@ fn bos_degilse(deger: Option<String>) -> Option<String> {
 /// Alarm ayrıntısı (8.7): kural, kanıt, dayanak olaylar, aynı hesabın ve (ilişkili olabilir) aynı IP'nin
 /// kayıtları. Ham depo salt-okunur açılır; iş engelleyici olduğu için ayrı iş parçacığında.
 async fn api_alarm_ayrintisi(State(d): State<Arc<PanelDurumu>>, Path(id): Path<i64>) -> Response {
-    let ayar = d.ayarlar.borrow().ham_depo.clone();
+    let ham = ham_depo_yolu(&d);
     let db = d.db_yolu.clone();
     let sonuc = tokio::task::spawn_blocking(move || {
-        let ham = ayar.aktif.then(|| crate::ham_depo::varsayilan_yol(&db, &ayar.yol));
         let depo = OlayDeposu::ac(&db).map_err(|h| h.to_string())?;
         crate::alarm_ayrinti::ayrinti(&depo, ham.as_deref(), id)
     })
@@ -584,7 +614,23 @@ async fn api_alarmlar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<AlarmSo
 /// olduğu için (5000 satır okuma) tokio iş parçacığını bloklamasın.
 async fn api_zincirler(State(d): State<Arc<PanelDurumu>>) -> Response {
     let yol = d.db_yolu.clone();
-    match tokio::task::spawn_blocking(move || crate::korelasyon::rapor(&yol)).await {
+    let rapor = move || -> Result<serde_json::Value, String> {
+        let r = crate::korelasyon::rapor(&yol)?;
+        // Zincirden vaka önerisi (8.18): adımların hangileri zaten bir vakada.
+        let idler: Vec<i64> = r
+            .zincirler
+            .iter()
+            .flat_map(|z| &z.adimlar)
+            .filter_map(|a| a.id)
+            .collect();
+        let vakalar = OlayDeposu::ac(&yol)
+            .and_then(|d| d.alarm_vakalari(&idler))
+            .map_err(|h| h.to_string())?;
+        let mut json = serde_json::to_value(r).map_err(|h| h.to_string())?;
+        json["alarm_vakalari"] = vakalar.into_iter().map(|(a, v)| (a.to_string(), json!(v))).collect();
+        Ok(json)
+    };
+    match tokio::task::spawn_blocking(rapor).await {
         Ok(Ok(r)) => Json(r).into_response(),
         Ok(Err(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("korelasyon: {h}")),
         Err(_) => hata(
@@ -637,6 +683,142 @@ fn ustlenme_cevabi(sonuc: rusqlite::Result<Ustlenme>) -> Response {
         Ok(Ustlenme::Baskasinda(u)) => hata(StatusCode::CONFLICT, format!("Bu alarmı {u} üstlenmiş.")),
         Ok(Ustlenme::AlarmYok) => hata(StatusCode::NOT_FOUND, "Alarm bulunamadı."),
         Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
+}
+
+// ---------------- Vakalar (8.18) ----------------
+
+#[derive(Deserialize)]
+struct VakaSorgusu {
+    #[serde(default)]
+    kapali: bool,
+}
+
+async fn api_vakalar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<VakaSorgusu>) -> Response {
+    vaka_cevabi(
+        OlayDeposu::ac(&d.db_yolu)
+            .and_then(|depo| depo.vakalar(s.kapali))
+            .map_err(VakaHatasi::Db),
+    )
+}
+
+async fn api_vaka(State(d): State<Arc<PanelDurumu>>, Path(id): Path<i64>) -> Response {
+    vaka_cevabi(vaka_islemi(&d, |depo| depo.vaka_ayrintisi(id)))
+}
+
+/// Vakanın atanabileceği kişiler (yalnızca adlar; kullanıcı yönetimi yöneticiye özel).
+async fn api_ekip(State(d): State<Arc<PanelDurumu>>) -> Json<Vec<String>> {
+    Json(d.giris.listele().into_iter().map(|k| k.ad).collect())
+}
+
+#[derive(Deserialize)]
+struct VakaAcIstegi {
+    baslik: String,
+    #[serde(default)]
+    alarmlar: Vec<i64>,
+}
+
+async fn api_vaka_ac(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Json(istek): Json<VakaAcIstegi>,
+) -> Response {
+    let ham = ham_depo_yolu(&d);
+    vaka_cevabi(vaka_islemi(&d, |depo| {
+        let kanit = depo.alarm_kanitlari_oku(ham.as_deref(), &istek.alarmlar)?;
+        depo.vaka_ac(&ben, &istek.baslik, &kanit).map(|id| json!({ "id": id }))
+    }))
+}
+
+#[derive(Deserialize)]
+struct VakaAlarmIstegi {
+    alarmlar: Vec<i64>,
+}
+
+async fn api_vaka_alarm_ekle(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+    Json(istek): Json<VakaAlarmIstegi>,
+) -> Response {
+    let ham = ham_depo_yolu(&d);
+    vaka_cevabi(vaka_islemi(&d, |depo| {
+        let kanit = depo.alarm_kanitlari_oku(ham.as_deref(), &istek.alarmlar)?;
+        depo.vakaya_alarm_ekle(&ben, id, &kanit)
+    }))
+}
+
+#[derive(Deserialize)]
+struct VakaAtaIstegi {
+    kime: String,
+    /// İsteği yapanın ekranda gördüğü atanan.
+    beklenen: Option<String>,
+}
+
+async fn api_vaka_ata(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+    Json(istek): Json<VakaAtaIstegi>,
+) -> Response {
+    let Some(kime) = d.giris.kayitli_ad(&istek.kime) else {
+        return hata(StatusCode::BAD_REQUEST, "Böyle bir kullanıcı yok.");
+    };
+    vaka_cevabi(vaka_islemi(&d, |depo| {
+        depo.vaka_ata(&ben, id, &kime, istek.beklenen.as_deref())
+    }))
+}
+
+#[derive(Deserialize)]
+struct VakaNotIstegi {
+    metin: String,
+}
+
+async fn api_vaka_not(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+    Json(istek): Json<VakaNotIstegi>,
+) -> Response {
+    vaka_cevabi(vaka_islemi(&d, |depo| depo.vaka_not_ekle(&ben, id, &istek.metin)))
+}
+
+#[derive(Deserialize)]
+struct VakaKapatIstegi {
+    sonuc: String,
+    #[serde(default)]
+    gerekce: String,
+}
+
+async fn api_vaka_kapat(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+    Json(istek): Json<VakaKapatIstegi>,
+) -> Response {
+    vaka_cevabi(vaka_islemi(&d, |depo| {
+        depo.vaka_kapat(&ben, id, &istek.sonuc, &istek.gerekce)
+    }))
+}
+
+/// Ham deponun yolu; kapalıysa None.
+fn ham_depo_yolu(d: &PanelDurumu) -> Option<PathBuf> {
+    let ayar = &d.ayarlar.borrow().ham_depo;
+    ayar.aktif
+        .then(|| crate::ham_depo::varsayilan_yol(&d.db_yolu, &ayar.yol))
+}
+
+fn vaka_islemi<T>(d: &PanelDurumu, f: impl FnOnce(&OlayDeposu) -> Result<T, VakaHatasi>) -> Result<T, VakaHatasi> {
+    f(&OlayDeposu::ac(&d.db_yolu)?)
+}
+
+fn vaka_cevabi<T: serde::Serialize>(sonuc: Result<T, VakaHatasi>) -> Response {
+    match sonuc {
+        Ok(v) => Json(v).into_response(),
+        Err(VakaHatasi::Yok) => hata(StatusCode::NOT_FOUND, "Vaka bulunamadı."),
+        Err(VakaHatasi::Gecersiz(m)) => hata(StatusCode::BAD_REQUEST, m),
+        Err(VakaHatasi::Cakisma(m)) => hata(StatusCode::CONFLICT, m),
+        Err(VakaHatasi::Db(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
     }
 }
 
@@ -1284,6 +1466,68 @@ mod testler {
                 e[0]["nesne"].as_str()
             ),
             (Some("alarm_ustlen"), Some(kazanan), Some("alarm:1"))
+        );
+    }
+
+    /// 8.18 uçları: analist vaka açar, üstlenir, not yazar; ikinci kişi devralıp gerekçeyle kapatır. Olmayan
+    /// kullanıcıya atama ve gerekçesiz kapatma reddedilir; zincir raporu alarmın vakasını söyler.
+    #[tokio::test]
+    async fn vaka_uclari() {
+        let (adres, durum, sifre) = sunucu("vaka").await;
+        let ali = durum
+            .giris
+            .kullanici_ekle("ali", Rol::Analist, || Ok(()))
+            .await
+            .unwrap();
+        let a = giris_yap_ad(&adres, "ali", &ali).await;
+        let y = giris_yap(&adres, &sifre).await;
+        let depo = OlayDeposu::ac(&durum.db_yolu).unwrap();
+        for tur in ["tarama", "sql_injection"] {
+            depo.kaydet(&crate::detectors::Alarm {
+                tur,
+                ip: String::from("203.0.113.5"),
+                zaman: Local::now().fixed_offset(),
+                aciklama: String::from("deneme"),
+                kanit: Vec::new(),
+                ek: crate::detectors::AlarmEki::default(),
+            })
+            .unwrap();
+        }
+        let (kod, v) = gonder(
+            &adres,
+            &a,
+            "POST",
+            "/api/vakalar",
+            json!({ "baslik": "x", "alarmlar": [1] }),
+        )
+        .await;
+        assert_eq!((kod, &v["id"]), (200, &json!(1)));
+        let (_, z) = gonder(&adres, &a, "GET", "/api/zincirler", json!({})).await;
+        assert_eq!(z["zincirler"].as_array().unwrap().len(), 1);
+        assert_eq!(z["alarm_vakalari"], json!({ "1": 1 }));
+        for (cerez, yol, govde, beklenen) in [
+            (&a, "ata", json!({ "kime": "yok", "beklenen": null }), 400),
+            (&a, "ata", json!({ "kime": "ali", "beklenen": null }), 200),
+            (&y, "ata", json!({ "kime": "ayse", "beklenen": null }), 409),
+            (&a, "not", json!({ "metin": "bak" }), 200),
+            (&a, "alarmlar", json!({ "alarmlar": [2] }), 200),
+            (&y, "ata", json!({ "kime": "ayse", "beklenen": "ali" }), 200),
+            (&a, "kapat", json!({ "sonuc": "cozuldu", "gerekce": "ben" }), 409),
+            (&y, "kapat", json!({ "sonuc": "cozuldu" }), 400),
+            (&y, "kapat", json!({ "sonuc": "cozuldu", "gerekce": "engellendi" }), 200),
+        ] {
+            let (kod, c) = gonder(&adres, cerez, "POST", &format!("/api/vakalar/1/{yol}"), govde).await;
+            assert_eq!(kod, beklenen, "{yol}: {c}");
+        }
+        let (_, v) = gonder(&adres, &a, "GET", "/api/vakalar/1", json!({})).await;
+        assert_eq!(v["vaka"]["durum"], "cozuldu");
+        let son = v["gecmis"].as_array().unwrap().last().unwrap();
+        assert_eq!((&son["kullanici"], &son["not"]), (&json!("ayse"), &json!("engellendi")));
+        let (_, l) = gonder(&adres, &a, "GET", "/api/alarmlar?durum=incelendi", json!({})).await;
+        assert_eq!((l.as_array().unwrap().len(), &l[0]["vaka"]), (2, &json!(1)));
+        assert_eq!(
+            gonder(&adres, &a, "GET", "/api/ekip", json!({})).await.1,
+            json!(["ayse", "ali"])
         );
     }
 

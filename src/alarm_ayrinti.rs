@@ -32,7 +32,7 @@ pub struct AlarmAyrintisi {
 }
 
 /// Ham olay kaydını gösterim kuralıyla maskeler: yol (bütün sorgu değerleri) ve user-agent.
-fn gosterim(mut o: Value) -> Value {
+pub(crate) fn gosterim(mut o: Value) -> Value {
     if let Some(ayrinti) = o.get_mut("ayrinti") {
         if let Some(yol) = ayrinti.get("yol").and_then(Value::as_str).map(crate::maske::yol_ozeti) {
             ayrinti["yol"] = Value::String(yol);

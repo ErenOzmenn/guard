@@ -4,13 +4,15 @@ import { api } from "./api.js";
 import { durumDinle, durumuYenile } from "./durum.js";
 import { canliBaglan } from "./canli.js";
 import * as alarmlar from "./alarmlar.js";
+import * as vakaSec from "./vaka_sec.js";
+import * as vakalar from "./vakalar.js";
 import * as zincirler from "./zincirler.js";
 import * as kaynaklar from "./kaynaklar.js";
 import * as ayarlar from "./ayarlar.js";
 import * as hesabim from "./hesabim.js";
 
 // Her ekran modülü kur() (bir kez) ve ac(parametre) (her açılışta) verir. Bölümün id'si ekranın adıdır.
-const EKRANLAR = { alarmlar, zincirler, kaynaklar, ayarlar, hesabim };
+const EKRANLAR = { alarmlar, vakalar, zincirler, kaynaklar, ayarlar, hesabim };
 
 let ben = null;
 let etkinEkran = "alarmlar";
@@ -51,6 +53,7 @@ async function basla() {
   document.querySelectorAll(".yalniz-yonetici").forEach((e) => e.classList.toggle("gizli", ben.rol !== "yonetici"));
   $("#cikis").addEventListener("click", cikisYap);
   for (const e of Object.values(EKRANLAR)) e.kur(ben);
+  vakaSec.kur();
   window.addEventListener("hashchange", ekraniAc);
   durumDinle(degisiklikVarsaYenile);
   ekraniAc();

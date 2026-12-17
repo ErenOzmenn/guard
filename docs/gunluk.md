@@ -1103,3 +1103,17 @@ yönetici 200, `--dogrula` 0).
 - **Yan bulgu (düzeltildi):** `hesap_giris`, `kaynak_sagligi` ve `tls_sertifika` türleri panelin tür süzgecinde ve Telegram tür
   seçiminde yoktu. Telegram'da tür seçmiş biri bu alarmları almıyordu ve seçemiyordu. Liste artık testle denetleniyor.
 - Mutasyon: üstlenilmemiş önceliği, saat dilimi, baştan kilit; üçü de testte kırmızı.
+
+### 2026-12-17 — 8.18 vaka yönetimi
+- `src/vaka.rs`: yeni → araştırılıyor (ilk atamayla) → çözüldü | yanlış pozitif. Kapalı vaka yeniden açılmaz; yeni bulgu
+  yeni vaka. Alarm en çok bir vakada. Kapatma: yalnızca atanan (ya da yönetici), gerekçe zorunlu; alarmları "incelendi" olur.
+- Ayrı durum geçmişi tablosu YOK: geçmiş, eylem zincirinden `vaka:<no>` ile okunur (aynı bilgi iki yerde tutulup
+  ayrışmasın). Her işlem değişiklikle aynı işlemde yazılır; reddedilen istek iz bırakmaz (testli).
+- Atama isteği ekranda görülen atananı da gönderir; bu arada değiştiyse 409 (iki kişi aynı anda üstlenemez).
+- Kanıt (K1a): dayanak olaylar ham depodaki ayıklanmış halleriyle kopyalanır; gösterimde yine maskelenir. Kapanıştan
+  `vaka.kanit_saklama_gun` (varsayılan 365) sonra silinir; panel açıkken saatte bir bakılır, silme zincire `guard:saklama`
+  adıyla yazılır. Ham kayıt çoktan silinmişse kanıt yerine açıkça "ham depoda yoktu" yazılır.
+- **Sınır:** kanıt satırları hash zincirinde değil (alarm_kanitlari gibi); dosyaya yazabilen biri değiştirirse `--dogrula`
+  görmez. Notlar ve gerekçeler zincirde.
+- "Vaka öner": zincir ekranında, zincirin henüz vakada olmayan alarmlarını tek tıkla vakaya ekler; kendiliğinden vaka açılmaz.
+- Mutasyon: kapalı vaka, açık vakanın kanıtı, atama yarışı, gösterim maskesi, tek vaka kuralı, rol listesi; altısı da kırmızı.

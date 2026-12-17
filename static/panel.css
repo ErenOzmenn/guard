@@ -162,11 +162,11 @@ h2 { font-size: 14px; font-weight: 600; margin: 0 0 12px; color: var(--soluk); t
 /* Alarmlar */
 .filtre { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 16px; }
 .filtre label { display: grid; gap: 4px; font-size: 13px; color: var(--soluk); }
-input, select, button { font: inherit; color: var(--metin); }
-input, select {
+input, select, textarea, button { font: inherit; color: var(--metin); }
+input, select, textarea {
   padding: 7px 10px; border: 1px solid var(--kenar); border-radius: 8px; background: var(--yuzey);
 }
-input:focus, select:focus { outline: 2px solid var(--vurgu); outline-offset: -1px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--vurgu); outline-offset: -1px; }
 button {
   padding: 7px 14px; border-radius: 8px; border: 1px solid var(--kenar);
   background: var(--yuzey); cursor: pointer;
@@ -189,9 +189,37 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .kuyruk .metin-acik { margin-top: 4px; }
 .varlik-hesap { font-weight: 600; overflow-wrap: anywhere; }
 .islemler { display: flex; flex-wrap: wrap; gap: 6px; }
+.kuyruk .islemler { min-width: 190px; }
 .bende { color: var(--vurgu); font-weight: 600; }
 .yeni-satir { animation: parla 3s ease-out; }
 @keyframes parla { from { background: var(--vurgu-acik); } to { background: transparent; } }
+
+/* Vakalar (8.18) */
+#vakalar a { color: var(--vurgu); }
+#vakalar h2 { margin-top: 24px; }
+.durum.bilgi { color: var(--vurgu); }
+.durum { white-space: nowrap; }
+.kaynaklar .durum { white-space: normal; }
+.dugme-bag {
+  padding: 3px 10px; font-size: 13px; white-space: nowrap; text-decoration: none;
+  border: 1px solid var(--vurgu); border-radius: 8px; color: var(--vurgu);
+}
+.filtre .tur-kutu { display: inline-flex; align-self: center; }
+.vaka-islemler { display: grid; gap: 16px; }
+.vaka-islemler .filtre { margin: 0; }
+.vaka-islemler > form { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--kenar); padding-top: 12px; }
+.vaka-islemler > form label, #vaka-sec label { display: grid; gap: 4px; width: 100%; font-size: 13px; color: var(--soluk); }
+.vaka-islemler > form select { justify-self: start; }
+.vaka-islemler .aciklama { margin: 0; font-size: 13px; }
+textarea { width: 100%; resize: vertical; }
+.vaka-notu {
+  flex-basis: 100%; margin: 2px 0 6px; padding: 8px 12px; border-radius: 8px;
+  background: var(--yuzey); border: 1px solid var(--kenar); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+#vaka-sec { width: min(460px, calc(100vw - 32px)); border: 1px solid var(--kenar); border-radius: 12px; background: var(--yuzey); color: var(--metin); }
+#vaka-sec::backdrop { background: rgba(0, 0, 0, .5); }
+#vaka-sec form { display: grid; gap: 12px; }
+#vaka-sec h3, #vaka-sec p { margin: 0; overflow-wrap: anywhere; }
 
 /* Ayarlar */
 .aciklama { color: var(--soluk); margin-top: 0; }
@@ -275,7 +303,7 @@ button.kucuk { padding: 3px 10px; font-size: 13px; white-space: nowrap; }
 .asama.gorulen { background: var(--vurgu-acik); color: var(--vurgu); border: 1px solid var(--vurgu); font-weight: 600; }
 .adimlar { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--kenar); display: grid; gap: 4px; }
 .adimlar li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; position: relative; }
-.adimlar li::before { content: ""; position: absolute; left: -19px; width: 8px; height: 8px; border-radius: 50%; background: var(--vurgu); }
+.adimlar li::before { content: ""; position: absolute; left: -19px; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--vurgu); }
 .adim-asama { color: var(--soluk); }
 @media (max-width: 600px) { .asama-serit { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 

@@ -20,12 +20,13 @@ pub fn tabloyu_kur(b: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-/// Kuyruktaki alarm: kayıt + üstlenen.
+/// Kuyruktaki alarm: kayıt + üstlenen + içinde olduğu vaka.
 #[derive(Debug, Serialize)]
 pub struct KuyrukAlarmi {
     #[serde(flatten)]
     pub alarm: KayitliAlarm,
     pub ustlenen: Option<String>,
+    pub vaka: Option<i64>,
 }
 
 /// Üstlenme ya da bırakma isteğinin sonucu.
@@ -37,10 +38,10 @@ pub enum Ustlenme {
     AlarmYok,
 }
 
-/// Kuyruk sırası: önce üstlenilmemiş, sonra seviye (yüksekten düşüğe), sonra yaş (en eski önce: en uzun
+/// Kuyruk sırası: önce sahipsiz (üstlenilmemiş ve vakada olmayan), sonra seviye (yüksekten düşüğe), sonra yaş (en eski önce: en uzun
 /// bekleyen). Seviyesi olmayan eski kayıt "orta" sayılır (canlı akışla aynı). `julianday` saat dilimi farkını
 /// hesaba katar; zamanı okunamayan kayıt NULL olur ve öne gelir (görünmeden kalmasın).
-const KUYRUK_SIRASI: &str = "u.kullanici IS NOT NULL,
+const KUYRUK_SIRASI: &str = "(u.kullanici IS NOT NULL OR v.vaka_id IS NOT NULL),
      CASE a.seviye WHEN 'kritik' THEN 0 WHEN 'yuksek' THEN 1 WHEN 'dusuk' THEN 3 WHEN 'bilgi' THEN 4 ELSE 2 END,
      julianday(a.zaman), a.id";
 
@@ -53,9 +54,10 @@ impl OlayDeposu {
             "a.id DESC"
         };
         let sql = format!(
-            "SELECT {}, u.kullanici FROM alarmlar a
+            "SELECT {}, u.kullanici, v.vaka_id FROM alarmlar a
                LEFT JOIN alarm_kanitlari k ON k.alarm_id = a.id
                LEFT JOIN alarm_ustlenme u ON u.alarm_id = a.id
+               LEFT JOIN vaka_alarmlari v ON v.alarm_id = a.id
               WHERE (?1 IS NULL OR a.tur = ?1)
                 AND (?2 IS NULL OR a.ip = ?2)
                 AND (?3 IS NULL OR a.durum = ?3)
@@ -67,6 +69,7 @@ impl OlayDeposu {
             Ok(KuyrukAlarmi {
                 alarm: kayitli_alarm(s)?,
                 ustlenen: s.get(14)?,
+                vaka: s.get(15)?,
             })
         })?;
         satirlar.collect()

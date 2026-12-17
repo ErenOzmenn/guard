@@ -103,7 +103,7 @@ const AYAR_SEMASI = [
     ],
   },
   {
-    baslik: "Beyaz liste",    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Genel sekmesinde görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
+    baslik: "Beyaz liste",    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Kaynaklar ekranında görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
     alanlar: [
       { yol: "beyaz_liste.ipler", ad: "IP / CIDR", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. 192.0.2.10, 198.51.100.0/24, 2001:db8::/32" },
       { yol: "beyaz_liste.yol_onekleri", ad: "Yol önekleri", tip: "liste", genis: true, yardim: "Örn. /saglik, /metrics (sorgu hariç, büyük/küçük harf duyarsız)" },
@@ -137,6 +137,13 @@ const AYAR_SEMASI = [
       { yol: "hesap.puanlar.sifre_degisikligi", ad: "Şifre değişikliği", tip: "sayi", min: 0, max: 1000 },
       { yol: "hesap.puanlar.buyuk_islem", ad: "Olağan dışı büyük işlem", tip: "sayi", min: 0, max: 1000 },
       { yol: "hesap.puanlar.sifre_sonrasi_buyuk_islem", ad: "Şifre sonrası büyük işlem", tip: "sayi", min: 0, max: 1000 },
+    ],
+  },
+  {
+    baslik: "Vaka kanıtı",
+    aciklama: "Vakaya eklenen alarmların dayanak olayları ayrıca saklanır. Açık vakanın kanıtı silinmez.",
+    alanlar: [
+      { yol: "vaka.kanit_saklama_gun", ad: "Kapanıştan sonra saklama (gün)", tip: "sayi", min: 1, max: 3650 },
     ],
   },
   {

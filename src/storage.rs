@@ -286,6 +286,7 @@ impl OlayDeposu {
         // Analist eylemleri (8.15): ayrı tablo, ayrı hash zinciri.
         crate::eylem::tablolari_kur(&baglanti)?;
         crate::kuyruk::tabloyu_kur(&baglanti)?;
+        crate::vaka::tablolari_kur(&baglanti)?;
         let depo = OlayDeposu { baglanti };
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.

@@ -1,6 +1,7 @@
 // Zincirler ekranı (Faz 5.3).
-import { $, ogeYap, turEtiketi, zamanYaz } from "./ortak.js";
+import { $, dugme, ogeYap, turEtiketi, zamanYaz } from "./ortak.js";
 import { api } from "./api.js";
+import { vakayaEkle } from "./vaka_sec.js";
 
 const ASAMALAR = [
   ["kesif", "keşif"],
@@ -36,6 +37,17 @@ export async function ac() {
       rozet.title = "Aşamalar keşiften etkiye doğru sırayla görüldü";
       baslik.append(rozet);
     }
+    // Vaka önerisi (8.18): zincirin henüz vakada olmayan alarmları; vakadakiler bağlantıyla.
+    const idler = z.adimlar.map((a) => a.id).filter((id) => id !== null && id !== undefined);
+    const bosta = idler.filter((id) => !r.alarm_vakalari[id]);
+    for (const v of new Set(idler.map((id) => r.alarm_vakalari[id]).filter(Boolean))) {
+      const bag = ogeYap("a", "dugme-bag", `Vaka #${v}`);
+      bag.href = `#vakalar/${v}`;
+      baslik.append(bag);
+    }
+    if (bosta.length) {
+      baslik.append(dugme(`Vakaya ekle (${bosta.length} alarm)`, () => vakayaEkle(bosta, `Saldırı zinciri: ${z.kaynak}`)));
+    }
     const serit = ogeYap("div", "asama-serit");
     const gorulen = new Set(z.asamalar);
     ASAMALAR.forEach(([kod, ad], i) => {
@@ -57,6 +69,8 @@ export async function ac() {
     liste.append(kart);
   }
 }
+
+export const yenile = ac;
 
 export function kur() {
   $("#zincir-yenile").addEventListener("click", () => ac());

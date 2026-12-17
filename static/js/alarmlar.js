@@ -2,6 +2,7 @@
 import { $, ALARM_TURLERI, dugme, kanitOgesi, mesajYaz, ogeYap, olayTablosu, satirYap, seviyeEtiketi, sureYaz, turEtiketi, TUR_RENK, yasYaz, zamanYaz } from "./ortak.js";
 import { api } from "./api.js";
 import { durumDinle, durumuYenile } from "./durum.js";
+import { vakayaEkle } from "./vaka_sec.js";
 
 let ben = null;
 
@@ -93,6 +94,12 @@ function varlikOgesi(a) {
   return kap;
 }
 
+/** Yeni vaka için başlık önerisi: tür ve ilgili hesap ya da IP (saldırganın yazdığı metin başlığa girmez). */
+function vakaBasligi(a) {
+  const hesap = a.varliklar && a.varliklar.hesap;
+  return `${a.tur}: ${Array.isArray(hesap) ? hesap.join("/") : a.ip}`;
+}
+
 function alarmSatiri(a) {
   const tur = ogeYap("div");
   tur.append(turEtiketi(a.tur), ogeYap("div", "metin-acik", a.aciklama));
@@ -111,8 +118,15 @@ function alarmSatiri(a) {
     } catch (h) { hataYaz(h); }
     await Promise.all([ac(), durumuYenile()]);
   });
-  if (a.durum === "yeni" && !a.ustlenen) islem.append(istek("Üstlen", "ustlen"));
+  if (a.durum === "yeni" && !a.ustlenen && !a.vaka) islem.append(istek("Üstlen", "ustlen"));
   if (a.ustlenen && (a.ustlenen === ben.ad || ben.rol === "yonetici")) islem.append(istek("Bırak", "birak"));
+  if (a.vaka) {
+    const bag = ogeYap("a", "dugme-bag", `Vaka #${a.vaka}`);
+    bag.href = `#vakalar/${a.vaka}`;
+    islem.append(bag);
+  } else {
+    islem.append(dugme("Vakaya ekle", () => vakayaEkle([a.id], vakaBasligi(a))));
+  }
   islem.append(dugme(acikAyrintilar.has(a.id) ? "Kapat" : "Ayrıntı", (b) => ayrintiAcKapa(a.id, b)));
   islem.append(istek(a.durum === "yeni" ? "İncelendi yap" : "Yeniye al", "durum",
     { durum: a.durum === "yeni" ? "incelendi" : "yeni" }));

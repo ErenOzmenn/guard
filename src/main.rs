@@ -37,6 +37,7 @@ mod takip;
 mod tekrar;
 mod telegram;
 mod tls;
+mod vaka;
 // Sahte log üretecinin çekirdeği; burada yalnızca testleri (parser ile uyum) derlenir.
 #[cfg(test)]
 mod uretec;
