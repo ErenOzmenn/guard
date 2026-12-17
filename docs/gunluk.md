@@ -1188,3 +1188,9 @@ yönetici 200, `--dogrula` 0).
   deneme kuyruğu yazılmadı).
 - `tests/kabul.rs` yarışı da gerçekti (tek çekirdekte üretildi) ama CI'yı kıran o değildi: CI birim testlerde durduğu için
   kabul testleri Windows CI'da henüz hiç çalışmadı.
+- 15 sn'lik bekleme push'ta da yetmedi: `eszamanli_yazicilar...` yine "database is locked". Ölçüm: SQLite bekleyenleri
+  sıraya koymuyor; üç yazar hiç ara vermeden yazınca biri öbürlerinin bütün işini bekliyor (300 ms'lik yazımda 9,2 sn),
+  yazımlar arasında 400 ms ara olunca en çok 0,7 sn. Üründe yazımlar aralıklı olduğu için süre değişmedi; iki eşzamanlılık
+  testi artık yazımlar arasında 150 ms bekliyor. Kilidi baştan almayan (Deferred) kodu ikisi de hâlâ yakalıyor.
+- Push'tan önce yavaş disk taklidi: her yazma işlemine 600 ms eklenmiş geçici kopyada 363 test yeşil; önceki commit aynı
+  taklitte CI'daki hatayla düşüyor.

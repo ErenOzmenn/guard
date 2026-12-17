@@ -450,6 +450,9 @@ mod testler {
                         } else {
                             depo.eylem_kaydet(&eylem("ali", "deneme")).unwrap();
                         }
+                        // SQLite kilidi sıraya koymaz: hiç ara vermeden yazan, bekleyeni kilit süresi dolana dek
+                        // aç bırakabilir (yavaş diskte ölçüldü). Gerçek yazıcılar gibi ara ver.
+                        std::thread::sleep(std::time::Duration::from_millis(150));
                     }
                 })
             })

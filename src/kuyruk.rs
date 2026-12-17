@@ -284,7 +284,12 @@ pub(crate) mod testler {
                     let ben = kim(&format!("analist{n}"), Rol::Analist);
                     baslangic.wait();
                     (1..=20)
-                        .filter(|id| d.alarm_ustlen(&ben, *id).unwrap() == Ustlenme::Tamam)
+                        .filter(|id| {
+                            let alindi = d.alarm_ustlen(&ben, *id).unwrap() == Ustlenme::Tamam;
+                            // Ara vermeden yazan, bekleyeni aç bırakır (eylem.rs'teki eşzamanlılık testine bak).
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                            alindi
+                        })
                         .count()
                 })
             })
