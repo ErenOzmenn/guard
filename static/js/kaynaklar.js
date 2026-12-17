@@ -1,17 +1,35 @@
 // Kaynaklar ekranı: izlenen kaynaklar, kaynak sağlığı ve denetim kaydının durumu.
-import { $, durumYaz, ogeYap, satirYap } from "./ortak.js";
+import { $, durumYaz, ogeYap, satirYap, zamanYaz } from "./ortak.js";
 import { api } from "./api.js";
 import { durumDinle, durumuYenile } from "./durum.js";
 
 export function kur() {
   $("#denetim-dogrula").addEventListener("click", denetimiTetikle);
   durumDinle(kaynaklariYaz);
-  setInterval(() => { if ($("#kaynaklar").classList.contains("etkin")) denetimiYenile(); }, 60000);
+  setInterval(() => { if ($("#kaynaklar").classList.contains("etkin")) { denetimiYenile(); depoyuYenile(); } }, 60000);
 }
 
 export function ac() {
   durumuYenile();
   denetimiYenile();
+  depoyuYenile();
+}
+
+/** Ham depo (8.19): ayarlanan saklama ile gerçekte tutulan gün ayrı gösterilir; kota erken sildiyse fark buradadır. */
+async function depoyuYenile() {
+  let r;
+  try { r = await api("/api/ham-depo"); } catch (h) { r = { durum: "okunamadi", hata: h.message }; }
+  const durum = {
+    acik: ["✓ açık", "iyi"],
+    kapali: ["– kapalı: dayanak olaylar ve olay araması çalışmaz", "kapali"],
+  }[r.durum] || ["✕ okunamadı", "kotu"];
+  durumYaz($("#depo-durum"), $("#depo-hata"), durum[0], durum[1], r.hata);
+  const d = r.depo;
+  $("#depo-kayit").textContent = d ? d.kayit.toLocaleString("tr-TR") : "–";
+  $("#depo-boyut").textContent = d
+    ? `${(d.boyut_bayt / 1048576).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} MB (kota ${r.kota_mb} MB)` : "–";
+  $("#depo-eski").textContent = d && d.en_eski ? zamanYaz(d.en_eski) : "–";
+  $("#depo-gun").textContent = d ? `${d.kalan_gun} gün (ayar: en çok ${r.saklama_gun} gün)` : "–";
 }
 
 function kaynaklariYaz(d) {
@@ -37,21 +55,24 @@ function saglikYaz(kaynaklar) {
   if (!kaynaklar.length) {
     const tr = ogeYap("tr");
     const td = ogeYap("td", "bos", "Henüz kaynak yok.");
-    td.colSpan = 6;
+    td.colSpan = 7;
     tr.append(td);
     govde.append(tr);
     return;
   }
-  const sinif = { "sağlıklı": "iyi", "sessiz": "uyari", "okunamıyor": "kotu" };
+  // Simge + metin: sessiz (olay gelmiyor) ile okunamıyor (dosyaya erişilemiyor) yalnızca renkle ayrılmasın.
+  const gorunum = { "sağlıklı": ["✓", "iyi"], "sessiz": ["◔", "uyari"], "okunamıyor": ["✕", "kotu"] };
   for (const k of kaynaklar) {
+    const [simge, sinif] = gorunum[k.durum] || ["?", "kapali"];
     const hata = k.son_hata ? `${k.son_hata} (${k.son_hata_zamani})` : "–";
     govde.append(satirYap([
       ["Kaynak", k.ad],
-      ["Durum", k.durum, "durum " + (sinif[k.durum] || "kapali")],
+      ["Durum", `${simge} ${k.durum}`, `durum ${sinif}`],
+      ["Son hata", hata],
       ["Son olay", k.son_olay || "henüz yok"],
+      ["Son başarılı okuma", k.son_okuma || "henüz yok"],
       ["Olay/dk", (k.olay_sn * 60).toFixed(1)],
       ["Ayrıştırma hatası", k.ayristirma_hatasi],
-      ["Son hata", hata],
     ]));
   }
 }

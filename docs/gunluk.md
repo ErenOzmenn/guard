@@ -1117,3 +1117,9 @@ yönetici 200, `--dogrula` 0).
   görmez. Notlar ve gerekçeler zincirde.
 - "Vaka öner": zincir ekranında, zincirin henüz vakada olmayan alarmlarını tek tıkla vakaya ekler; kendiliğinden vaka açılmaz.
 - Mutasyon: kapalı vaka, açık vakanın kanıtı, atama yarışı, gösterim maskesi, tek vaka kuralı, rol listesi; altısı da kırmızı.
+
+### 2026-12-17 — 8.19 kaynak sağlığı ekranı
+- Durum simge + metin: ✓ sağlıklı, ◔ sessiz (olay gelmiyor), ✕ okunamıyor (dosyaya erişilemiyor); son olay ve son başarılı
+  okuma ayrı sütunlar. Hız "olay/dk" gösteriliyor (görevdeki olay/sn, küçük sitede hep 0,0 görünürdü; API'de `olay_sn` duruyor).
+- Ham depo: `/api/ham-depo` (ayrı uç; kayıt sayımı bütün tabloyu gezdiği için 5 sn'lik `/api/durum`a konmadı). Ayarlanan
+  saklama ile gerçekte tutulan gün yan yana. Dosya açılamazsa "okunamadı"; boş depo gibi görünmez.

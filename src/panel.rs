@@ -203,6 +203,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/vakalar/{id}/not", post(api_vaka_not))
         .route("/api/vakalar/{id}/kapat", post(api_vaka_kapat))
         .route("/api/ekip", get(api_ekip))
+        .route("/api/ham-depo", get(api_ham_depo))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route(
             "/api/ayar-sinirlari",
@@ -799,6 +800,24 @@ async fn api_vaka_kapat(
     vaka_cevabi(vaka_islemi(&d, |depo| {
         depo.vaka_kapat(&ben, id, &istek.sonuc, &istek.gerekce)
     }))
+}
+
+/// Ham deponun durumu (8.19). Kayıt sayımı bütün tabloyu gezer; `/api/durum` gibi 5 sn'de bir sorulmaz.
+async fn api_ham_depo(State(d): State<Arc<PanelDurumu>>) -> Response {
+    let Some(yol) = ham_depo_yolu(&d) else {
+        return Json(json!({ "durum": "kapali" })).into_response();
+    };
+    let (saklama_gun, kota_mb) = {
+        let ayar = &d.ayarlar.borrow().ham_depo;
+        (ayar.saklama_gun, ayar.kota_mb)
+    };
+    let oku = move || crate::ham_depo::HamDepo::salt_okunur_ac(&yol).and_then(|h| h.durum());
+    let depo = match tokio::task::spawn_blocking(oku).await {
+        Ok(Ok(depo)) => depo,
+        Ok(Err(h)) => return Json(json!({ "durum": "okunamadi", "hata": h.to_string() })).into_response(),
+        Err(h) => return hata(StatusCode::INTERNAL_SERVER_ERROR, h.to_string()),
+    };
+    Json(json!({ "durum": "acik", "saklama_gun": saklama_gun, "kota_mb": kota_mb, "depo": depo })).into_response()
 }
 
 /// Ham deponun yolu; kapalıysa None.
@@ -1529,6 +1548,56 @@ mod testler {
             gonder(&adres, &a, "GET", "/api/ekip", json!({})).await.1,
             json!(["ayse", "ali"])
         );
+    }
+
+    /// 8.19: sessiz ve okunamayan kaynak API'de ayrı durumlar, iki zaman ayrı; ham deponun boyutu ve gerçekte
+    /// tuttuğu gün. Depo dosyası yoksa "okunamadi" (boş depo gibi görünmez).
+    #[tokio::test]
+    async fn kaynak_sagligi_ve_ham_depo_uclari() {
+        let (adres, durum, sifre) = sunucu("saglik").await;
+        let c = giris_yap(&adres, &sifre).await;
+        let z = |dk: i64| Local::now().fixed_offset() - chrono::TimeDelta::minutes(dk);
+        let s = &durum.calisma.saglik;
+        s.kaydet_zamanli("a-sessiz", Some(chrono::TimeDelta::minutes(10)), z(60));
+        s.olay_zamanli("a-sessiz", z(30));
+        s.erisim_tamam_zamanli("a-sessiz", z(0));
+        s.kaydet_zamanli("b-bozuk", Some(chrono::TimeDelta::minutes(10)), z(60));
+        s.hata_zamanli("b-bozuk", "PermissionDenied", z(1));
+        let (_, d) = gonder(&adres, &c, "GET", "/api/durum", json!({})).await;
+        let k = &d["kaynak_sagligi"];
+        assert_eq!(
+            (&k[0]["durum"], &k[1]["durum"]),
+            (&json!("sessiz"), &json!("okunamıyor"))
+        );
+        assert!(k[0]["son_olay"].as_str().unwrap() < k[0]["son_okuma"].as_str().unwrap());
+        assert_eq!(k[1]["son_hata"], "PermissionDenied");
+        assert_eq!(k[1]["son_okuma"], json!(null));
+
+        let (kod, h) = gonder(&adres, &c, "GET", "/api/ham-depo", json!({})).await;
+        assert_eq!((kod, &h["durum"]), (200, &json!("okunamadi")));
+        let yol = crate::ham_depo::varsayilan_yol(&durum.db_yolu, "");
+        let kayit = |gun: i64, no: u64| {
+            let l = crate::parser::LogKaydi {
+                ip: String::from("203.0.113.1"),
+                zaman: z(gun * 1440),
+                metot: String::from("GET"),
+                yol: String::from("/"),
+                durum: 200,
+                user_agent: String::from("x"),
+                oturum: None,
+            };
+            crate::olay_kaydi::OlayKaydi::logdan(l, "erisim_logu", "site", &crate::olay_kaydi::Konum::satir(no))
+                .saklanacak(&[])
+        };
+        crate::ham_depo::HamDepo::ac(&yol)
+            .unwrap()
+            .yaz(&[kayit(5, 1), kayit(0, 2)])
+            .unwrap();
+        let (_, h) = gonder(&adres, &c, "GET", "/api/ham-depo", json!({})).await;
+        assert_eq!(h["durum"], "acik");
+        assert_eq!((&h["depo"]["kayit"], &h["depo"]["kalan_gun"]), (&json!(2), &json!(6)));
+        assert!(h["depo"]["boyut_bayt"].as_u64().unwrap() > 0);
+        assert_eq!((&h["saklama_gun"], &h["kota_mb"]), (&json!(30), &json!(2048)));
     }
 
     /// Alarm türü listesi tek: seviye tablosundaki her tür ayarlarda ve paneldeki seçim listesinde var.

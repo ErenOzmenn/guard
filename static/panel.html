@@ -160,10 +160,20 @@
         <h2>Kaynak sağlığı</h2>
         <div class="tablo-kap">
           <table class="tablo kartli">
-            <thead><tr><th>Kaynak</th><th>Durum</th><th>Son olay</th><th>Olay/dk</th><th>Ayrıştırma hatası</th><th>Son hata</th></tr></thead>
-            <tbody id="saglik-satirlari"><tr><td colspan="6" class="bos">Henüz kaynak yok.</td></tr></tbody>
+            <thead><tr><th>Kaynak</th><th>Durum</th><th>Son hata</th><th>Son olay</th><th>Son başarılı okuma</th><th>Olay/dk</th><th>Ayrıştırma hatası</th></tr></thead>
+            <tbody id="saglik-satirlari"><tr><td colspan="7" class="bos">Henüz kaynak yok.</td></tr></tbody>
           </table>
         </div>
+      </div>
+      <div class="panel-kutu">
+        <h2>Ham olay deposu</h2>
+        <dl class="kaynaklar">
+          <dt>Durum</dt><dd><span id="depo-durum" class="durum"></span><code id="depo-hata"></code></dd>
+          <dt>Kayıt</dt><dd id="depo-kayit">–</dd>
+          <dt>Boyut</dt><dd id="depo-boyut">–</dd>
+          <dt>En eski kayıt</dt><dd id="depo-eski">–</dd>
+          <dt>Gerçekte tutulan</dt><dd id="depo-gun">–</dd>
+        </dl>
       </div>
       <div class="panel-kutu">
         <h2>Bağlantılar ve denetim kaydı</h2>
