@@ -1,0 +1,655 @@
+//! Pilot 1 kabul senaryosu (Faz 8.21): GOREVLER_FAZ8.md'deki 1-11. maddeler, derlenmiş ikiliyle uçtan uca.
+//! Her test kendi geçici dizininde, boş bir yerel portta çalışır; projenin veritabanına ve ayarlarına dokunmaz.
+//!
+//! - `ekip_vakayi_birlikte_kapatir`: 1, 2, 3, 4, 5, 8, 10, 11
+//! - `yeniden_baslatmada_tam_bir_alarm`: 6a, 6b, 6c (alarm kalıcı, konum değil)
+//! - `rastgele_anlarda_kesinti`: 6c (her iki sıra için değişmez: konum ilerlediyse alarm yazılmıştır)
+//! - `hesap_uygulamaya_bagli_ikinci_uygulama_eslemeyle`: 7, 9 (9 yalnızca alan eşlemesi, sabit dosya)
+
+use serde_json::{json, Value};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_portfoy-guard");
+/// Sahte sırlar (hiçbiri gerçek değil).
+const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.c2FodGUtc2lyLWthYnVs.Zx81KqPvT7mWn3RbYc5LdHgJ";
+const KISA_SIR: &str = "mavikedi77";
+const UYGULAMA_PAROLASI: &str = "deneme-parolasi-4417";
+
+struct Ortam {
+    dizin: PathBuf,
+    port: u16,
+    sunucu: Option<Child>,
+}
+
+impl Drop for Ortam {
+    fn drop(&mut self) {
+        self.kes();
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.dizin);
+        }
+    }
+}
+
+impl Ortam {
+    /// İki uygulama (gerçek eşleme dosyalarıyla) ve erişim logu; hepsi boş başlar.
+    fn yeni(ad: &str) -> Self {
+        let dizin = std::env::temp_dir().join(format!("pg-kabul-{}-{ad}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dizin);
+        std::fs::create_dir_all(&dizin).unwrap();
+        let kok = Path::new(env!("CARGO_MANIFEST_DIR")).join("kaynaklar");
+        for e in ["portfoy-demo.json", "ornek-uygulama.json"] {
+            std::fs::copy(kok.join(e), dizin.join(e)).unwrap();
+        }
+        for log in ["web.log", "demo.jsonl", "ornek.jsonl"] {
+            std::fs::write(dizin.join(log), "").unwrap();
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|d| d.local_addr())
+            .unwrap()
+            .port();
+        let o = Ortam {
+            dizin,
+            port,
+            sunucu: None,
+        };
+        o.ayar_yaz(json!({}));
+        o
+    }
+
+    fn ayar_yaz(&self, ham_depo: Value) {
+        let ayar = json!({
+            "panel": {"port": self.port},
+            "ham_depo": ham_depo,
+            "kaynaklar": {"log_yolu": "web.log", "json": [
+                {"dosya": "demo.jsonl", "esleme": "portfoy-demo.json"},
+                {"dosya": "ornek.jsonl", "esleme": "ornek-uygulama.json"}]}
+        });
+        std::fs::write(self.dizin.join("guard.json"), ayar.to_string()).unwrap();
+    }
+
+    fn komut(&self, args: &[&str]) -> Command {
+        let mut k = Command::new(PROGRAM);
+        k.args(args)
+            .args(["--ayarlar", "guard.json", "--db", "olaylar.db"])
+            .env_remove("TELEGRAM_BOT_TOKEN")
+            .current_dir(&self.dizin);
+        k
+    }
+
+    fn calistir(&self, args: &[&str]) -> Output {
+        self.komut(args).output().unwrap()
+    }
+
+    /// Servisi başlatır; çıktısı `cikti.txt` ve `hata.txt` sonuna eklenir (sır taraması bunlara da bakar).
+    fn baslat(&mut self, args: &[&str]) {
+        let ac = |ad: &str| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.dizin.join(ad))
+                .unwrap()
+        };
+        let once = self.oku("cikti.txt").matches("Takip ediliyor").count();
+        let cocuk = self
+            .komut(args)
+            .stdin(Stdio::null())
+            .stdout(ac("cikti.txt"))
+            .stderr(ac("hata.txt"))
+            .spawn()
+            .unwrap();
+        self.sunucu = Some(cocuk);
+        self.bekle("servis açılmadı", || {
+            (self.oku("cikti.txt").matches("Takip ediliyor").count() > once).then_some(())
+        });
+    }
+
+    /// Süreci düzgün kapatmadan sonlandırır (tampon boşaltılmaz): kesinti ve yeniden başlatma için aynı yol.
+    fn kes(&mut self) {
+        if let Some(mut c) = self.sunucu.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    fn oku(&self, ad: &str) -> String {
+        String::from_utf8_lossy(&std::fs::read(self.dizin.join(ad)).unwrap_or_default()).into_owned()
+    }
+
+    fn ekle(&self, log: &str, satirlar: &[String]) {
+        let mut metin = satirlar.join("\n");
+        metin.push('\n');
+        let mut d = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.dizin.join(log))
+            .unwrap();
+        d.write_all(metin.as_bytes()).unwrap();
+    }
+
+    /// Koşul sağlanana kadar bekler (en çok 60 sn; CI makineleri yavaş olabilir).
+    fn bekle<T>(&self, ne: &str, mut kosul: impl FnMut() -> Option<T>) -> T {
+        let bas = Instant::now();
+        loop {
+            if let Some(t) = kosul() {
+                return t;
+            }
+            assert!(
+                bas.elapsed() < Duration::from_secs(60),
+                "{ne}\n{}\n{}",
+                self.oku("cikti.txt"),
+                self.oku("hata.txt")
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn db(&self, ad: &str) -> rusqlite::Connection {
+        let b = rusqlite::Connection::open(self.dizin.join(ad)).unwrap();
+        b.busy_timeout(Duration::from_secs(10)).unwrap();
+        b
+    }
+
+    /// `hesap_giris` alarmları: (açıklama, dayanak olay kimlikleri).
+    fn alarmlar(&self) -> Vec<(String, Vec<String>)> {
+        let db = self.db("olaylar.db");
+        let mut s = db
+            .prepare("SELECT aciklama, dayanak FROM alarmlar WHERE tur = 'hesap_giris' ORDER BY id")
+            .unwrap();
+        s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .map(|r| r.map(|(a, d)| (a, serde_json::from_str(&d).unwrap())).unwrap())
+            .collect()
+    }
+
+    /// Dayanak kimliklerinin ham depodaki karşılığı: (eylem, kullanıcı).
+    fn dayanak_olaylari(&self, kimlikler: &[String]) -> Vec<(String, String)> {
+        let db = self.db("olaylar-ham.db");
+        let hepsi: Vec<(String, String, String)> = db
+            .prepare("SELECT kimlik, eylem, kullanici FROM olaylar WHERE kullanici IS NOT NULL")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        kimlikler
+            .iter()
+            .map(|k| {
+                let o = hepsi.iter().find(|o| &o.0 == k);
+                let o = o.unwrap_or_else(|| panic!("dayanak ham depoda yok: {k}"));
+                (o.1.clone(), o.2.clone())
+            })
+            .collect()
+    }
+
+    /// Kaynağın kalıcı okuma konumu (bayt); hiç yazılmadıysa None.
+    fn konum(&self, kaynak: &str) -> Option<u64> {
+        let k: Option<String> = self
+            .db("olaylar-ham.db")
+            .query_row("SELECT konum FROM kaynak_konumlari WHERE kaynak = ?1", [kaynak], |r| {
+                r.get(0)
+            })
+            .ok();
+        k.and_then(|k| k.rsplit(':').next()?.parse().ok())
+    }
+
+    /// Dosyanın son satırının başladığı bayt.
+    fn son_satir(&self, log: &str) -> u64 {
+        let b = std::fs::read(self.dizin.join(log)).unwrap();
+        let govde = &b[..b.len() - 1];
+        govde.iter().rposition(|&c| c == b'\n').map_or(0, |i| i as u64 + 1)
+    }
+
+    /// Kaynağın son satırına kadar her şey kalıcı olana kadar bekler.
+    fn yetis(&self, kaynak: &str, log: &str) {
+        let son = self.son_satir(log);
+        self.bekle(&format!("{kaynak} okunmadı"), || {
+            self.konum(kaynak).filter(|&k| k >= son).map(|_| ())
+        });
+    }
+
+    fn kullanici_ekle(&self, ad: &str, rol: &str) -> String {
+        let c = self.calistir(&["--kullanici-ekle", ad, "--rol", rol]);
+        assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+        let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+        let s = cikti.lines().find_map(|s| s.strip_prefix("Şifre: ")).unwrap();
+        s.to_string()
+    }
+}
+
+/// Panele girmiş bir kullanıcı (kendi çereziyle).
+struct Oturum {
+    http: reqwest::Client,
+    adres: String,
+    cerez: String,
+}
+
+impl Oturum {
+    async fn ac(o: &Ortam, ad: &str, sifre: &str) -> Self {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let adres = format!("http://127.0.0.1:{}", o.port);
+        let bas = Instant::now();
+        let cevap = loop {
+            let c = http
+                .post(format!("{adres}/api/giris"))
+                .header("X-Guard-Istegi", "1")
+                .json(&json!({"kullanici": ad, "sifre": sifre}))
+                .send()
+                .await;
+            match c {
+                Ok(c) => break c,
+                Err(h) if bas.elapsed() > Duration::from_secs(30) => panic!("panel açılmadı: {h}"),
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        };
+        assert_eq!(cevap.status(), 200, "{ad} giremedi");
+        let cerez = cevap.headers()["set-cookie"].to_str().unwrap();
+        let cerez = cerez.split(';').next().unwrap().to_string();
+        Oturum { http, adres, cerez }
+    }
+
+    async fn istek(&self, metot: &str, yol: &str, govde: Value) -> (u16, Value) {
+        let c = self
+            .http
+            .request(metot.parse().unwrap(), format!("{}{yol}", self.adres))
+            .header("X-Guard-Istegi", "1")
+            .header("Cookie", &self.cerez)
+            .json(&govde)
+            .send()
+            .await
+            .unwrap();
+        (c.status().as_u16(), c.json().await.unwrap_or_default())
+    }
+
+    async fn al(&self, yol: &str) -> Value {
+        let (kod, v) = self.istek("GET", yol, json!({})).await;
+        assert_eq!(kod, 200, "{yol}: {v}");
+        v
+    }
+}
+
+/// Şu andan `sn` saniye öncesi.
+fn once(sn: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now() - chrono::TimeDelta::seconds(sn)
+}
+
+/// Birinci uygulamanın (portfoy-demo biçimi) giriş olayı.
+fn demo(sn: i64, basarili: bool, hesap: &str, ip: &str) -> String {
+    let olay = if basarili {
+        "authn_login_success"
+    } else {
+        "authn_login_fail"
+    };
+    json!({"ts": once(sn).to_rfc3339(), "event": olay, "user": hesap, "ip": ip}).to_string()
+}
+
+/// İkinci uygulamanın (ornek-uygulama biçimi) giriş olayı: başka alan adları, unix milisaniye.
+fn ornek(sn: i64, basarili: bool, hesap: &str, ip: &str) -> String {
+    let olay = if basarili {
+        "user.login.success"
+    } else {
+        "user.login.failure"
+    };
+    json!({"@timestamp": once(sn).timestamp_millis(), "action": olay, "actor": {"name": hesap},
+        "client": {"address": ip}, "host": {"name": "ornek-uygulama"}})
+    .to_string()
+}
+
+/// Beş başarısız giriş (eşik), `bas` saniye önceden başlayarak.
+fn basarisizlar(bas: i64, hesap: &str, ip: &str) -> Vec<String> {
+    (0..5).map(|i| demo(bas - i, false, hesap, ip)).collect()
+}
+
+/// Dizindeki hangi dosyalar bu metni içeriyor (girdi logları hariç)?
+fn iceren_dosyalar(dizin: &Path, aranan: &str) -> Vec<String> {
+    let girdi = ["web.log", "demo.jsonl", "ornek.jsonl"];
+    let mut bulunan = Vec::new();
+    let mut okunan = 0;
+    for g in std::fs::read_dir(dizin).unwrap() {
+        let g = g.unwrap();
+        let ad = g.file_name().to_string_lossy().into_owned();
+        if girdi.contains(&ad.as_str()) {
+            continue;
+        }
+        let b = std::fs::read(g.path()).unwrap();
+        okunan += 1;
+        if b.windows(aranan.len()).any(|p| p == aranan.as_bytes()) {
+            bulunan.push(ad);
+        }
+    }
+    assert!(okunan >= 5, "taranacak dosyalar yok");
+    bulunan
+}
+
+fn dizi(v: &Value) -> &Vec<Value> {
+    v.as_array().unwrap_or_else(|| panic!("dizi değil: {v}"))
+}
+
+#[tokio::test]
+async fn ekip_vakayi_birlikte_kapatir() {
+    let mut o = Ortam::yeni("ekip");
+    let yonetici = o.kullanici_ekle("yonetici", "yonetici");
+    let (ayse, ali) = (o.kullanici_ekle("ayse", "analist"), o.kullanici_ekle("ali", "analist"));
+    o.baslat(&["--panel"]);
+
+    // Madde 1, 2, 8, 10: hedef hesap; aynı IP'den (NAT) başka bir hesap; tanınmayan alanda sahte sır.
+    let ip = "203.0.113.20";
+    let mut satirlar = basarisizlar(120, "hedef", ip);
+    satirlar.push(demo(114, true, "hedef", ip));
+    satirlar.push(demo(112, false, "komsu", ip));
+    satirlar.push(demo(111, true, "komsu", ip));
+    // Madde 8: aynı IP'den iki hesabın hataları (4 + 4) tek kişinin hatası sayılmaz.
+    for i in 0..4 {
+        satirlar.push(demo(100 - i, false, "ofis-a", "198.51.100.9"));
+        satirlar.push(demo(100 - i, false, "ofis-b", "198.51.100.9"));
+    }
+    satirlar.push(demo(90, true, "ofis-a", "198.51.100.9"));
+    satirlar.push(demo(89, true, "ofis-b", "198.51.100.9"));
+    for s in &mut satirlar {
+        let mut v: Value = serde_json::from_str(s).unwrap();
+        v["debug_token"] = json!(TOKEN);
+        v["parola"] = json!(UYGULAMA_PAROLASI);
+        *s = v.to_string();
+    }
+    satirlar.push(format!("{{bozuk satır {TOKEN} {UYGULAMA_PAROLASI}"));
+    satirlar.push(demo(80, true, "son", "192.0.2.5"));
+    o.ekle("demo.jsonl", &satirlar);
+    // Madde 10: URL sorgusunda token ve sıradan adlı parametrede kısa sır; satır SQL injection alarmı üretir.
+    let web = |yol: &str, ip: &str, ua: &str| {
+        let z = chrono::Local::now().format("%d/%b/%Y:%H:%M:%S %z");
+        format!("{ip} - - [{z}] \"GET {yol} HTTP/1.1\" 200 10 \"-\" \"{ua}\"")
+    };
+    let saldiri = format!("/ara?q=%27%20UNION%20SELECT%20a,b--&renk={KISA_SIR}&oturum_izi={TOKEN}");
+    o.ekle("web.log", &[web(&saldiri, "203.0.113.30", "x")]);
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    o.yetis("erisim_logu", "web.log");
+
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), 1, "tam bir alarm: {alarmlar:?}");
+
+    // Madde 3: A kuralı, dayanak olayları ve hesabın son kayıtlarını görür; vakayı açar, not bırakır.
+    let a = Oturum::ac(&o, "ayse", &ayse).await;
+    let liste = a.al("/api/alarmlar").await;
+    let alarm = dizi(&liste).iter().find(|x| x["tur"] == "hesap_giris").unwrap();
+    let sqli = dizi(&liste).iter().find(|x| x["tur"] == "sql_injection").unwrap();
+    let (id, sqli_id) = (alarm["id"].as_i64().unwrap(), sqli["id"].as_i64().unwrap());
+    let ayrinti = a.al(&format!("/api/alarmlar/{id}")).await;
+    assert_eq!(ayrinti["alarm"]["kural"], "guard:hesap_giris", "{ayrinti}");
+    let eylemler = |v: &Value| -> Vec<(String, String)> {
+        let m = |o: &Value, a: &str| o[a].as_str().unwrap_or("-").to_string();
+        dizi(v).iter().map(|o| (m(o, "eylem"), m(o, "kullanici"))).collect()
+    };
+    let mut beklenen = vec![(String::from("authn_login_fail"), String::from("hedef")); 5];
+    beklenen.push((String::from("authn_login_success"), String::from("hedef")));
+    let mut dayanak = eylemler(&ayrinti["dayanak"]);
+    dayanak.sort();
+    assert_eq!(dayanak, beklenen);
+    // Madde 8: komşu hesap "aynı hesap" değil, yalnızca "ilişkili olabilir" (aynı IP) bölümünde.
+    assert!(eylemler(&ayrinti["ayni_hesap"]).iter().all(|e| e.1 == "hedef"));
+    assert_eq!(dizi(&ayrinti["ayni_hesap"]).len(), 6);
+    assert!(eylemler(&ayrinti["ayni_ip_iliskili_olabilir"])
+        .iter()
+        .any(|e| e.1 == "komsu"));
+
+    let govde = json!({"baslik": "hedef hesabı", "alarmlar": [id, sqli_id]});
+    let (kod, v) = a.istek("POST", "/api/vakalar", govde).await;
+    assert_eq!(kod, 200, "{v}");
+    let vaka = format!("/api/vakalar/{}", v["id"]);
+    let govde = json!({"kime": "ayse", "beklenen": null});
+    let (kod, v) = a.istek("POST", &format!("{vaka}/ata"), govde).await;
+    assert_eq!(kod, 200, "{v}");
+    let notu = "Kullanıcı arandı, giriş onun değil";
+    let (kod, v) = a.istek("POST", &format!("{vaka}/not"), json!({"metin": notu})).await;
+    assert_eq!(kod, 200, "{v}");
+
+    // Madde 5: analist ayar değiştiremez (sunucu reddeder); geçerli gövdeyle.
+    let y = Oturum::ac(&o, "yonetici", &yonetici).await;
+    let mut ayar = y.al("/api/ayarlar").await;
+    if let Some(ic) = ayar.get("ayarlar").cloned() {
+        ayar = ic;
+    }
+    let once_ayar = o.oku("guard.json");
+    ayar["hesap_giris"]["esik"] = json!(50);
+    let (kod, v) = a.istek("PUT", "/api/ayarlar", ayar.clone()).await;
+    assert_eq!(kod, 403, "{v}");
+    assert_eq!(o.oku("guard.json"), once_ayar);
+
+    // Madde 4: B notu okur, devralır, gerekçeyle kapatır (gerekçesiz kapatma reddedilir).
+    let b = Oturum::ac(&o, "ali", &ali).await;
+    let v = b.al(&vaka).await;
+    assert_eq!(v["vaka"]["atanan"], "ayse");
+    assert!(dizi(&v["gecmis"])
+        .iter()
+        .any(|g| g["not"] == notu && g["kullanici"] == "ayse"));
+    assert_eq!(dizi(&v["alarmlar"]).len(), 2);
+    let (kod, v) = b
+        .istek(
+            "POST",
+            &format!("{vaka}/ata"),
+            json!({"kime": "ali", "beklenen": "ayse"}),
+        )
+        .await;
+    assert_eq!(kod, 200, "{v}");
+    let kapat = format!("{vaka}/kapat");
+    assert_eq!(b.istek("POST", &kapat, json!({"sonuc": "cozuldu"})).await.0, 400);
+    let gerekce = "Şifre sıfırlandı, oturumlar kapatıldı";
+    let (kod, v) = b
+        .istek("POST", &kapat, json!({"sonuc": "cozuldu", "gerekce": gerekce}))
+        .await;
+    assert_eq!(kod, 200, "{v}");
+
+    // Madde 5: vakayı kimin açıp kapattığı denetim kaydında (yalnızca yönetici okur); reddedilen istek de orada.
+    assert_eq!(a.istek("GET", "/api/eylemler", json!({})).await.0, 403);
+    let kayit = y.al("/api/eylemler").await;
+    let kayit = kayit.get("eylemler").cloned().unwrap_or(kayit);
+    let kim = |eylem: &str| -> Vec<String> {
+        let e = dizi(&kayit).iter().filter(|k| k["eylem"] == eylem);
+        e.map(|k| k["kullanici"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(
+        (kim("vaka_ac"), kim("vaka_kapat")),
+        (vec!["ayse".into()], vec!["ali".into()])
+    );
+
+    // Madde 10: sırlar. Token ve parola hiçbir dosyada (veritabanları, konsol çıktısı, hata çıktısı) yok.
+    let cli = o.calistir(&["--acikla-alarm", &sqli_id.to_string()]);
+    assert!(cli.status.success());
+    let mut gosterim = vec![
+        String::from_utf8_lossy(&cli.stdout).into_owned(),
+        o.oku("cikti.txt"),
+        o.oku("hata.txt"),
+    ];
+    let bas = once(3600).format("%Y-%m-%dT%H:%M:%SZ");
+    let bitis = once(-60).format("%Y-%m-%dT%H:%M:%SZ");
+    for yol in [
+        String::from("/api/alarmlar"),
+        String::from("/api/durum"),
+        format!("/api/alarmlar/{sqli_id}"),
+        vaka.clone(),
+        format!("/api/olaylar?bas={bas}&bitis={bitis}&ip=203.0.113.30"),
+    ] {
+        gosterim.push(a.al(&yol).await.to_string());
+    }
+    for (i, g) in gosterim.iter().enumerate() {
+        for sir in [TOKEN, KISA_SIR, UYGULAMA_PAROLASI] {
+            assert!(!g.contains(sir), "gösterim {i} sırrı içeriyor: {sir}");
+        }
+    }
+    assert!(
+        gosterim[5].contains("renk=***"),
+        "kısa sır maskeli görünmeli: {}",
+        gosterim[5]
+    );
+    assert!(o.oku("cikti.txt").contains("sql_injection"), "konsol alarmı yazılmamış");
+    for sir in [TOKEN, UYGULAMA_PAROLASI] {
+        assert_eq!(iceren_dosyalar(&o.dizin, sir), Vec::<String>::new(), "{sir}");
+    }
+
+    // Madde 11: kota (en az 10 MB) dolar; en eski ham kayıtlar silinir, vaka kanıtı açılmaya devam eder.
+    let dolgu = "d".repeat(700);
+    let satirlar: Vec<String> = (0..16_000)
+        .map(|i| web(&format!("/urun/{i}"), &format!("192.0.2.{}", i % 250 + 1), &dolgu))
+        .collect();
+    o.ekle("web.log", &satirlar);
+    o.yetis("erisim_logu", "web.log");
+    o.kes();
+    o.ayar_yaz(json!({"kota_mb": 10}));
+    o.baslat(&["--panel"]);
+    o.bekle("kota silmedi", || {
+        let n: i64 = o
+            .db("olaylar-ham.db")
+            .query_row("SELECT COUNT(*) FROM olaylar WHERE kullanici = 'hedef'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        (n == 0).then_some(())
+    });
+    let b = Oturum::ac(&o, "ali", &ali).await;
+    let ayrinti = b.al(&format!("/api/alarmlar/{id}")).await;
+    assert!(dizi(&ayrinti["dayanak"])
+        .iter()
+        .all(|d| d["durum"] == "saklama süresi dolmuş"));
+    let v = b.al(&vaka).await;
+    assert_eq!(
+        (&v["vaka"]["durum"], &v["vaka"]["atanan"]),
+        (&json!("cozuldu"), &json!("ali"))
+    );
+    let kanit = dizi(&v["kanit"]);
+    let hedef: Vec<&Value> = kanit.iter().filter(|k| k["kullanici"] == "hedef").collect();
+    assert_eq!(hedef.len(), 6, "{kanit:?}");
+    assert!(v.to_string().contains(gerekce));
+    let c = o.calistir(&["--dogrula"]);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stdout));
+}
+
+#[test]
+fn yeniden_baslatmada_tam_bir_alarm() {
+    let mut o = Ortam::yeni("yeniden");
+    let ip = "203.0.113.7";
+    let kaynak = "json:portfoy-demo";
+    let hatali = String::from("authn_login_fail");
+    let dogru_dayanak = |o: &Ortam, alarm: &(String, Vec<String>), hesap: &str| {
+        assert!(alarm.0.contains(&format!("portfoy-demo/{hesap}:")), "{alarm:?}");
+        let mut d = o.dayanak_olaylari(&alarm.1);
+        d.sort();
+        let mut beklenen = vec![(hatali.clone(), hesap.to_string()); 5];
+        beklenen.push((String::from("authn_login_success"), hesap.to_string()));
+        assert_eq!(d, beklenen);
+    };
+
+    // 6b: başarısızlar, yeniden başlatma, sonra başarılı giriş → tam bir alarm.
+    o.baslat(&["--takip"]);
+    o.ekle("demo.jsonl", &basarisizlar(300, "bir", ip));
+    o.yetis(kaynak, "demo.jsonl");
+    assert!(o.alarmlar().is_empty());
+    o.kes();
+    o.ekle("demo.jsonl", &[demo(290, true, "bir", ip)]); // guard kapalıyken yazıldı
+    o.baslat(&["--takip"]);
+    o.yetis(kaynak, "demo.jsonl");
+    assert_eq!(o.alarmlar().len(), 1);
+    dogru_dayanak(&o, &o.alarmlar()[0], "bir");
+
+    // 6a: aynı kayıtlar yeniden okunur (kayıtlı konumdan, baştan ve tek seferlik tarama) → ikinci alarm yok.
+    o.kes();
+    for args in [&["--takip"][..], &["--takip", "--bastan"]] {
+        o.baslat(args);
+        o.ekle("demo.jsonl", &[demo(200, true, "isaret", "192.0.2.9")]);
+        o.yetis(kaynak, "demo.jsonl");
+        // --bastan: konum hemen geçmişi geride bıraktığından, yeniden okumanın bittiği işaretle anlaşılır.
+        std::thread::sleep(Duration::from_millis(2500));
+        o.kes();
+        assert_eq!(o.alarmlar().len(), 1, "{args:?}");
+    }
+    assert!(o.calistir(&[]).status.success());
+    assert_eq!(o.alarmlar().len(), 1, "tek seferlik tarama");
+
+    // 6c, alarm kalıcı ama konum ve ham olaylar değil: ham depo, alarmdan önceki haline döndürülür (ikisi tek
+    // işlemde yazıldığı için kesintinin bıraktığı durum tam olarak budur).
+    o.baslat(&["--takip"]);
+    o.ekle("demo.jsonl", &basarisizlar(150, "iki", ip));
+    o.yetis(kaynak, "demo.jsonl");
+    o.kes();
+    let ham = ["olaylar-ham.db", "olaylar-ham.db-wal", "olaylar-ham.db-shm"];
+    let onceki: Vec<_> = ham.iter().map(|h| std::fs::read(o.dizin.join(h)).ok()).collect();
+    o.baslat(&["--takip"]);
+    o.ekle("demo.jsonl", &[demo(140, true, "iki", ip)]);
+    o.bekle("ikinci alarm gelmedi", || (o.alarmlar().len() == 2).then_some(()));
+    o.kes();
+    let alarmlar = o.alarmlar();
+    for (h, b) in ham.iter().zip(onceki) {
+        match b {
+            Some(b) => std::fs::write(o.dizin.join(h), b).unwrap(),
+            None => drop(std::fs::remove_file(o.dizin.join(h))),
+        }
+    }
+    assert!(
+        o.konum(kaynak).unwrap() < o.son_satir("demo.jsonl"),
+        "konum geride olmalı"
+    );
+    o.baslat(&["--takip"]);
+    o.yetis(kaynak, "demo.jsonl");
+    assert_eq!(o.alarmlar(), alarmlar, "tam bir alarm, aynı dayanak");
+    dogru_dayanak(&o, &alarmlar[1], "iki");
+}
+
+/// 6c, iki sıra birden: süreç tetikleyen satırdan sonra değişik anlarda öldürülür. Her kesintide şu değişmez
+/// aranır: kalıcı konum tetikleyen satırı geçtiyse alarm yazılmıştır ("konum var, alarm yok" hiç görülmez).
+/// Sonunda her hesap için tam bir alarm ve altı dayanak olay.
+#[test]
+fn rastgele_anlarda_kesinti() {
+    let mut o = Ortam::yeni("kesinti");
+    let kaynak = "json:portfoy-demo";
+    o.baslat(&["--takip"]);
+    o.ekle("demo.jsonl", &[demo(600, true, "ilk", "192.0.2.1")]);
+    o.yetis(kaynak, "demo.jsonl");
+    let gecikmeler = [0u64, 100, 250, 400, 550, 700, 1200, 1900, 2100, 2600];
+    let mut alarmsiz = 0;
+    let mut konumsuz = 0;
+    for (i, ms) in gecikmeler.iter().enumerate() {
+        let hesap = format!("hesap{i}");
+        let mut satirlar = basarisizlar(400 - i as i64 * 10, &hesap, "203.0.113.7");
+        satirlar.push(demo(394 - i as i64 * 10, true, &hesap, "203.0.113.7"));
+        o.ekle("demo.jsonl", &satirlar);
+        std::thread::sleep(Duration::from_millis(*ms));
+        o.kes();
+        let alarm = o.alarmlar().iter().any(|a| a.0.contains(&format!("/{hesap}:")));
+        let konum = o.konum(kaynak).unwrap() >= o.son_satir("demo.jsonl");
+        assert!(alarm || !konum, "{ms} ms: konum ilerlemiş, alarm yok");
+        alarmsiz += usize::from(!alarm);
+        konumsuz += usize::from(alarm && !konum);
+        o.baslat(&["--takip"]);
+    }
+    println!("kesinti: {alarmsiz} alarmdan önce, {konumsuz} alarm ile konum arasında, kalanı ikisinden sonra");
+    o.yetis(kaynak, "demo.jsonl");
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), gecikmeler.len(), "{alarmlar:?}");
+    for i in 0..gecikmeler.len() {
+        let hesap = format!("hesap{i}");
+        let a = alarmlar.iter().find(|a| a.0.contains(&format!("/{hesap}:"))).unwrap();
+        let d = o.dayanak_olaylari(&a.1);
+        assert!(d.len() == 6 && d.iter().all(|d| d.1 == hesap), "{d:?}");
+    }
+}
+
+#[test]
+fn hesap_uygulamaya_bagli_ikinci_uygulama_eslemeyle() {
+    let mut o = Ortam::yeni("iki-uygulama");
+    let ip = "203.0.113.40";
+    o.baslat(&["--takip"]);
+    // Madde 7: birinci uygulamada admin'e 5 başarısız, ikincide admin başarılı → alarm yok.
+    o.ekle("demo.jsonl", &basarisizlar(100, "admin", ip));
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    o.ekle("ornek.jsonl", &[ornek(90, true, "admin", ip)]);
+    o.yetis("json:ornek-uygulama", "ornek.jsonl");
+    assert!(o.alarmlar().is_empty(), "{:?}", o.alarmlar());
+    // Madde 9: farklı alan adlı ikinci uygulama yalnızca eşleme dosyasıyla bağlı ve kural onda da çalışıyor.
+    let mut satirlar: Vec<String> = (0..5).map(|i| ornek(80 - i, false, "operator", ip)).collect();
+    satirlar.push(ornek(70, true, "operator", ip));
+    o.ekle("ornek.jsonl", &satirlar);
+    o.yetis("json:ornek-uygulama", "ornek.jsonl");
+    let a = o.alarmlar();
+    assert_eq!(a.len(), 1);
+    assert!(a[0].0.starts_with("ornek-uygulama/operator: 5 başarısız"), "{a:?}");
+    assert_eq!(o.dayanak_olaylari(&a[0].1).len(), 6);
+}

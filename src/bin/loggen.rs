@@ -16,7 +16,6 @@
 //!                      <ad>-etiketler.csv (sütunlar aynı, ip yerine hesap). Erişim logunu değiştirmez.
 //!   --json-zor   JSON senaryosuna zor bölümler ekle (8.20): ısrarcı kullanıcı, iki uygulamada aynı ad,
 //!                yavaş saldırı. Temel olaylar değişmez.
-//!   --json-zor           JSON senaryosuna eşik üstü unutkan, iki uygulamada aynı ad ve yavaş saldırı ekle (8.20)
 //!
 //! etiketler.csv sütunları: satir,etiket,tur,bolum,ip,not
 //!   satir: 1'den başlayan satır numarası; etiket: normal|saldiri; tur: normal ya da saldırı türü;
