@@ -7,9 +7,10 @@ Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 - **Depo:** `C:\Users\mehme\RUST proje\portfoy-guard`, dal `main`.
 - **Push:**
   - Uzak depoda son commit `38d0435` (8.13). Sonrası yerel; push yalnızca kullanıcı isteyince yapılır.
-- **Son commit:** 8.15 "feat: analist eylemleri denetim kaydinda".
+- **Son iş:** 8.19b "feat: olay aramasi" ve 8D belgeleri.
 - **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti.**
-- **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.** Sıradaki: 8D (8.16-8.19), 8E; sonra Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama.
+- **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.**
+- **Faz 8D (8.16 modüler panel, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı, 8.19b olay araması) 2026-12-17 tamamlandı.** Sıradaki: 8E (8.20-8.22); sonra Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama.
 - **Yarım iş yok.**
 
 ## 2. Okunacak belgeler (sırayla)
@@ -58,11 +59,10 @@ Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 
 **8B sonunda DUR ve faz raporu ver.**
 
-**Kullanıcıdan bekleyen karar:** panelde olay araması ekranı.
+**Karar (verildi, 2026-12-17: B; 8.19b olarak yapıldı):** panelde olay araması ekranı.
 - **A:** Pilot 1'den sonra, Aşama 4'te.
 - **B:** 8D'ye dar bir "olay araması v1" (8.19b) eklemek: zaman aralığı, IP, kullanıcı, eylem ve sonuç filtreleri; tablo; IP ya da kullanıcıya tıklayınca daralma.
 - **Kurallar:** serbest SQL kutusu yok; yalnızca parametreli sorgu, zaman aralığı zorunlu, en çok 500 satır.
-- Öneri B'ydi; kullanıcı henüz seçmedi.
 
 ## 4. Mimari özeti (8A sonrası)
 
@@ -72,6 +72,8 @@ log satırı ─► satir.rs (satır başı baytı) ─► takip.rs (dosya parma
    ─► Isleyici::kayit_isle ─► dedektörler (isle_kayit / isle_kimlikli: toplu olanlar penceredeki kimlikleri tutar)
    ─► zenginlestir (seviye, kural, teknik, hesap, tetikleyen ilk, parmak izi)
    ─► kanallar: olaylar.db (storage.rs, zincir sürüm 2, eşzamanlı) ─► SONRA ham tampon ─► olaylar-ham.db (ham_depo.rs)
+kuyruk.rs (üstlenme), vaka.rs (vaka, kanıt kopyası) ─► olaylar.db; her değişiklik eylem zinciriyle (eylem.rs) aynı işlemde
+panel /api/olaylar ─► HamDepo::ara (parametreli, süre sınırlı)
 panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo salt-okunur, gösterim maskeli)
 ```
 
@@ -84,6 +86,9 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
   - Sürüm düşüşü (v2'den sonra v1) bozuk sayılır.
   - Tekrar anahtarı `parmak_izi` (kısmi UNIQUE).
 - **Gerçek kullanıcı veritabanı:** kullanıcının `olaylar.db`'si servisin bir sonraki açılışında yedekli göç edecek (`olaylar.goc-yedek-<zaman>.db`).
+
+- **Panel arayüzü:** `static/js/` modülleri; yeni dosya `panel.rs`'deki `MODULLER`'e eklenir (test denetler). Ekran modülü `kur(ben)`, `ac(parametre)`, isteğe bağlı `yenile()` verir.
+- **Analistin kullanabileceği yeni değiştiren uç** `gereken_rol`'e açıkça eklenir; varsayılan yalnızca yönetici.
 
 ## 5. Çalışma kuralları (pratik)
 
@@ -119,5 +124,6 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
 - **Kısa sır:** sıradan adlı bir parametredeki kısa sır (`?ref=k9x2`) ham depoda kalabilir. Gösterimde maskeli; kabul edilmiş kalan risk.
 - **Ham depo kapalıyken:** dayanak olay gösterilemez ve 8.12 toparlanması olmaz (henüz uygulanmadı).
 - **Alarm ayrıntısındaki ilişkili kayıtlar:** zaman aralığı taranıp filtrelenerek bulunuyor. Çok yoğun sitede yavaşlayabilir; Aşama 4'te ölçülecek.
+- **Vaka kanıtı ve üstlenme tablosu zincirde değil:** dosyaya yazabilen biri değiştirirse `--dogrula` görmez; kimin ne yaptığı, notlar ve gerekçeler eylem zincirinde.
 - **BOM'lu `ayarlar.json` okunamıyor:** düzeltilmedi, günlükte not olarak duruyor.
 - **`chrono` bakımsız (RUSTSEC-2026-0543):** `kontrol.ps1`'de gerekçeli istisna.

@@ -127,8 +127,8 @@ Alarma eklenen alanlar:
 - Göç 7.5'in kalıbıyla: `VACUUM INTO` yedeği → `BEGIN IMMEDIATE` → kilit altında yeniden kontrol → sütunlar,
   indeks, tetikleyici → commit. Salt-okunur açılış (`--dogrula`, `--capa-yaz`, `--korelasyon`) göç etmez; v1-only
   dosyayı da doğrular.
-- Analist eylemleri (8.15) ayrı bir zincir tablosu olarak tasarlanacak (alarmlarla karışmasın); çapa ikisini de
-  kapsar. Karar 8.15'te.
+- Analist eylemleri (8.15) ayrı bir zincir tablosunda: `eylemler` (alarmlarla karışmasın); not metinleri
+  `eylem_notlari`'nda, özetleri zincirde. Çapa, `--dogrula` ve panel iki zinciri de kapsar.
 
 ### D7. Ham olay deposu
 

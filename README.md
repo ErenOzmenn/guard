@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~17k lines, 258 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~26k lines, 355 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -138,7 +138,12 @@ portfoy-guard --degerlendir uretilen/access.log uretilen/etiketler.csv
 cargo build --release --features olcum && portfoy-guard --benchmark uretilen/access.log
 ```
 
-**Panel kullanıcıları:** iki rol var. `yonetici` her şeyi yapar; `analist` alarmları inceler, ayar, kural ve kullanıcı
+**Paneldeki iş akışı:** alarm kuyruğu (sahipsiz, sonra seviye, sonra en uzun bekleyen) → üstlen ya da vakaya ekle →
+vakada not, devretme, gerekçeyle kapatma. Vakaya eklenen alarmın dayanak olayları ayrıca kopyalanır: ham kayıt silinse de
+kalır, vaka kapandıktan 365 gün sonra silinir (`vaka.kanit_saklama_gun`). "Olaylar" ekranı ham depoda zaman, IP,
+kullanıcı, eylem ve sonuca göre arar (en çok 31 gün, 500 olay). "Kaynaklar" ekranı sessiz ve okunamayan kaynağı ayırır.
+
+**Panel kullanıcıları:** iki rol var. `yonetici` her şeyi yapar; `analist` alarm ve vakaları inceler, ayar, kural ve kullanıcı
 değiştiremez (yetki sunucuda denetlenir). Yönetici panelin Ayarlar ekranından kullanıcı ekler, siler, rolünü değiştirir ve
 şifresini sıfırlar. Şifresini unutan yönetici için guard'ın bilgisayarında `--kullanici-sifirla AD`. Kullanıcılar ayar
 dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id özetleri).
@@ -147,7 +152,7 @@ dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id �
 kullanıcısına taşınır; girişte kullanıcı adı olarak `yonetici` yazılır. Eski dosya silinmez, artık okunmaz (kullanıcı
 dosyası silinirse yeniden kullanılır; geçişten sonra elle silinebilir). `--panel-sifresi-sifirla` kaldırıldı.
 
-**Eylem kaydı:** giriş, çıkış, ayar, kullanıcı ve alarm durumu işlemleri ile reddedilen istekler, kullanıcı adıyla `olaylar.db`'de
+**Eylem kaydı:** giriş, çıkış, ayar, kullanıcı, alarm ve vaka işlemleri ile reddedilen istekler, kullanıcı adıyla `olaylar.db`'de
 ayrı bir hash zincirine yazılır. Yönetici Ayarlar ekranında görür; `--dogrula` ve çapa bu zinciri de denetler. Ayar ya da
 kullanıcı değişikliği, kaydı yazılamazsa yapılmaz.
 
@@ -276,12 +281,15 @@ src/
   storage.rs, capa.rs         hash zincirli denetim kaydı, kalıcı kanıt, çapa
   denetim.rs                  salt-okunur zincir/çapa doğrulaması (CLI ve panel ortak)
   eylem.rs                    analist eylemlerinin hash zincirli kaydı
+  kuyruk.rs, vaka.rs          alarm kuyruğu ve üstlenme, vaka yönetimi ve vaka kanıtı
+  ham_depo.rs                 ham olay deposu ve olay araması
   korelasyon.rs               alarmlardan saldırı zincirleri (keşif → ... → etki)
   sigma.rs                    Sigma kural alt kümesi (YAML okuma, joker, koşul ayrıştırıcı)
   panel.rs, giris.rs          yerel panel, kullanıcılar ve roller
   telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
   olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain
   bin/loggen.rs, bin/saldiri_sim.rs   etiketli log üreteci, yerel saldırı simülatörü
+static/                       panel arayüzü (HTML, CSS, js/ altında ES modülleri; ikiliye gömülür)
 docs/                         tasarım, ölçümler, inceleme, tehdit modeli, katalog, günlük
 tests/cli.rs                  derlenmiş ikiliyle komut satırı testleri (geçici dizinde)
 scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo deny
