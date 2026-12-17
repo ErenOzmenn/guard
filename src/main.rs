@@ -344,6 +344,7 @@ fn paneli_baslat(
 
     let port = ayarlar.panel.port;
     let durum = Arc::new(PanelDurumu {
+        arama_izni: panel::arama_izni(),
         db_yolu: arg.db_yolu.clone(),
         ayarlar_yolu: arg.ayarlar_yolu.clone(),
         ayarlar: ayar_gonderici,

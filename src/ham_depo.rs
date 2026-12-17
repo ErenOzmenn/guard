@@ -43,6 +43,18 @@ pub struct HamDepo {
     baglanti: Connection,
 }
 
+/// Olay araması filtreleri (8.19b): zaman aralığı zorunlu, diğerleri isteğe bağlı tam eşleşme.
+#[derive(Debug, Clone, Default)]
+pub struct OlayFiltresi {
+    pub bas_ms: i64,
+    pub bitis_ms: i64,
+    pub ip: Option<String>,
+    pub uygulama: Option<String>,
+    pub kullanici: Option<String>,
+    pub eylem: Option<String>,
+    pub sonuc: Option<String>,
+}
+
 /// Depo durumu (panel ve CLI özeti).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HamDepoDurumu {
@@ -254,24 +266,49 @@ impl HamDepo {
                 "SELECT kimlik, zaman, kaynak, uygulama, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, ayrinti
                    FROM olaylar WHERE kimlik = ?1",
                 params![kimlik],
-                |s| {
-                    let ayrinti: String = s.get(10)?;
-                    Ok(serde_json::json!({
-                        "kimlik": s.get::<_, String>(0)?,
-                        "zaman": s.get::<_, String>(1)?,
-                        "kaynak": s.get::<_, String>(2)?,
-                        "uygulama": s.get::<_, String>(3)?,
-                        "kategori": s.get::<_, String>(4)?,
-                        "eylem": s.get::<_, String>(5)?,
-                        "sonuc": s.get::<_, String>(6)?,
-                        "kaynak_ip": s.get::<_, Option<String>>(7)?,
-                        "kullanici": s.get::<_, Option<String>>(8)?,
-                        "makine": s.get::<_, Option<String>>(9)?,
-                        "ayrinti": serde_json::from_str::<serde_json::Value>(&ayrinti).unwrap_or_default(),
-                    }))
-                },
+                olay_json,
             )
             .optional()
+    }
+
+    /// Filtreye uyan olaylar, en yeniden eskiye, en çok `limit`; ikinci değer daha fazlası olduğunu söyler. IP ve
+    /// hesap indeksi olmadığı için (8.4 ölçümü) aralıktaki satırlar gezilir: süreyi çağıran sınırlar (`durdurucu`).
+    pub fn ara(&self, f: &OlayFiltresi, limit: usize) -> rusqlite::Result<(Vec<serde_json::Value>, bool)> {
+        let mut sorgu = self.baglanti.prepare(
+            "SELECT kimlik, zaman, kaynak, uygulama, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, ayrinti
+               FROM olaylar
+              WHERE ms BETWEEN ?1 AND ?2
+                AND (?3 IS NULL OR kaynak_ip = ?3)
+                AND (?4 IS NULL OR uygulama = ?4)
+                AND (?5 IS NULL OR kullanici = ?5)
+                AND (?6 IS NULL OR eylem = ?6)
+                AND (?7 IS NULL OR sonuc = ?7)
+              ORDER BY ms DESC, id DESC LIMIT ?8",
+        )?;
+        let sinir = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+        let mut olaylar = sorgu
+            .query_map(
+                params![
+                    f.bas_ms,
+                    f.bitis_ms,
+                    f.ip,
+                    f.uygulama,
+                    f.kullanici,
+                    f.eylem,
+                    f.sonuc,
+                    sinir
+                ],
+                olay_json,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let kesildi = olaylar.len() > limit;
+        olaylar.truncate(limit);
+        Ok((olaylar, kesildi))
+    }
+
+    /// Başka bir iş parçacığından süren sorguyu kesmek için.
+    pub fn durdurucu(&self) -> rusqlite::InterruptHandle {
+        self.baglanti.get_interrupt_handle()
     }
 
     /// Bir varlığın zaman aralığındaki son olayları (en yeniden eskiye, en çok `limit`). IP ya da hesap indeksi
@@ -404,6 +441,24 @@ impl HamDepo {
     }
 }
 
+/// `kimlik, zaman, kaynak, uygulama, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, ayrinti` satırı.
+fn olay_json(s: &rusqlite::Row) -> rusqlite::Result<serde_json::Value> {
+    let ayrinti: String = s.get(10)?;
+    Ok(serde_json::json!({
+        "kimlik": s.get::<_, String>(0)?,
+        "zaman": s.get::<_, String>(1)?,
+        "kaynak": s.get::<_, String>(2)?,
+        "uygulama": s.get::<_, String>(3)?,
+        "kategori": s.get::<_, String>(4)?,
+        "eylem": s.get::<_, String>(5)?,
+        "sonuc": s.get::<_, String>(6)?,
+        "kaynak_ip": s.get::<_, Option<String>>(7)?,
+        "kullanici": s.get::<_, Option<String>>(8)?,
+        "makine": s.get::<_, Option<String>>(9)?,
+        "ayrinti": serde_json::from_str::<serde_json::Value>(&ayrinti).unwrap_or_default(),
+    }))
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -426,6 +481,127 @@ mod testler {
             oturum: None,
         };
         OlayKaydi::logdan(l, "erisim_logu", "site", &Konum::satir(no)).saklanacak(&[])
+    }
+
+    /// 8.19b: filtreler birlikte (VE), aralık uçları dahil, en yeni önce; sınır aşılınca söylenir. Filtre değeri
+    /// SQL olarak yorumlanmaz.
+    #[test]
+    fn arama_filtreleri_birlikte_calisir() {
+        let mut d = HamDepo::bellekte().unwrap();
+        let kayit = |no: u64, ip: &str, uygulama: &str, kullanici: &str, eylem: &'static str, sonuc: &'static str| {
+            let mut o = olay(no, z(0) + TimeDelta::minutes(no as i64), "/");
+            o.kaynak_ip = Some(ip.to_string());
+            o.uygulama = uygulama.to_string();
+            o.kullanici = Some(kullanici.to_string());
+            (o.eylem, o.sonuc) = (eylem, sonuc);
+            o
+        };
+        let (bir, iki) = ("203.0.113.1", "203.0.113.2");
+        let o = [
+            kayit(1, bir, "dukkan", "ali", "giris", "basarisiz"),
+            kayit(2, bir, "dukkan", "ali", "giris", "basarili"),
+            kayit(3, iki, "dukkan", "ali", "giris", "basarisiz"),
+            kayit(4, bir, "blog", "ali", "giris", "basarisiz"),
+            kayit(5, bir, "dukkan", "veli", "cikis", "basarisiz"),
+        ];
+        d.yaz(&o).unwrap();
+        let ms = |dk: i64| (z(0) + TimeDelta::minutes(dk)).timestamp_millis();
+        let hepsi = OlayFiltresi {
+            bas_ms: ms(1),
+            bitis_ms: ms(5),
+            ..OlayFiltresi::default()
+        };
+        let bul = |f: &OlayFiltresi, limit| {
+            let (bulunan, kesildi) = d.ara(f, limit).unwrap();
+            let sira: Vec<usize> = bulunan
+                .iter()
+                .map(|b| o.iter().position(|x| b["kimlik"] == x.kimlik.as_str()).unwrap() + 1)
+                .collect();
+            (sira, kesildi)
+        };
+        let m = |s: &str| Some(s.to_string());
+        assert_eq!(bul(&hepsi, 5), (vec![5, 4, 3, 2, 1], false));
+        assert_eq!(bul(&hepsi, 4), (vec![5, 4, 3, 2], true));
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    bas_ms: ms(2),
+                    bitis_ms: ms(4),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [4, 3, 2]
+        );
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    ip: m(iki),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [3]
+        );
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    uygulama: m("blog"),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [4]
+        );
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    kullanici: m("veli"),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [5]
+        );
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    eylem: m("giris"),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [4, 3, 2, 1]
+        );
+        assert_eq!(
+            bul(
+                &OlayFiltresi {
+                    sonuc: m("basarili"),
+                    ..hepsi.clone()
+                },
+                9
+            )
+            .0,
+            [2]
+        );
+        let dar = OlayFiltresi {
+            ip: m(bir),
+            uygulama: m("dukkan"),
+            kullanici: m("ali"),
+            sonuc: m("basarisiz"),
+            ..hepsi.clone()
+        };
+        assert_eq!(bul(&dar, 9).0, [1]);
+        let enjeksiyon = OlayFiltresi {
+            kullanici: m("x' OR '1'='1"),
+            ..hepsi
+        };
+        assert_eq!(bul(&enjeksiyon, 9), (vec![], false));
     }
 
     #[test]

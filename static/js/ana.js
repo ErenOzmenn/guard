@@ -7,12 +7,13 @@ import * as alarmlar from "./alarmlar.js";
 import * as vakaSec from "./vaka_sec.js";
 import * as vakalar from "./vakalar.js";
 import * as zincirler from "./zincirler.js";
+import * as olaylar from "./olaylar.js";
 import * as kaynaklar from "./kaynaklar.js";
 import * as ayarlar from "./ayarlar.js";
 import * as hesabim from "./hesabim.js";
 
 // Her ekran modülü kur() (bir kez) ve ac(parametre) (her açılışta) verir. Bölümün id'si ekranın adıdır.
-const EKRANLAR = { alarmlar, vakalar, zincirler, kaynaklar, ayarlar, hesabim };
+const EKRANLAR = { alarmlar, vakalar, zincirler, olaylar, kaynaklar, ayarlar, hesabim };
 
 let ben = null;
 let etkinEkran = "alarmlar";

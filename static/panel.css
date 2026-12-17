@@ -221,6 +221,12 @@ textarea { width: 100%; resize: vertical; }
 #vaka-sec form { display: grid; gap: 12px; }
 #vaka-sec h3, #vaka-sec p { margin: 0; overflow-wrap: anywhere; }
 
+/* Olay araması (8.19b) */
+button.bag { padding: 0; border: 0; background: none; color: var(--vurgu); text-align: left; text-decoration: underline; overflow-wrap: anywhere; }
+.ip button.bag { white-space: nowrap; overflow-wrap: normal; }
+#olay-mesaj { margin-bottom: 8px; min-height: 1.5em; }
+#olay-sonuc:empty { display: none; }
+
 /* Ayarlar */
 .aciklama { color: var(--soluk); margin-top: 0; }
 .ayar-formu { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
@@ -248,6 +254,7 @@ textarea { width: 100%; resize: vertical; }
 .mesaj { font-size: 14px; }
 .mesaj.basari { color: var(--basari); }
 .mesaj.hata { color: var(--tehlike); }
+.mesaj.uyari { color: var(--uyari); }
 .mesaj ul { margin: 4px 0 0; padding-left: 18px; }
 
 /* Şifre değiştirme */

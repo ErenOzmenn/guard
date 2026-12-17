@@ -25,6 +25,7 @@
     <a href="#alarmlar">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></a>
     <a href="#vakalar">Vakalar</a>
     <a href="#zincirler">Zincirler</a>
+    <a href="#olaylar">Olaylar</a>
     <a href="#kaynaklar">Kaynaklar</a>
     <a href="#ayarlar" class="yalniz-yonetici gizli">Ayarlar</a>
   </nav>
@@ -151,6 +152,42 @@
       </div>
       <div id="zincir-liste" class="zincir-liste"></div>
       <p id="zincir-bos" class="bos gizli">Çok aşamalı zincir yok.</p>
+    </section>
+
+    <!-- OLAYLAR (Faz 8.19b) -->
+    <section id="olaylar" class="bolum">
+      <h1>Olaylar</h1>
+      <p class="aciklama">Ham depodaki olaylarda arama (tam eşleşme, en çok 31 günlük aralık, en yeni 500 olay). Adreslerdeki sorgu değerleri maskelidir.</p>
+      <form id="olay-formu" class="filtre">
+        <label>Aralık
+          <select name="aralik">
+            <option value="1">Son 1 saat</option>
+            <option value="24" selected>Son 24 saat</option>
+            <option value="168">Son 7 gün</option>
+            <option value="720">Son 30 gün</option>
+            <option value="ozel">Özel…</option>
+          </select>
+        </label>
+        <label class="olay-ozel gizli">Başlangıç <input name="bas" type="datetime-local"></label>
+        <label class="olay-ozel gizli">Bitiş <input name="bitis" type="datetime-local"></label>
+        <label>IP <input name="ip" placeholder="ör. 203.0.113.66" maxlength="256" autocomplete="off"></label>
+        <label>Kullanıcı <input name="kullanici" maxlength="256" autocomplete="off" autocapitalize="none"></label>
+        <label>Uygulama <input name="uygulama" maxlength="256" autocomplete="off" autocapitalize="none"></label>
+        <label>Eylem <input name="eylem" list="olay-eylemleri" placeholder="ör. http_istek" maxlength="256" autocomplete="off"></label>
+        <label>Sonuç
+          <select name="sonuc">
+            <option value="">Hepsi</option>
+            <option value="basarili">başarılı</option>
+            <option value="basarisiz">başarısız</option>
+            <option value="bilinmiyor">bilinmiyor</option>
+          </select>
+        </label>
+        <button type="submit" class="birincil">Ara</button>
+        <button type="reset">Temizle</button>
+        <datalist id="olay-eylemleri"></datalist>
+      </form>
+      <div id="olay-mesaj" class="mesaj" role="status"></div>
+      <div id="olay-sonuc" class="tablo-kap"></div>
     </section>
 
     <!-- KAYNAKLAR -->

@@ -115,11 +115,15 @@ export function kanitOgesi(kanit) {
   return ayrinti;
 }
 
-/** Dayanak / ilişkili olay listesi tablosu. Bütün metin textContent ile (saldırgan metni HTML olmaz). */
-export function olayTablosu(olaylar) {
+/**
+ * Olay listesi tablosu. Bütün metin textContent ile (saldırgan metni HTML olmaz). `daralt` verilirse (olay araması)
+ * IP ve kullanıcı tıklanabilir olur, kaynak sütunu eklenir.
+ */
+export function olayTablosu(olaylar, daralt = null) {
+  const deger = (metin, alanlar) => (daralt && metin ? dugme(metin, () => daralt(alanlar), "bag") : metin || "-");
   const tablo = ogeYap("table", "tablo olay-tablo");
   const bas = ogeYap("tr");
-  for (const b of ["Zaman", "Eylem", "Sonuç", "IP", "Kullanıcı", "Ayrıntı", "Kimlik"]) bas.append(ogeYap("th", "", b));
+  for (const b of ["Zaman", ...(daralt ? ["Uygulama"] : []), "Eylem", "Sonuç", "IP", "Kullanıcı", "Ayrıntı", "Kimlik"]) bas.append(ogeYap("th", "", b));
   const thead = ogeYap("thead");
   thead.append(bas);
   const govde = ogeYap("tbody");
@@ -132,12 +136,17 @@ export function olayTablosu(olaylar) {
     } else {
       const ayrinti = o.ayrinti || {};
       const ozet = [ayrinti.metot, ayrinti.yol, ayrinti.durum].filter((x) => x !== undefined && x !== null).join(" ");
+      const ip = ogeYap("td", "ip"), kullanici = ogeYap("td");
+      ip.append(deger(o.kaynak_ip, { ip: o.kaynak_ip }));
+      // Aynı ad iki uygulamada ayrı hesaptır: kullanıcıya daraltırken uygulaması da seçilir.
+      kullanici.append(deger(o.kullanici, { kullanici: o.kullanici, uygulama: o.uygulama }));
+      tr.append(ogeYap("td", "zaman", zamanYaz(o.zaman)));
+      if (daralt) tr.append(ogeYap("td", "", o.uygulama));
       tr.append(
-        ogeYap("td", "zaman", zamanYaz(o.zaman)),
         ogeYap("td", "", o.eylem),
         ogeYap("td", o.sonuc === "basarisiz" ? "sonuc-basarisiz" : "", o.sonuc),
-        ogeYap("td", "ip", o.kaynak_ip || "-"),
-        ogeYap("td", "", o.kullanici || "-"),
+        ip,
+        kullanici,
         ogeYap("td", "metin-acik", ozet || JSON.stringify(ayrinti)),
         ogeYap("td", "kimlik", o.kimlik),
       );

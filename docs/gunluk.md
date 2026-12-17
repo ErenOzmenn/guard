@@ -1123,3 +1123,13 @@ yönetici 200, `--dogrula` 0).
   okuma ayrı sütunlar. Hız "olay/dk" gösteriliyor (görevdeki olay/sn, küçük sitede hep 0,0 görünürdü; API'de `olay_sn` duruyor).
 - Ham depo: `/api/ham-depo` (ayrı uç; kayıt sayımı bütün tabloyu gezdiği için 5 sn'lik `/api/durum`a konmadı). Ayarlanan
   saklama ile gerçekte tutulan gün yan yana. Dosya açılamazsa "okunamadı"; boş depo gibi görünmez.
+
+### 2026-12-17 — 8.19b olay araması
+- `/api/olaylar`: zaman aralığı zorunlu ve en çok 31 gün; IP, uygulama, kullanıcı, eylem, sonuç tam eşleşme ve birlikte. En
+  yeni 500 olay; fazlası varsa ekranda söylenir. Serbest SQL yok. Kullanıcıya tıklayınca uygulaması da seçilir (aynı ad iki
+  uygulamada ayrı hesap).
+- IP/hesap indeksi hâlâ yok (8.4 kararı: yazmayı yavaşlatıyor); aralıktaki satırlar geziliyor. Ölçüm (geliştirme makinesi,
+  dosya önbellekte, aynı SQL Node'un SQLite'ıyla, 4 milyon satır / 1,47 GB / 29 gün): eşleşmeyen IP ile 30 gün 1,7 sn, 7 gün
+  0,4 sn. Soğuk disk ölçülmedi. Yine de süre sınırı (15 sn, sorgu kesilir) ve aynı anda en çok 2 arama var.
+- Mutasyon: uygulama filtresi, kesildi bilgisi, aralık sınırı, gösterim maskesi; dördü de kırmızı.
+- Aramalar eylem kaydına yazılmıyor (yalnızca değiştiren işlemler yazılır).

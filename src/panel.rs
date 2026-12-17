@@ -8,6 +8,7 @@ use crate::ayarlar::{chat_id_gecerli, Ayarlar};
 use crate::denetim;
 use crate::eylem::{self, Eylem};
 use crate::giris::{self, GirisHatasi, GirisYoneticisi, Kimlik, Rol};
+use crate::ham_depo::OlayFiltresi;
 use crate::isleyici::CalismaDurumu;
 use crate::kuyruk::Ustlenme;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
@@ -45,6 +46,7 @@ const MODULLER: &[(&str, &str)] = &[
     ("vakalar.js", include_str!("../static/js/vakalar.js")),
     ("vaka_sec.js", include_str!("../static/js/vaka_sec.js")),
     ("zincirler.js", include_str!("../static/js/zincirler.js")),
+    ("olaylar.js", include_str!("../static/js/olaylar.js")),
     ("kaynaklar.js", include_str!("../static/js/kaynaklar.js")),
     ("ayarlar.js", include_str!("../static/js/ayarlar.js")),
     ("kullanicilar.js", include_str!("../static/js/kullanicilar.js")),
@@ -62,6 +64,17 @@ const ISTEK_BASLIGI: &str = "x-guard-istegi";
 
 /// Kullanıcı dosyasının yeniden okunma aralığı: CLI ile silinen kullanıcının açık oturumu da kapansın.
 const KULLANICI_TAZELEME: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Olay araması sınırları (8.19b). Depoda IP/hesap indeksi olmadığı için aralıktaki satırlar gezilir: aralık, süre
+/// ve aynı anda süren arama sayısı sınırlı (canlı izleme aynı diski kullanıyor).
+const ARAMA_SATIR: usize = 500;
+const ARAMA_GUN: i64 = 31;
+const ARAMA_SURESI: std::time::Duration = std::time::Duration::from_secs(15);
+const ARAMA_ES_ZAMANLI: usize = 2;
+
+pub fn arama_izni() -> Arc<tokio::sync::Semaphore> {
+    Arc::new(tokio::sync::Semaphore::new(ARAMA_ES_ZAMANLI))
+}
 
 /// Süresi dolan vaka kanıtının silinme aralığı.
 const KANIT_TEMIZLEME: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -101,6 +114,8 @@ pub struct PanelDurumu {
     pub port: u16,
     /// Denetim doğrulamasının önbelleği (tek arka plan görevi yazar, istekler okur).
     pub denetim: Arc<denetim::DenetimOnbellegi>,
+    /// Aynı anda süren olay aramaları (8.19b).
+    pub arama_izni: Arc<tokio::sync::Semaphore>,
 }
 
 pub async fn calistir(durum: Arc<PanelDurumu>) -> io::Result<()> {
@@ -204,6 +219,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/vakalar/{id}/kapat", post(api_vaka_kapat))
         .route("/api/ekip", get(api_ekip))
         .route("/api/ham-depo", get(api_ham_depo))
+        .route("/api/olaylar", get(api_olaylar))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route(
             "/api/ayar-sinirlari",
@@ -802,6 +818,94 @@ async fn api_vaka_kapat(
     }))
 }
 
+#[derive(Deserialize)]
+struct OlaySorgusu {
+    /// RFC 3339; ikisi de zorunlu.
+    bas: Option<String>,
+    bitis: Option<String>,
+    ip: Option<String>,
+    uygulama: Option<String>,
+    kullanici: Option<String>,
+    eylem: Option<String>,
+    sonuc: Option<String>,
+}
+
+impl OlaySorgusu {
+    fn filtre(self) -> Result<OlayFiltresi, String> {
+        let zaman = |ad: &str, z: Option<String>| {
+            z.and_then(|z| chrono::DateTime::parse_from_rfc3339(&z).ok())
+                .ok_or(format!("Arama için zaman aralığı gerekli ({ad} okunamadı)."))
+        };
+        let (bas, bitis) = (zaman("başlangıç", self.bas)?, zaman("bitiş", self.bitis)?);
+        if bitis < bas {
+            return Err(String::from("Bitiş, başlangıçtan önce olamaz."));
+        }
+        if bitis - bas > chrono::TimeDelta::days(ARAMA_GUN) {
+            return Err(format!("Aralık en çok {ARAMA_GUN} gün olabilir."));
+        }
+        let mut uzun = false;
+        let mut metin = |m: Option<String>| {
+            let m = m.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
+            uzun |= m.as_ref().is_some_and(|m| m.len() > 1024);
+            m
+        };
+        let f = OlayFiltresi {
+            bas_ms: bas.timestamp_millis(),
+            bitis_ms: bitis.timestamp_millis(),
+            ip: metin(self.ip),
+            uygulama: metin(self.uygulama),
+            kullanici: metin(self.kullanici),
+            eylem: metin(self.eylem),
+            sonuc: metin(self.sonuc),
+        };
+        if uzun {
+            return Err(String::from("Filtre değeri çok uzun."));
+        }
+        Ok(f)
+    }
+}
+
+/// Ham depoda arama (8.19b). Sonuç gösterim maskesinden geçer.
+async fn api_olaylar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<OlaySorgusu>) -> Response {
+    let filtre = match s.filtre() {
+        Ok(f) => f,
+        Err(h) => return hata(StatusCode::BAD_REQUEST, h),
+    };
+    let Some(yol) = ham_depo_yolu(&d) else {
+        return hata(StatusCode::CONFLICT, "Ham depo kapalı; aranacak olay yok.");
+    };
+    let Ok(izin) = d.arama_izni.clone().try_acquire_owned() else {
+        return hata(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Şu an başka aramalar sürüyor; biraz sonra dene.",
+        );
+    };
+    let depo = match crate::ham_depo::HamDepo::salt_okunur_ac(&yol) {
+        Ok(depo) => depo,
+        Err(h) => return hata(StatusCode::INTERNAL_SERVER_ERROR, format!("ham depo: {h}")),
+    };
+    let durdur = depo.durdurucu();
+    let mut gorev = tokio::task::spawn_blocking(move || {
+        let _izin = izin; // arama gerçekten bitince bırakılır
+        depo.ara(&filtre, ARAMA_SATIR)
+    });
+    let sonuc = match tokio::time::timeout(ARAMA_SURESI, &mut gorev).await {
+        Ok(sonuc) => sonuc,
+        Err(_) => {
+            durdur.interrupt();
+            return hata(StatusCode::SERVICE_UNAVAILABLE, "Arama çok uzun sürdü; aralığı daralt.");
+        }
+    };
+    match sonuc {
+        Ok(Ok((olaylar, kesildi))) => {
+            let olaylar: Vec<_> = olaylar.into_iter().map(crate::alarm_ayrinti::gosterim).collect();
+            Json(json!({ "olaylar": olaylar, "kesildi": kesildi })).into_response()
+        }
+        Ok(Err(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("ham depo: {h}")),
+        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, h.to_string()),
+    }
+}
+
 /// Ham deponun durumu (8.19). Kayıt sayımı bütün tabloyu gezer; `/api/durum` gibi 5 sn'de bir sorulmaz.
 async fn api_ham_depo(State(d): State<Arc<PanelDurumu>>) -> Response {
     let Some(yol) = ham_depo_yolu(&d) else {
@@ -940,6 +1044,7 @@ mod testler {
         let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = dinleyici.local_addr().unwrap().port();
         let durum = Arc::new(PanelDurumu {
+            arama_izni: arama_izni(),
             db_yolu: dizin.join("olaylar.db"),
             ayarlar_yolu: dizin.join("ayarlar.json"),
             ayarlar: watch::channel(Ayarlar::default()).0,
@@ -1598,6 +1703,53 @@ mod testler {
         assert_eq!((&h["depo"]["kayit"], &h["depo"]["kalan_gun"]), (&json!(2), &json!(6)));
         assert!(h["depo"]["boyut_bayt"].as_u64().unwrap() > 0);
         assert_eq!((&h["saklama_gun"], &h["kota_mb"]), (&json!(30), &json!(2048)));
+    }
+
+    /// 8.19b: aralıksız, ters ya da çok geniş istek reddedilir; sonuç maskeli; aynı anda en çok iki arama.
+    #[tokio::test]
+    async fn olay_aramasi_ucu() {
+        let (adres, durum, sifre) = sunucu("arama").await;
+        let ham_yolu = crate::ham_depo::varsayilan_yol(&durum.db_yolu, "");
+        let mut i = crate::isleyici::Isleyici::new(&Ayarlar::default(), Vec::new());
+        i.ham_depo_bagla(
+            crate::ham_depo::HamDepo::ac(&ham_yolu).unwrap(),
+            &Ayarlar::default().ham_depo,
+        );
+        for (n, ip) in ["203.0.113.9", "203.0.113.10"].iter().enumerate() {
+            let s = format!("{ip} - - [30/Nov/2026:10:00:01 +0300] \"GET /ara?ref=k9x2 HTTP/1.1\" 200 10 \"-\" \"x\"");
+            i.satir_isle_konumlu(&s, &crate::olay_kaydi::Konum::satir(n as u64));
+        }
+        drop(i);
+        let c = giris_yap(&adres, &sifre).await;
+        let ara = |sorgu: &str| {
+            let (adres, c, yol) = (adres.clone(), c.clone(), format!("/api/olaylar?{sorgu}"));
+            async move { gonder(&adres, &c, "GET", &yol, json!({})).await }
+        };
+        for (sorgu, neden) in [
+            ("ip=203.0.113.9", "zaman aralığı"),
+            ("bas=2026-11-30T00:00:00Z", "zaman aralığı"),
+            ("bas=dun&bitis=bugun", "zaman aralığı"),
+            ("bas=2026-12-01T00:00:00Z&bitis=2026-11-30T00:00:00Z", "önce olamaz"),
+            ("bas=2026-10-30T00:00:00Z&bitis=2026-11-30T00:00:01Z", "en çok 31 gün"),
+        ] {
+            let (kod, r) = ara(sorgu).await;
+            assert_eq!(kod, 400, "{sorgu}");
+            assert!(r.to_string().contains(neden), "{sorgu}: {r}");
+        }
+        let gun = "bas=2026-11-30T00:00:00Z&bitis=2026-12-01T00:00:00Z";
+        let (kod, r) = ara(&format!("{gun}&ip=203.0.113.9&eylem=http_istek&kullanici=")).await;
+        assert_eq!(
+            (kod, r["olaylar"].as_array().unwrap().len(), &r["kesildi"]),
+            (200, 1, &json!(false))
+        );
+        assert_eq!(r["olaylar"][0]["kaynak_ip"], "203.0.113.9");
+        assert!(!r.to_string().contains("k9x2"), "{r}");
+        let _izinler = durum
+            .arama_izni
+            .clone()
+            .try_acquire_many_owned(ARAMA_ES_ZAMANLI as u32)
+            .unwrap();
+        assert_eq!(ara(gun).await.0, 429);
     }
 
     /// Alarm türü listesi tek: seviye tablosundaki her tür ayarlarda ve paneldeki seçim listesinde var.
