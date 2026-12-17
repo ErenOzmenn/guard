@@ -102,8 +102,8 @@ nedeniyle reddeder (`--sigma-kontrol`); kapsam ve sınırlar [docs/tasarim-sigma
 
 ## Kurulum
 
-Gereksinim: Rust (stable, 2021 edition). Windows'ta geliştirildi; Linux'ta derlenmesi beklenir (CI dosyası
-her ikisi için hazır, henüz çalıştırılmadı).
+Gereksinim: Rust (stable, 2021 edition). Windows'ta geliştirildi; CI her push'ta
+Ubuntu ve Windows'ta derleyip testleri çalıştırır.
 
 ```powershell
 cargo build --release
