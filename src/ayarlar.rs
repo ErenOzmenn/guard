@@ -62,7 +62,7 @@ pub struct Ayarlar {
 }
 
 /// Alarm türleri (panelde ve doğrulamada kullanılır).
-pub const ALARM_TURLERI: [&str; 11] = [
+pub const ALARM_TURLERI: [&str; 14] = [
     "brute_force",
     "sql_injection",
     "xss",
@@ -73,7 +73,10 @@ pub const ALARM_TURLERI: [&str; 11] = [
     "oturum_ele_gecirme",
     "id_tarama",
     "hesap_riski",
+    "hesap_giris",
     "sigma",
+    "tls_sertifika",
+    "kaynak_sagligi",
 ];
 
 /// Keşif / tarama belirtileri.

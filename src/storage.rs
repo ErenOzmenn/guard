@@ -19,7 +19,7 @@ use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
 use crate::korelasyon::ZincirGirdisi;
 use chrono::DateTime;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io;
@@ -142,7 +142,7 @@ pub struct KayitliAlarm {
 
 /// Alarm satırı için SELECT sütunları (sabit sıra; `kayitli_alarm` bu sırayla okur). Sürüm 2 sütunları yoksa
 /// (göç etmemiş dosya, salt-okunur açılış) yerlerine sabitler.
-fn alarm_sutunlari(surum2: bool) -> &'static str {
+pub(crate) fn alarm_sutunlari(surum2: bool) -> &'static str {
     if surum2 {
         "a.id, a.tur, a.ip, a.zaman, a.aciklama, a.durum, k.metin, a.surum, a.seviye, a.kural, a.teknik,
          a.varliklar, a.dayanak, a.dayanak_toplam"
@@ -151,7 +151,7 @@ fn alarm_sutunlari(surum2: bool) -> &'static str {
     }
 }
 
-fn kayitli_alarm(s: &rusqlite::Row) -> rusqlite::Result<KayitliAlarm> {
+pub(crate) fn kayitli_alarm(s: &rusqlite::Row) -> rusqlite::Result<KayitliAlarm> {
     let kanit: Option<String> = s.get(6)?;
     let varliklar: Option<String> = s.get(11)?;
     let dayanak: Option<String> = s.get(12)?;
@@ -285,6 +285,7 @@ impl OlayDeposu {
         )?;
         // Analist eylemleri (8.15): ayrı tablo, ayrı hash zinciri.
         crate::eylem::tablolari_kur(&baglanti)?;
+        crate::kuyruk::tabloyu_kur(&baglanti)?;
         let depo = OlayDeposu { baglanti };
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.
@@ -388,7 +389,8 @@ impl OlayDeposu {
         })
     }
 
-    /// Filtreye uyan alarmlar, en yeniden eskiye.
+    /// Filtreye uyan alarmlar, en yeniden eskiye (panel `kuyruk`u kullanır).
+    #[cfg(test)]
     pub fn alarmlari_listele(&self, f: &AlarmFiltresi) -> rusqlite::Result<Vec<KayitliAlarm>> {
         // Boş filtre "hepsi" demek: `?1 IS NULL OR tur = ?1`. Metin yine parametre olarak gider.
         let sql = format!(
@@ -414,6 +416,7 @@ impl OlayDeposu {
     }
 
     /// Alarmın durumunu değiştirir. Alarm bulunduysa true.
+    #[cfg(test)]
     pub fn durum_guncelle(&self, id: i64, durum: &str) -> rusqlite::Result<bool> {
         let degisen = self
             .baglanti
@@ -445,7 +448,7 @@ impl OlayDeposu {
         // İşlem (transaction): "son hash'i oku + yeni kaydı ekle" bölünmeden yapılsın;
         // aynı anda iki yazıcı olsa bile ikisi aynı önceki hash'e bağlanamaz. IMMEDIATE: yazma kilidi baştan
         // alınır; önce okuyup sonra yazmaya geçen işlem, panel o an eylem yazıyorsa beklemeden hata alırdı (8.15).
-        let islem = Transaction::new_unchecked(&self.baglanti, TransactionBehavior::Immediate)?;
+        let islem = self.yazma_islemi()?;
         let onceki: String = islem
             .query_row(
                 "SELECT hash FROM alarmlar WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1",

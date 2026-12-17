@@ -9,6 +9,7 @@ use crate::denetim;
 use crate::eylem::{self, Eylem};
 use crate::giris::{self, GirisHatasi, GirisYoneticisi, Kimlik, Rol};
 use crate::isleyici::CalismaDurumu;
+use crate::kuyruk::Ustlenme;
 use crate::storage::{AlarmFiltresi, OlayDeposu, DURUMLAR};
 use crate::telegram::TelegramIstemci;
 use axum::extract::{Extension, Path, Query, Request, State};
@@ -65,9 +66,10 @@ fn gereken_rol(metot: &Method, yol: &str) -> Rol {
     let analiste_acik = if metot == Method::GET {
         !yol.starts_with("/api/kullanicilar") && !yol.starts_with("/api/eylemler")
     } else {
-        // Kendi oturumu ve şifresi, denetimi yeniden doğrulatma, alarm inceleme durumu.
+        // Kendi oturumu ve şifresi, denetimi yeniden doğrulatma, alarm inceleme.
         matches!(yol, "/api/cikis" | "/api/sifre" | "/api/denetim/dogrula")
-            || (yol.starts_with("/api/alarmlar/") && yol.ends_with("/durum"))
+            || (yol.starts_with("/api/alarmlar/")
+                && matches!(yol.rsplit('/').next(), Some("durum" | "ustlen" | "birak")))
     };
     if analiste_acik {
         Rol::Analist
@@ -112,18 +114,7 @@ fn eylem_yaz(
     sonuc: &str,
     ayrinti: &str,
 ) -> Result<(), String> {
-    eylem_ekle(
-        d,
-        &Eylem {
-            kullanici: &kim.ad,
-            rol: kim.rol.ad(),
-            eylem,
-            nesne,
-            sonuc,
-            ayrinti,
-            not_metni: None,
-        },
-    )
+    eylem_ekle(d, &Eylem::kisi(kim, eylem, nesne, sonuc, ayrinti))
 }
 
 fn eylem_ekle(d: &PanelDurumu, e: &Eylem) -> Result<(), String> {
@@ -179,6 +170,8 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
         .route("/api/alarmlar/{id}", get(api_alarm_ayrintisi))
         .route("/api/zincirler", get(api_zincirler))
         .route("/api/alarmlar/{id}/durum", post(api_alarm_durumu))
+        .route("/api/alarmlar/{id}/ustlen", post(api_alarm_ustlen))
+        .route("/api/alarmlar/{id}/birak", post(api_alarm_birak))
         .route("/api/ayarlar", get(api_ayarlar).put(api_ayarlari_kaydet))
         .route(
             "/api/ayar-sinirlari",
@@ -481,6 +474,8 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "beyaz_liste": c.beyaz_liste.lock().map(|m| m.clone()).unwrap_or_default(),
         "ozet_24s": ozet,
         "yeni_alarm": depo.yeni_alarm_sayisi().unwrap_or(0),
+        // Ekranlar bu değişince yenilenir: başka bir analistin yaptığı değişiklik de görünsün.
+        "son_eylem": depo.son_eylem().ok().flatten().map_or(0, |(_, id, _)| id),
         "kaynak_sagligi": c.saglik.ozet(Local::now().fixed_offset()),
         "kaynaklar": {
             "log_yolu": ayarlar.kaynaklar.log_yolu,
@@ -579,7 +574,7 @@ async fn api_alarmlar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<AlarmSo
         durum: bos_degilse(s.durum),
         limit: s.limit.unwrap_or(100).clamp(1, 500),
     };
-    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarmlari_listele(&filtre)) {
+    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.kuyruk(&filtre)) {
         Ok(liste) => Json(liste).into_response(),
         Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
     }
@@ -613,19 +608,34 @@ async fn api_alarm_durumu(
     if !DURUMLAR.contains(&istek.durum.as_str()) {
         return hata(StatusCode::BAD_REQUEST, "Geçersiz durum.");
     }
-    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.durum_guncelle(id, &istek.durum)) {
-        Ok(true) => {
-            let _ = eylem_yaz(
-                &d,
-                &ben,
-                "alarm_durumu",
-                &format!("alarm:{id}"),
-                eylem::BASARILI,
-                &istek.durum,
-            );
-            Json(json!({ "tamam": true })).into_response()
-        }
+    match OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarm_durumu_degistir(&ben, id, &istek.durum)) {
+        Ok(true) => Json(json!({ "tamam": true })).into_response(),
         Ok(false) => hata(StatusCode::NOT_FOUND, "Alarm bulunamadı."),
+        Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
+    }
+}
+
+async fn api_alarm_ustlen(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+) -> Response {
+    ustlenme_cevabi(OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarm_ustlen(&ben, id)))
+}
+
+async fn api_alarm_birak(
+    State(d): State<Arc<PanelDurumu>>,
+    Extension(ben): Extension<Kimlik>,
+    Path(id): Path<i64>,
+) -> Response {
+    ustlenme_cevabi(OlayDeposu::ac(&d.db_yolu).and_then(|depo| depo.alarm_birak(&ben, id)))
+}
+
+fn ustlenme_cevabi(sonuc: rusqlite::Result<Ustlenme>) -> Response {
+    match sonuc {
+        Ok(Ustlenme::Tamam) => Json(json!({ "tamam": true })).into_response(),
+        Ok(Ustlenme::Baskasinda(u)) => hata(StatusCode::CONFLICT, format!("Bu alarmı {u} üstlenmiş.")),
+        Ok(Ustlenme::AlarmYok) => hata(StatusCode::NOT_FOUND, "Alarm bulunamadı."),
         Err(h) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("olay veritabanı: {h}")),
     }
 }
@@ -1231,6 +1241,77 @@ mod testler {
         let (kod, _) = gonder(&adres, &yonetici, "DELETE", "/api/kullanicilar/ayse", json!({})).await;
         assert_eq!(kod, 400);
         assert!(alarm_aliyor(&durum, &mut akis_y).await);
+    }
+
+    /// 8.17: iki analist aynı alarmı aynı anda isterse biri 200, diğeri 409 alır; kayıt kazananın adına.
+    #[tokio::test]
+    async fn alarm_ustlenme_yarisi() {
+        let (adres, durum, sifre) = sunucu("ustlen").await;
+        let ali = durum
+            .giris
+            .kullanici_ekle("ali", Rol::Analist, || Ok(()))
+            .await
+            .unwrap();
+        let a = giris_yap_ad(&adres, "ali", &ali).await;
+        let y = giris_yap(&adres, &sifre).await;
+        let (yol, bos) = ("/api/alarmlar/1/ustlen", json!({}));
+        assert_eq!(gonder(&adres, &a, "POST", yol, bos.clone()).await.0, 404);
+        let alarm = crate::detectors::Alarm {
+            tur: "xss",
+            ip: String::from("203.0.113.5"),
+            zaman: Local::now().fixed_offset(),
+            aciklama: String::from("deneme"),
+            kanit: Vec::new(),
+            ek: crate::detectors::AlarmEki::default(),
+        };
+        OlayDeposu::ac(&durum.db_yolu).unwrap().kaydet(&alarm).unwrap();
+        let (r1, r2) = tokio::join!(
+            gonder(&adres, &a, "POST", yol, bos.clone()),
+            gonder(&adres, &y, "POST", yol, bos.clone())
+        );
+        let kazanan = match (r1.0, r2.0) {
+            (200, 409) => "ali",
+            (409, 200) => "ayse",
+            baska => panic!("{baska:?}"),
+        };
+        let (_, l) = gonder(&adres, &a, "GET", "/api/alarmlar?durum=yeni", bos.clone()).await;
+        assert_eq!(l[0]["ustlenen"], kazanan);
+        let (_, e) = gonder(&adres, &y, "GET", "/api/eylemler", bos).await;
+        assert_eq!(
+            (
+                e[0]["eylem"].as_str(),
+                e[0]["kullanici"].as_str(),
+                e[0]["nesne"].as_str()
+            ),
+            (Some("alarm_ustlen"), Some(kazanan), Some("alarm:1"))
+        );
+    }
+
+    /// Alarm türü listesi tek: seviye tablosundaki her tür ayarlarda ve paneldeki seçim listesinde var.
+    /// (8B'de eklenen türler unutulmuş, panelde ve Telegram filtresinde seçilemiyordu.)
+    #[test]
+    fn alarm_turleri_her_yerde_ayni() {
+        let ortak = MODULLER.iter().find(|(m, _)| *m == "ortak.js").unwrap().1;
+        let satir = ortak
+            .lines()
+            .find(|s| s.starts_with("export const ALARM_TURLERI"))
+            .unwrap();
+        let js: Vec<&str> = satir.split('"').skip(1).step_by(2).collect();
+        assert_eq!(js, crate::ayarlar::ALARM_TURLERI);
+        let isleyici = include_str!("isleyici.rs");
+        let tablo = isleyici
+            .split("fn tur_tablosu")
+            .nth(1)
+            .unwrap()
+            .split("_ =>")
+            .next()
+            .unwrap();
+        for tur in tablo
+            .lines()
+            .filter_map(|s| s.trim().strip_prefix('"')?.split('"').next())
+        {
+            assert!(js.contains(&tur), "{tur} seçim listesinde yok");
+        }
     }
 
     /// 8.16: modüllerin birbirinden istediği her dosya gömülü listede; sayfa giriş modülünü yüklüyor; listede

@@ -1,9 +1,13 @@
-// Alarmlar ekranı: özet kartları, alarm listesi ve alarm ayrıntısı.
-import { $, ogeYap, olayTablosu, kanitOgesi, seviyeEtiketi, sureYaz, turEtiketi, TUR_RENK, zamanYaz } from "./ortak.js";
+// Alarmlar ekranı: özet kartları, alarm kuyruğu (8.17) ve alarm ayrıntısı.
+import { $, ALARM_TURLERI, dugme, kanitOgesi, mesajYaz, ogeYap, olayTablosu, satirYap, seviyeEtiketi, sureYaz, turEtiketi, TUR_RENK, yasYaz, zamanYaz } from "./ortak.js";
 import { api } from "./api.js";
 import { durumDinle, durumuYenile } from "./durum.js";
 
-export function kur() {
+let ben = null;
+
+export function kur(kim) {
+  ben = kim;
+  $("#filtre").tur.append(...ALARM_TURLERI.map((t) => new Option(t, t)));
   $("#filtre").addEventListener("submit", (o) => { o.preventDefault(); ac(); });
   $("#filtre").addEventListener("change", () => ac());
   durumDinle(ozetYaz);
@@ -47,94 +51,118 @@ function ozetYaz(d) {
   }
 }
 
+// Ekran açıkken listeyi yenilerken açılmış ayrıntılar kapanmasın: alarm numarası -> ayrıntı satırı.
+const acikAyrintilar = new Map();
+// Bu oturumda görülen en büyük alarm numarası: daha yenisi gelince satır kısa süre vurgulanır.
+let gorulenSon = null;
+
 export async function ac() {
   const form = new FormData($("#filtre"));
-  const sorgu = new URLSearchParams();
+  const sorgu = new URLSearchParams({ limit: "200" });
   for (const [ad, deger] of form) if (String(deger).trim()) sorgu.set(ad, String(deger).trim());
-  sorgu.set("limit", "200");
 
   let liste;
-  try { liste = await api(`/api/alarmlar?${sorgu}`); } catch (h) { return; }
-
-  const govde = $("#alarm-tablo");
-  govde.replaceChildren();
+  try { liste = await api(`/api/alarmlar?${sorgu}`); } catch (h) { hataYaz(h); return; }
   $("#alarm-bos").classList.toggle("gizli", liste.length > 0);
+  $("#alarm-sira").classList.toggle("gizli", sorgu.get("durum") !== "yeni");
 
+  const satirlar = [];
   for (const a of liste) {
-    const tr = ogeYap("tr", a.durum === "incelendi" ? "incelendi" : "");
-    const turHucre = ogeYap("td");
-    turHucre.append(turEtiketi(a.tur));
-    const durumHucre = ogeYap("td");
-    const dugme = ogeYap("button", "kucuk", a.durum === "yeni" ? "İncelendi yap" : "Yeniye al");
-    dugme.type = "button";
-    dugme.addEventListener("click", async () => {
-      dugme.disabled = true;
-      try {
-        await api(`/api/alarmlar/${encodeURIComponent(a.id)}/durum`, {
-          metot: "POST",
-          govde: { durum: a.durum === "yeni" ? "incelendi" : "yeni" },
-        });
-      } finally {
-        ac();
-        durumuYenile();
-      }
-    });
-    durumHucre.append(dugme);
-    // Ayrıntı (8.7): kural, kanıt ve dayanak olaylar satırın altında açılır.
-    const ayrintiDugme = ogeYap("button", "kucuk", "Ayrıntı");
-    ayrintiDugme.type = "button";
-    ayrintiDugme.addEventListener("click", () => alarmAyrintisiAcKapa(a.id, tr, ayrintiDugme));
-    durumHucre.append(ayrintiDugme);
-    // Kalıcı kanıt (zincir dışı tablo). Kanıt tablosundan önce yazılmış ya da kanıtsız alarmda "kanıt yok".
-    const aciklamaHucre = ogeYap("td", "metin-acik", a.aciklama);
-    const kanit = kanitOgesi(a.kanit);
-    aciklamaHucre.append(kanit || ogeYap("span", "kanit-yok", "kanıt yok"));
-    tr.append(
-      ogeYap("td", "zaman", zamanYaz(a.zaman)),
-      turHucre,
-      ogeYap("td", "ip", a.ip),
-      aciklamaHucre,
-      durumHucre,
-    );
-    govde.append(tr);
+    const tr = alarmSatiri(a);
+    if (gorulenSon !== null && a.id > gorulenSon) tr.classList.add("yeni-satir");
+    satirlar.push(tr);
+    if (acikAyrintilar.has(a.id)) satirlar.push(acikAyrintilar.get(a.id));
   }
+  $("#alarm-tablo").replaceChildren(...satirlar);
+  gorulenSon = Math.max(gorulenSon ?? 0, ...liste.map((a) => a.id));
 }
 
-async function alarmAyrintisiAcKapa(id, tr, dugme) {
-  const acik = tr.nextElementSibling;
-  if (acik && acik.classList.contains("ayrinti-satiri")) {
-    acik.remove();
-    dugme.textContent = "Ayrıntı";
+export const yenile = ac;
+
+function hataYaz(h) {
+  mesajYaz($("#alarm-mesaj"), h ? "hata" : "", h ? h.message : "");
+}
+
+/** Alarmın kimi/neyi ilgilendirdiği: hesap varsa hesap (uygulama/kullanıcı), altında IP. */
+function varlikOgesi(a) {
+  const kap = ogeYap("div");
+  const hesap = a.varliklar && a.varliklar.hesap;
+  if (Array.isArray(hesap)) kap.append(ogeYap("div", "varlik-hesap", hesap.join("/")));
+  if (a.ip && a.ip !== "-") kap.append(ogeYap("div", "ip", a.ip));
+  if (!kap.childNodes.length) kap.append("–");
+  return kap;
+}
+
+function alarmSatiri(a) {
+  const tur = ogeYap("div");
+  tur.append(turEtiketi(a.tur), ogeYap("div", "metin-acik", a.aciklama));
+  const kanit = kanitOgesi(a.kanit);
+  tur.append(kanit || ogeYap("span", "kanit-yok", "kanıt yok"));
+
+  const yas = ogeYap("span", "zaman", yasYaz(a.zaman));
+  yas.title = zamanYaz(a.zaman);
+
+  const islem = ogeYap("div", "islemler");
+  // İşlemden sonra liste yeniden okunur: 409 (başkası üstlenmiş) durumunda da güncel sahibi görünür.
+  const istek = (metin, yol, govde = {}) => dugme(metin, async () => {
+    try {
+      await api(`/api/alarmlar/${encodeURIComponent(a.id)}/${yol}`, { metot: "POST", govde });
+      hataYaz(null);
+    } catch (h) { hataYaz(h); }
+    await Promise.all([ac(), durumuYenile()]);
+  });
+  if (a.durum === "yeni" && !a.ustlenen) islem.append(istek("Üstlen", "ustlen"));
+  if (a.ustlenen && (a.ustlenen === ben.ad || ben.rol === "yonetici")) islem.append(istek("Bırak", "birak"));
+  islem.append(dugme(acikAyrintilar.has(a.id) ? "Kapat" : "Ayrıntı", (b) => ayrintiAcKapa(a.id, b)));
+  islem.append(istek(a.durum === "yeni" ? "İncelendi yap" : "Yeniye al", "durum",
+    { durum: a.durum === "yeni" ? "incelendi" : "yeni" }));
+
+  return satirYap([
+    ["Seviye", seviyeEtiketi(a.seviye)],
+    ["", tur],
+    ["Varlık", varlikOgesi(a)],
+    ["Yaş", yas],
+    ["Üstlenen", a.ustlenen || "–", a.ustlenen === ben.ad ? "bende" : ""],
+    ["", islem],
+  ], a.durum === "incelendi" ? "incelendi" : "");
+}
+
+/** Alarm ayrıntısı (8.7): kural, dayanak olaylar, aynı hesabın ve aynı IP'nin kayıtları. */
+async function ayrintiAcKapa(id, b) {
+  if (acikAyrintilar.has(id)) {
+    acikAyrintilar.get(id).remove();
+    acikAyrintilar.delete(id);
+    b.textContent = "Ayrıntı";
     return;
   }
   let r;
-  try { r = await api(`/api/alarmlar/${encodeURIComponent(id)}`); } catch (h) { return; }
-  const satir = ogeYap("tr", "ayrinti-satiri");
-  const hucre = ogeYap("td");
-  hucre.colSpan = 5;
+  try { r = await api(`/api/alarmlar/${encodeURIComponent(id)}`); } catch (h) { hataYaz(h); return; }
   const a = r.alarm;
+  const hucre = ogeYap("td");
+  hucre.colSpan = 6;
   const ust = ogeYap("div", "ayrinti-ust");
   ust.append(
-    seviyeEtiketi(a.seviye),
+    ogeYap("span", "soluk", `alarm #${a.id}`),
+    ogeYap("span", "soluk", zamanYaz(a.zaman)),
     ogeYap("span", "soluk", `kural: ${a.kural || "-"}`),
     ogeYap("span", "soluk", `teknik: ${a.teknik || "-"}`),
     ogeYap("span", "soluk", `kayıt sürümü ${a.surum}`),
   );
   hucre.append(ust);
-  const dayanakBaslik = r.ham_depo === "acik"
+  hucre.append(ogeYap("h4", "", r.ham_depo === "acik"
     ? `Dayanak olaylar: ${r.dayanak.length} gösteriliyor, toplam ${a.dayanak_toplam} (ilki alarmı tetikleyen)`
-    : `Dayanak olaylar: ham depo ${r.ham_depo}`;
-  hucre.append(ogeYap("h4", "", dayanakBaslik));
+    : `Dayanak olaylar: ham depo ${r.ham_depo}`));
   if (r.dayanak.length) hucre.append(olayTablosu(r.dayanak));
   if (r.ayni_hesap.length) {
-    hucre.append(ogeYap("h4", "", "Aynı hesabın kayıtları (alarmdan 60 dk önce - 5 dk sonra)"));
-    hucre.append(olayTablosu(r.ayni_hesap));
+    hucre.append(ogeYap("h4", "", "Aynı hesabın kayıtları (alarmdan 60 dk önce - 5 dk sonra)"), olayTablosu(r.ayni_hesap));
   }
   if (r.ayni_ip_iliskili_olabilir.length) {
-    hucre.append(ogeYap("h4", "", "Aynı IP — ilişkili olabilir (paylaşılan IP farklı kişiler olabilir)"));
-    hucre.append(olayTablosu(r.ayni_ip_iliskili_olabilir));
+    hucre.append(ogeYap("h4", "", "Aynı IP — ilişkili olabilir (paylaşılan IP farklı kişiler olabilir)"),
+      olayTablosu(r.ayni_ip_iliskili_olabilir));
   }
+  const satir = ogeYap("tr", "ayrinti-satiri");
   satir.append(hucre);
-  tr.after(satir);
-  dugme.textContent = "Kapat";
+  acikAyrintilar.set(id, satir);
+  b.closest("tr")?.after(satir);
+  b.textContent = "Kapat";
 }

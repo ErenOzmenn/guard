@@ -59,6 +59,27 @@ pub struct EylemKaydi {
     pub not_metni: Option<String>,
 }
 
+impl<'a> Eylem<'a> {
+    /// Giriş yapmış kullanıcının notsuz eylemi.
+    pub fn kisi(
+        kim: &'a crate::giris::Kimlik,
+        eylem: &'a str,
+        nesne: &'a str,
+        sonuc: &'a str,
+        ayrinti: &'a str,
+    ) -> Self {
+        Eylem {
+            kullanici: &kim.ad,
+            rol: kim.rol.ad(),
+            eylem,
+            nesne,
+            sonuc,
+            ayrinti,
+            not_metni: None,
+        }
+    }
+}
+
 /// Tabloları ve tetikleyicileri kurar (veritabanı yazılabilir açılırken).
 pub fn tablolari_kur(b: &Connection) -> rusqlite::Result<()> {
     b.execute_batch(
@@ -113,46 +134,58 @@ fn temizle(s: &str, sinir: usize) -> String {
     t
 }
 
-impl OlayDeposu {
-    /// Eylemi zincirin sonuna ekler.
-    pub fn eylem_kaydet(&self, e: &Eylem) -> rusqlite::Result<i64> {
-        // IMMEDIATE: "son hash'i oku + ekle" sırasında başka yazıcı (alarm kaydı, CLI) araya giremez.
-        let islem = Transaction::new_unchecked(&self.baglanti, TransactionBehavior::Immediate)?;
-        let onceki: String = islem
-            .query_row("SELECT hash FROM eylemler ORDER BY id DESC LIMIT 1", [], |s| s.get(0))
-            .optional()?
-            .unwrap_or_else(baslangic_hash);
-        let zaman = Local::now().to_rfc3339();
-        let (nesne, ayrinti) = (temizle(e.nesne, MAKS_NESNE), temizle(e.ayrinti, MAKS_AYRINTI));
-        let not_ozeti = e.not_metni.map(onaltilik_ozet);
-        let hash = eylem_hash(
-            &onceki,
-            &[&zaman, e.kullanici, e.rol, e.eylem, &nesne, e.sonuc, &ayrinti],
-            not_ozeti.as_deref(),
-        );
-        islem.execute(
-            "INSERT INTO eylemler (zaman, kullanici, rol, eylem, nesne, sonuc, ayrinti, not_ozeti, onceki_hash, hash)
+/// Eylemi zincirin sonuna ekler. `OlayDeposu::yazma_islemi` içinde çağrılmalı (kilit alınmamışsa iki yazıcı aynı
+/// önceki hash'e bağlanabilir); değişikliğin kendisiyle aynı işlemde yazılırsa ikisi ya birlikte olur ya hiç.
+pub fn eylem_ekle(islem: &Transaction, e: &Eylem) -> rusqlite::Result<i64> {
+    let onceki: String = islem
+        .query_row("SELECT hash FROM eylemler ORDER BY id DESC LIMIT 1", [], |s| s.get(0))
+        .optional()?
+        .unwrap_or_else(baslangic_hash);
+    let zaman = Local::now().to_rfc3339();
+    let (nesne, ayrinti) = (temizle(e.nesne, MAKS_NESNE), temizle(e.ayrinti, MAKS_AYRINTI));
+    let not_ozeti = e.not_metni.map(onaltilik_ozet);
+    let hash = eylem_hash(
+        &onceki,
+        &[&zaman, e.kullanici, e.rol, e.eylem, &nesne, e.sonuc, &ayrinti],
+        not_ozeti.as_deref(),
+    );
+    islem.execute(
+        "INSERT INTO eylemler (zaman, kullanici, rol, eylem, nesne, sonuc, ayrinti, not_ozeti, onceki_hash, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                zaman,
-                e.kullanici,
-                e.rol,
-                e.eylem,
-                nesne,
-                e.sonuc,
-                ayrinti,
-                not_ozeti,
-                onceki,
-                hash
-            ],
+        params![
+            zaman,
+            e.kullanici,
+            e.rol,
+            e.eylem,
+            nesne,
+            e.sonuc,
+            ayrinti,
+            not_ozeti,
+            onceki,
+            hash
+        ],
+    )?;
+    let id = islem.last_insert_rowid();
+    if let Some(metin) = e.not_metni {
+        islem.execute(
+            "INSERT INTO eylem_notlari (eylem_id, metin) VALUES (?1, ?2)",
+            params![id, metin],
         )?;
-        let id = islem.last_insert_rowid();
-        if let Some(metin) = e.not_metni {
-            islem.execute(
-                "INSERT INTO eylem_notlari (eylem_id, metin) VALUES (?1, ?2)",
-                params![id, metin],
-            )?;
-        }
+    }
+    Ok(id)
+}
+
+impl OlayDeposu {
+    /// Yazma kilidini baştan alan işlem: "oku, karar ver, yaz" sırasında başka yazıcı (alarm kaydı, CLI) araya
+    /// giremez. `commit` çağrılmazsa geri alınır.
+    pub fn yazma_islemi(&self) -> rusqlite::Result<Transaction<'_>> {
+        Transaction::new_unchecked(&self.baglanti, TransactionBehavior::Immediate)
+    }
+
+    /// Tek başına bir eylem kaydı yazar.
+    pub fn eylem_kaydet(&self, e: &Eylem) -> rusqlite::Result<i64> {
+        let islem = self.yazma_islemi()?;
+        let id = eylem_ekle(&islem, e)?;
         islem.commit()?;
         Ok(id)
     }

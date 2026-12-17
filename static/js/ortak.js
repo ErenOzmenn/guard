@@ -29,7 +29,7 @@ export function mesajYaz(oge, sinif, metin) {
   oge.textContent = metin;
 }
 
-export const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "oturum_ele_gecirme", "id_tarama", "hesap_riski", "sigma"];
+export const ALARM_TURLERI = ["brute_force", "sql_injection", "xss", "tarama", "saldiri_araci", "cok_404", "dagitik_giris", "oturum_ele_gecirme", "id_tarama", "hesap_riski", "hesap_giris", "sigma", "tls_sertifika", "kaynak_sagligi"];
 
 export const TUR_RENK = {
   brute_force: "var(--c-brute)",
@@ -43,6 +43,9 @@ export const TUR_RENK = {
   id_tarama: "var(--c-idor)",
   hesap_riski: "var(--c-hesap)",
   sigma: "var(--c-sigma)",
+  hesap_giris: "var(--c-hesap)",
+  tls_sertifika: "var(--c-oturum)",
+  kaynak_sagligi: "var(--c-404)",
 };
 
 export function turEtiketi(tur) {
@@ -58,6 +61,16 @@ export function zamanYaz(z) {
   const t = /T.*(Z|[+-]\d\d:\d\d)$/.test(metin) ? new Date(metin) : null;
   if (!t || isNaN(t)) return metin.replace("T", " ").slice(0, 19);
   return t.toLocaleString("sv-SE");
+}
+
+/** Olayın yaşı: "12 dk", "3 sa", "2 gün". */
+export function yasYaz(z) {
+  const dk = Math.floor((Date.now() - new Date(z)) / 60000);
+  if (isNaN(dk)) return "?";
+  if (dk < 1) return "şimdi";
+  if (dk < 60) return `${dk} dk`;
+  if (dk < 48 * 60) return `${Math.floor(dk / 60)} sa`;
+  return `${Math.floor(dk / 1440)} gün`;
 }
 
 export function sureYaz(sn) {

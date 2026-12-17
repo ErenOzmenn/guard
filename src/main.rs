@@ -21,6 +21,7 @@ mod json_kaynak;
 mod kaynak_sagligi;
 mod korelasyon;
 mod kurallar;
+mod kuyruk;
 mod maske;
 mod olay;
 mod olay_kaydi;

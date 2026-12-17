@@ -1,7 +1,7 @@
 // Panelin giriş noktası: ekranları kurar, adresteki # ile ekran seçer, canlı akışa bağlanır.
 import { $ } from "./ortak.js";
 import { api } from "./api.js";
-import { durumuYenile } from "./durum.js";
+import { durumDinle, durumuYenile } from "./durum.js";
 import { canliBaglan } from "./canli.js";
 import * as alarmlar from "./alarmlar.js";
 import * as zincirler from "./zincirler.js";
@@ -13,6 +13,7 @@ import * as hesabim from "./hesabim.js";
 const EKRANLAR = { alarmlar, zincirler, kaynaklar, ayarlar, hesabim };
 
 let ben = null;
+let etkinEkran = "alarmlar";
 
 /** "#vakalar/12" -> ekran "vakalar", parametre "12". Bilinmeyen ya da role kapalı ekran: alarmlar. */
 function ekraniAc() {
@@ -27,7 +28,15 @@ function ekraniAc() {
   });
   if (!document.getElementById(ad).classList.contains("etkin")) window.scrollTo(0, 0);
   document.querySelectorAll(".bolum").forEach((b) => b.classList.toggle("etkin", b.id === ad));
+  etkinEkran = ad;
   EKRANLAR[ad].ac(parametre);
+}
+
+/** Başka bir kullanıcı da bir şey değiştirmiş olabilir: yeni eylem kaydı görülünce açık ekran yenilenir. */
+let sonEylem = null;
+function degisiklikVarsaYenile(d) {
+  if (sonEylem !== null && d.son_eylem !== sonEylem) EKRANLAR[etkinEkran].yenile?.();
+  sonEylem = d.son_eylem;
 }
 
 async function cikisYap() {
@@ -43,12 +52,13 @@ async function basla() {
   $("#cikis").addEventListener("click", cikisYap);
   for (const e of Object.values(EKRANLAR)) e.kur(ben);
   window.addEventListener("hashchange", ekraniAc);
+  durumDinle(degisiklikVarsaYenile);
   ekraniAc();
   durumuYenile();
   setInterval(durumuYenile, 5000);
   canliBaglan(() => {
     durumuYenile();
-    if ($("#alarmlar").classList.contains("etkin")) alarmlar.ac();
+    if (etkinEkran === "alarmlar") alarmlar.yenile();
   });
 }
 

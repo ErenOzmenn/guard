@@ -47,17 +47,6 @@
         <label>Tür
           <select name="tur">
             <option value="">Hepsi</option>
-            <option value="brute_force">brute_force</option>
-            <option value="sql_injection">sql_injection</option>
-            <option value="xss">xss</option>
-            <option value="tarama">tarama</option>
-            <option value="saldiri_araci">saldiri_araci</option>
-            <option value="cok_404">cok_404</option>
-            <option value="dagitik_giris">dagitik_giris</option>
-            <option value="oturum_ele_gecirme">oturum_ele_gecirme</option>
-            <option value="id_tarama">id_tarama</option>
-            <option value="hesap_riski">hesap_riski</option>
-            <option value="sigma">sigma</option>
           </select>
         </label>
         <label>IP <input name="ip" placeholder="ör. 203.0.113.66" autocomplete="off"></label>
@@ -70,9 +59,11 @@
         </label>
         <button type="submit">Filtrele</button>
       </form>
+      <p id="alarm-sira" class="aciklama gizli">Sıra: önce üstlenilmemiş, sonra seviye, sonra en uzun bekleyen.</p>
+      <div id="alarm-mesaj" class="mesaj" role="status"></div>
       <div class="tablo-kap">
-        <table class="tablo">
-          <thead><tr><th>Zaman</th><th>Tür</th><th>IP</th><th>Açıklama</th><th>Durum</th></tr></thead>
+        <table class="tablo kartli kuyruk">
+          <thead><tr><th>Seviye</th><th>Alarm</th><th>Varlık</th><th>Yaş</th><th>Üstlenen</th><th>İşlem</th></tr></thead>
           <tbody id="alarm-tablo"></tbody>
         </table>
       </div>

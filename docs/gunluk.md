@@ -1092,3 +1092,14 @@ yönetici 200, `--dogrula` 0).
   eklenir. "Genel" ekranı kalkıyor: kartlar ve tür dağılımı Alarmlar'a, kaynak ve denetim bilgisi Kaynaklar'a taşınıyor.
   Şifre değiştirme "Hesabım"a (analist Ayarlar'ı görmüyor). Canlı akış listesi kalkıyor, alarm listesi canlı yenileniyor.
 - 8.17 sıralaması sunucuda (SQL): tek yerde, birim testli.
+
+### 2026-12-17 — 8.16 ve 8.17
+- 8.16: menü ve modüller plandaki gibi. Saatler artık tarayıcının diliminde: JSON kaynağı UTC, web logu +03:00 yazdığı
+  için aynı ekranda 3 saat farklı görünüyordu (yalnızca gösterim; kayıttaki zaman doğruydu).
+- 8.17 kuyruk (`src/kuyruk.rs`): bekleyenler üstlenilmemiş → seviye → en uzun bekleyen. Üstlenme ayrı tabloda (alarm
+  kaydı değiştirilemez), eylem kaydıyla aynı işlemde. Başkasının alarmını yalnızca yönetici bırakabilir. Alarm durumu
+  değişikliği de artık eylem kaydıyla aynı işlemde (8.15'te ayrıydı).
+- Açık ekran, `/api/durum.son_eylem` değişince yenilenir: başka analistin işlemi en geç 5 sn'de görünür.
+- **Yan bulgu (düzeltildi):** `hesap_giris`, `kaynak_sagligi` ve `tls_sertifika` türleri panelin tür süzgecinde ve Telegram tür
+  seçiminde yoktu. Telegram'da tür seçmiş biri bu alarmları almıyordu ve seçemiyordu. Liste artık testle denetleniyor.
+- Mutasyon: üstlenilmemiş önceliği, saat dilimi, baştan kilit; üçü de testte kırmızı.
