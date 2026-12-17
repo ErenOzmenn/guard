@@ -509,7 +509,7 @@ async fn ekip_vakayi_birlikte_kapatir() {
     let ayrinti = b.al(&format!("/api/alarmlar/{id}")).await;
     assert!(dizi(&ayrinti["dayanak"])
         .iter()
-        .all(|d| d["durum"] == "saklama süresi dolmuş"));
+        .all(|d| d["durum"] == "ham depoda yok (silinmiş ya da yazılamamış)"));
     let v = b.al(&vaka).await;
     assert_eq!(
         (&v["vaka"]["durum"], &v["vaka"]["atanan"]),

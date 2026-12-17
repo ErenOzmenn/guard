@@ -5,6 +5,7 @@
 // geri kalan kod değişmeden listeye eklenebilir.
 
 use crate::detectors::Alarm;
+use chrono::{DateTime, FixedOffset, Local};
 use serde::Serialize;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
@@ -58,13 +59,19 @@ impl AlarmKanali for KonsolKanali {
     }
 }
 
+/// Alarm zamanı bu bilgisayarın saat diliminde. Kaynaklar farklı dilimlerde yazabilir (JSON logu UTC, erişim logu
+/// +03:00); ekranda ve bildirimde aynı an aynı saat görünür. Kayıtta (olaylar.db) kaynağın dilimi korunur.
+pub(crate) fn yerel_zaman(zaman: &DateTime<FixedOffset>) -> String {
+    zaman.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
 /// Alarmın konsoldaki tek satırlık hali. IP ve açıklama saldırgan kontrolündeki metin
 /// içerebilir: kontrol karakterleri (ESC, CR, LF...) görünür kaçış dizisine çevrilir,
 /// böylece terminal komutu olarak yorumlanamaz ve sahte satır üretemez.
 pub(crate) fn konsol_satiri(alarm: &Alarm) -> String {
     format!(
         "[{}] {:<14} {:<16} {}",
-        alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
+        yerel_zaman(&alarm.zaman),
         alarm.tur,
         kontrol_kacir(&alarm.ip),
         kontrol_kacir(&alarm.aciklama)
@@ -87,7 +94,13 @@ pub fn kontrol_kacir(metin: &str) -> String {
 #[cfg(test)]
 mod testler {
     use super::*;
-    use chrono::DateTime;
+
+    #[test]
+    fn ayni_an_farkli_dilimde_ayni_saat_yazilir() {
+        let z = |s: &str| yerel_zaman(&DateTime::parse_from_rfc3339(s).unwrap());
+        assert_eq!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T10:38:03Z"));
+        assert_ne!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T13:38:03Z"));
+    }
 
     #[test]
     fn konsola_kacis_dizisi_gitmez() {
@@ -135,7 +148,7 @@ impl AlarmKanali for PanelKanali {
             tur: alarm.tur.to_string(),
             seviye: alarm.ek.seviye.map(|s| s.ad()).unwrap_or("orta").to_string(),
             ip: alarm.ip.clone(),
-            zaman: alarm.zaman.format("%Y-%m-%d %H:%M:%S").to_string(),
+            zaman: yerel_zaman(&alarm.zaman),
             aciklama: alarm.aciklama.clone(),
             kanit: alarm.kanit.clone(),
         });

@@ -208,7 +208,7 @@ pub fn hesap_calistir(kullanici: &str, ayarlar: &Ayarlar) -> Result<(), String> 
         for a in alarmlar {
             println!(
                 "  {} {}",
-                a.zaman.format("%Y-%m-%d %H:%M:%S"),
+                crate::alert::yerel_zaman(&a.zaman),
                 kontrol_kacir(&a.aciklama)
             );
             for k in &a.kanit {

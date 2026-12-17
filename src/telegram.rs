@@ -232,7 +232,7 @@ pub(crate) fn mesaj_metni(alarm: &Alarm, bastirilan: u32) -> String {
     let mut metin = format!(
         "⚠️ portfoy-guard: {}\nZaman: {}\nIP: {}\n\n{}",
         alarm.tur,
-        alarm.zaman.format("%Y-%m-%d %H:%M:%S"),
+        crate::alert::yerel_zaman(&alarm.zaman),
         alarm.ip,
         aciklama
     );
@@ -405,10 +405,11 @@ mod testler {
 
     #[test]
     fn mesaj_bicimi() {
-        let m = mesaj_metni(&alarm("60 saniye içinde 5 başarısız deneme"), 0);
+        let a = alarm("60 saniye içinde 5 başarısız deneme");
+        let zaman = crate::alert::yerel_zaman(&a.zaman);
         assert_eq!(
-            m,
-            "⚠️ portfoy-guard: brute_force\nZaman: 2026-11-27 17:06:51\nIP: 203.0.113.66\n\n60 saniye içinde 5 başarısız deneme"
+            mesaj_metni(&a, 0),
+            format!("⚠️ portfoy-guard: brute_force\nZaman: {zaman}\nIP: 203.0.113.66\n\n60 saniye içinde 5 başarısız deneme")
         );
         assert!(mesaj_metni(&alarm("x"), 7)
             .ends_with("(+7 alarm hız sınırı ya da kuyruk taşması nedeniyle gönderilmedi; ayrıntı panelde)"));

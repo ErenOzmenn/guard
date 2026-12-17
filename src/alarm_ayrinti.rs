@@ -23,7 +23,7 @@ pub struct AlarmAyrintisi {
     pub alarm: KayitliAlarm,
     /// "acik", "kapali" ya da "okunamadi: <neden>".
     pub ham_depo: String,
-    /// Dayanak olaylar (kimlik sırasıyla). Ham depoda artık yoksa `{"kimlik":..,"durum":"saklama süresi dolmuş"}`.
+    /// Dayanak olaylar (kimlik sırasıyla). Ham depoda artık yoksa `{"kimlik":..,"durum":"ham depoda yok"}`.
     pub dayanak: Vec<Value>,
     /// Aynı hesabın (uygulama + kullanıcı) alarm çevresindeki kayıtları.
     pub ayni_hesap: Vec<Value>,
@@ -75,7 +75,7 @@ pub fn ayrinti(olay_db: &OlayDeposu, ham_yolu: Option<&Path>, id: i64) -> Result
         let o = depo.oku(k).map_err(|h| h.to_string())?;
         sonuc.dayanak.push(match o {
             Some(o) => gosterim(o),
-            None => serde_json::json!({ "kimlik": k, "durum": "saklama süresi dolmuş" }),
+            None => serde_json::json!({ "kimlik": k, "durum": "ham depoda yok (silinmiş ya da yazılamamış)" }),
         });
     }
     let Ok(zaman) = DateTime::parse_from_rfc3339(&sonuc.alarm.zaman) else {
@@ -280,7 +280,7 @@ mod testler {
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }
 
-    /// Ham kayıt silinmişse ayrıntı "saklama süresi dolmuş" der, alarm ve dayanak kimlikleri yine görünür.
+    /// Ham kayıt silinmişse ayrıntı "ham depoda yok (silinmiş ya da yazılamamış)" der, alarm ve dayanak kimlikleri yine görünür.
     #[test]
     fn silinmis_dayanak_acikca_belirtilir() {
         let satirlar: Vec<String> = vec![satir("203.0.113.3", 1, "/ara?q=%3Cscript%3E", 200)];
@@ -299,7 +299,7 @@ mod testler {
             .unwrap()[0]
             .id;
         let a = ayrinti(&depo, Some(&ham), id).unwrap().unwrap();
-        assert_eq!(a.dayanak[0]["durum"], "saklama süresi dolmuş");
+        assert_eq!(a.dayanak[0]["durum"], "ham depoda yok (silinmiş ya da yazılamamış)");
         assert_eq!(a.dayanak[0]["kimlik"], a.alarm.dayanak[0].as_str());
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
     }

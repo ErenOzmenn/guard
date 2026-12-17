@@ -366,16 +366,17 @@ impl Isleyici {
     }
 
     /// Tek işleme yolu. `kayit` varsa (kalıcı kimlikli ortak olay) dedektörler `isle_kayit` ile çağrılır ve
-    /// alarm tetikleyen olayla zenginleştirilir (8.5).
-    fn isle_ortak(&mut self, olay: &Olay, kayit: Option<&OlayKaydi>, ogren: bool) {
+    /// alarm tetikleyen olayla zenginleştirilir (8.5). Dönüş: kanallara alarm gönderildi mi?
+    fn isle_ortak(&mut self, olay: &Olay, kayit: Option<&OlayKaydi>, ogren: bool) -> bool {
         // Beyaz listedeki log satırı hiçbir dedektöre gitmez (sayaçlar, pencereler, baz çizgi etkilenmez);
         // yalnızca hangi kuralın kaç satırı atladığı sayılır.
         if let Olay::Log(kayit) = olay {
             if let Some(kural) = self.beyaz_liste.eslesen(kayit) {
                 self.durum.beyaz_say(kural);
-                return;
+                return false;
             }
         }
+        let mut gonderildi = false;
         for kurulu in self.dedektorler.iter_mut() {
             let alarm = match kayit {
                 Some(k) => kurulu.dedektor.isle_kayit(k),
@@ -397,7 +398,9 @@ impl Isleyici {
             }
             self.durum.alarm_say(kurulu.dedektor.dedektor_adi());
             kanallara_gonder(&mut self.kanallar, &alarm);
+            gonderildi = true;
         }
+        gonderildi
     }
 
     /// Bir kaynağın bütün yeni olaylarını işler. Dönüş: işlenen olay sayısı.
@@ -413,7 +416,7 @@ impl Isleyici {
 
     /// Ortak olay kaydını dedektörlerden geçirir (8.2: her olay buradan geçer).
     pub fn kayit_isle(&mut self, kayit: &OlayKaydi, ogren: bool) {
-        self.isle_ortak(&kayit.olay(), Some(kayit), ogren);
+        let alarm = self.isle_ortak(&kayit.olay(), Some(kayit), ogren);
         let dolu = match self.ham.as_mut() {
             Some(h) => {
                 h.tampon.push(kayit.saklanacak(&h.ayar.ek_sir_parametreleri));
@@ -421,7 +424,9 @@ impl Isleyici {
             }
             None => false,
         };
-        if dolu {
+        // Alarm varsa beklemeden: dayanak olayları alarmla birlikte okunabilsin (8.22). Sıra değişmez: alarm
+        // yazıldı, olaylar ve konum ondan sonra kalıcı oluyor (8.12).
+        if dolu || alarm {
             self.ham_bosalt();
         }
     }
@@ -575,6 +580,7 @@ impl Isleyici {
             "oturum",
             "id_tarama",
             "hesap_riski",
+            "hesap_giris",
         ] {
             println!("  {:<12} {} alarm", ad, sayilar.get(ad).copied().unwrap_or(0));
         }
@@ -874,6 +880,26 @@ mod testler {
             i.satir_isle_konumlu(&satirlar[0], &Konum::dosya(None, 999));
         }
         assert_eq!(HamDepo::ac(&yol).unwrap().durum().unwrap().kayit, 6);
+        let _ = std::fs::remove_file(&yol);
+    }
+
+    /// 8.22 (canlı demoda görüldü): alarm görünür olduğunda dayanağı da ham depodadır; tampon beklenirse alarmı
+    /// hemen vakaya ekleyen analist tetikleyen olayı kanıta alamıyordu. Alarmsız satır tamponda kalır.
+    #[test]
+    fn alarmla_birlikte_dayanak_hemen_ham_depoda() {
+        let yol = std::env::temp_dir().join(format!("pg-isleyici-hemen-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&yol);
+        let mut i = Isleyici::new(&Ayarlar::default(), Vec::new());
+        i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &HamDepoAyarlari::default());
+        let kayit = || HamDepo::salt_okunur_ac(&yol).unwrap().durum().unwrap().kayit;
+        for n in 0..5 {
+            assert_eq!(kayit(), 0);
+            let s =
+                format!("203.0.113.7 - - [30/Nov/2026:10:00:0{n} +0300] \"POST /giris HTTP/1.1\" 401 10 \"-\" \"x\"");
+            i.satir_isle_konumlu(&s, &Konum::dosya(None, n * 100));
+        }
+        assert_eq!(kayit(), 5, "alarm anında boşaltma yok");
+        drop(i);
         let _ = std::fs::remove_file(&yol);
     }
 
