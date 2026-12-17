@@ -353,7 +353,11 @@ impl Isleyici {
         self.uygulama.clone_from(&ayarlar.kaynaklar.uygulama);
         if let Some(h) = self.ham.as_mut() {
             // Açma/kapama ve yol yeniden başlatınca; süre, kota ve sır listesi hemen geçerli.
-            h.ayar.clone_from(&ayarlar.ham_depo);
+            h.ayar.saklama_gun = ayarlar.ham_depo.saklama_gun;
+            h.ayar.kota_mb = ayarlar.ham_depo.kota_mb;
+            h.ayar
+                .ek_sir_parametreleri
+                .clone_from(&ayarlar.ham_depo.ek_sir_parametreleri);
             h.son_temizlik = None;
         }
         yenilenen
@@ -429,6 +433,10 @@ impl Isleyici {
         if dolu || alarm {
             self.ham_bosalt();
         }
+    }
+
+    pub fn ham_depo_bagli(&self) -> bool {
+        self.ham.is_some()
     }
 
     /// Ham olay deposunu bağlar (8.4). Açılışta bir kez saklama temizliği yapılır.

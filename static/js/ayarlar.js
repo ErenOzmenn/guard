@@ -379,7 +379,7 @@ async function ayarlariKaydet() {
     const cevap = await api("/api/ayarlar", { metot: "PUT", govde: formdanOku() });
     ayarDurumu.son = cevap.ayarlar;
     formuDoldur(cevap.ayarlar);
-    mesajGoster("basari", "Kaydedildi ve uygulandı.", cevap.uyarilar || []);
+    mesajGoster("basari", "Kaydedildi.", cevap.uyarilar || []);
     durumuYenile();
   } catch (h) {
     mesajGoster("hata", "Kaydedilemedi:", h.hatalar || [h.message]);

@@ -880,3 +880,198 @@ async fn gec_kaynak_izin_hatasi_dosya_yok_sayilmaz() {
         .unwrap();
     assert_eq!(adet, 1);
 }
+
+// --- 8F.5: kaydedilen ayarla çalışan kaynaklar yeniden başlatmaya kadar farklı olabilir ---
+
+impl Oturum {
+    async fn ayari_kaydet(&self, ayar: &Value) -> Value {
+        let (kod, cevap) = self.istek("PUT", "/api/ayarlar", ayar.clone()).await;
+        assert_eq!(kod, 200, "{cevap}");
+        assert_eq!(self.al("/api/ayarlar").await, *ayar);
+        cevap["uyarilar"].clone()
+    }
+
+    async fn bekleyen_degisim(&self) -> Value {
+        self.al("/api/durum").await["kaynaklar"]["yeniden_baslatma"].clone()
+    }
+
+    async fn uyariyi_dogrula(&self, uyarilar: &Value, alan: &str) {
+        assert_eq!(dizi(uyarilar).len(), 1, "{uyarilar}");
+        assert!(uyarilar[0].as_str().unwrap().contains(alan), "{uyarilar}");
+        assert!(uyarilar[0].as_str().unwrap().contains("yeniden başlat"), "{uyarilar}");
+        assert_eq!(self.bekleyen_degisim().await, *uyarilar);
+    }
+}
+
+async fn paneli_baslat_ve_bekle(o: &mut Ortam, sifre: &str, kaynak: &str) -> Oturum {
+    o.baslat(&["--panel"]);
+    let a = Oturum::ac(o, "ayse", sifre).await;
+    a.kaynak_bekle(kaynak, "sağlıklı").await;
+    a
+}
+
+fn giris_alarmi_uret(o: &Ortam, hesap: &str, toplam: usize) {
+    let ip = "192.0.2.55";
+    let mut satirlar = basarisizlar(110, hesap, ip);
+    satirlar.push(demo(102, true, hesap, ip));
+    o.ekle("demo.jsonl", &satirlar);
+    o.bekle("giriş alarmı gelmedi", || {
+        (o.alarmlar().len() == toplam).then_some(())
+    });
+}
+
+async fn depo_ac_kapat(aktif: bool) {
+    let mut o = Ortam::yeni(if aktif { "kapat" } else { "ac" });
+    o.ayar_yaz(json!({"aktif": aktif}));
+    let sifre = o.kullanici_ekle("ayse", "yonetici");
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:portfoy-demo").await;
+    let mut ayar = a.al("/api/ayarlar").await;
+    ayar["ham_depo"]["aktif"] = json!(!aktif);
+    let uyarilar = a.ayari_kaydet(&ayar).await;
+    giris_alarmi_uret(&o, "ilk", 1);
+    let yol = o.dizin.join("olaylar-ham.db");
+    if aktif {
+        o.yetis("json:portfoy-demo", "demo.jsonl");
+        assert_eq!(a.al("/api/ham-depo").await["depo"]["kayit"], 6);
+    } else {
+        assert!(!yol.exists());
+        assert_eq!(a.al("/api/ham-depo").await["durum"], "kapali");
+    }
+    a.uyariyi_dogrula(&uyarilar, "Ham depo").await;
+    o.kes();
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:portfoy-demo").await;
+    assert_eq!(a.bekleyen_degisim().await, json!([]));
+    giris_alarmi_uret(&o, "ikinci", 2);
+    if aktif {
+        assert_eq!(a.al("/api/ham-depo").await["durum"], "kapali");
+    } else {
+        o.yetis("json:portfoy-demo", "demo.jsonl");
+        assert_eq!(a.al("/api/ham-depo").await["depo"]["kayit"], 6);
+    }
+    // İki alarm üretildi ama yalnızca açık olduğu oturumun altı olayı yazılmalı.
+    let (adet, hesap): (i64, String) = o
+        .db("olaylar-ham.db")
+        .query_row("SELECT COUNT(*), MIN(kullanici) FROM olaylar", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(adet, 6);
+    assert_eq!(hesap, if aktif { "ilk" } else { "ikinci" });
+}
+
+#[tokio::test]
+async fn etkin_depo_yeniden_baslatinca_kapanir() {
+    depo_ac_kapat(true).await;
+}
+
+#[tokio::test]
+async fn etkin_depo_yeniden_baslatinca_acilir() {
+    depo_ac_kapat(false).await;
+}
+
+#[tokio::test]
+async fn etkin_yoldan_ayrinti_arama_ve_vaka_kaniti_okunur() {
+    let mut o = Ortam::yeni("etkin-yol");
+    let sifre = o.kullanici_ekle("ayse", "yonetici");
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:portfoy-demo").await;
+    let mut ayar = a.al("/api/ayarlar").await;
+    ayar["ham_depo"]["saklama_gun"] = json!(14);
+    assert_eq!(a.ayari_kaydet(&ayar).await, json!([]));
+    ayar["ham_depo"]["yol"] = json!("yeni.db");
+    let uyarilar = a.ayari_kaydet(&ayar).await;
+    giris_alarmi_uret(&o, "hedef", 1);
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    let liste = a.al("/api/alarmlar").await;
+    let id = &dizi(&liste).iter().find(|x| x["tur"] == "hesap_giris").unwrap()["id"];
+    let ayrinti = a.al(&format!("/api/alarmlar/{id}")).await;
+    assert_eq!(ayrinti["ham_depo"], "acik");
+    assert_eq!(dizi(&ayrinti["dayanak"]).len(), 6);
+    let bas = once(3600).format("%Y-%m-%dT%H:%M:%SZ");
+    let bitis = once(-60).format("%Y-%m-%dT%H:%M:%SZ");
+    let sonuc = a.al(&format!("/api/olaylar?bas={bas}&bitis={bitis}")).await;
+    assert_eq!(dizi(&sonuc["olaylar"]).len(), 6);
+    let govde = json!({"baslik": "hedef hesabı", "alarmlar": [id]});
+    let (kod, v) = a.istek("POST", "/api/vakalar", govde).await;
+    assert_eq!(kod, 200, "{v}");
+    let vaka = a.al(&format!("/api/vakalar/{}", v["id"])).await;
+    assert_eq!(
+        dizi(&vaka["kanit"])
+            .iter()
+            .filter(|k| k["kullanici"] == "hedef")
+            .count(),
+        6
+    );
+    let depo = a.al("/api/ham-depo").await;
+    assert_eq!(depo["depo"]["kayit"], 6);
+    assert_eq!(depo["saklama_gun"], 14);
+    assert!(!o.dizin.join("yeni.db").exists());
+    a.uyariyi_dogrula(&uyarilar, "Ham depo").await;
+    o.kes();
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:portfoy-demo").await;
+    assert_eq!(a.bekleyen_degisim().await, json!([]));
+    assert_eq!(a.al("/api/ham-depo").await["depo"]["kayit"], 0);
+    giris_alarmi_uret(&o, "ikinci", 2);
+    o.bekle("yeni depoya yazılmadı", || {
+        let adet: i64 = o
+            .db("yeni.db")
+            .query_row("SELECT COUNT(*) FROM olaylar WHERE kullanici='ikinci'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        (adet == 6).then_some(())
+    });
+    assert_eq!(a.al("/api/ham-depo").await["depo"]["kayit"], 6);
+}
+
+#[tokio::test]
+async fn etkin_json_listesi_yeniden_baslatinca_degisir() {
+    let mut o = Ortam::yeni("etkin-json");
+    let sifre = o.kullanici_ekle("ayse", "yonetici");
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:portfoy-demo").await;
+    let eski = a.al("/api/ayarlar").await;
+    let mut yeni = eski.clone();
+    yeni["kaynaklar"]["json"].as_array_mut().unwrap().remove(0);
+    let uyarilar = a.ayari_kaydet(&yeni).await;
+    giris_alarmi_uret(&o, "hedef", 1);
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    a.uyariyi_dogrula(&uyarilar, "JSON").await;
+    assert_eq!(a.ayari_kaydet(&yeni).await, uyarilar);
+    assert_eq!(a.ayari_kaydet(&eski).await, json!([]));
+    assert_eq!(a.bekleyen_degisim().await, json!([]));
+    assert_eq!(a.ayari_kaydet(&yeni).await, uyarilar);
+    o.kes();
+    let a = paneli_baslat_ve_bekle(&mut o, &sifre, "json:ornek-uygulama").await;
+    assert_eq!(a.bekleyen_degisim().await, json!([]));
+    let durum = a.al("/api/durum").await;
+    assert!(!dizi(&durum["kaynak_sagligi"])
+        .iter()
+        .any(|k| k["ad"] == "json:portfoy-demo"));
+    o.ekle("demo.jsonl", &[demo(50, true, "silinen", "192.0.2.4")]);
+    o.ekle("ornek.jsonl", &[ornek(50, true, "kalan", "192.0.2.5")]);
+    o.yetis("json:ornek-uygulama", "ornek.jsonl");
+    assert_eq!(a.al("/api/ham-depo").await["depo"]["kayit"], 7);
+}
+
+#[tokio::test]
+async fn etkin_depo_acilamadiysa_kapali_sayilmaz() {
+    let mut o = Ortam::yeni("acilamadi");
+    o.ayar_yaz(json!({"yol": "eksik/ham.db"}));
+    let a = paneli_ac(&mut o).await;
+    assert_eq!(a.al("/api/ham-depo").await["durum"], "acilamadi");
+    assert_eq!(a.bekleyen_degisim().await, json!([]));
+    // Dosya erişilebilir hale gelse bile yazıcı bağlanmadı.
+    std::fs::create_dir(o.dizin.join("eksik")).unwrap();
+    drop(o.db("eksik/ham.db"));
+    a.kaynak_bekle("json:portfoy-demo", "sağlıklı").await;
+    giris_alarmi_uret(&o, "hedef", 1);
+    assert_eq!(a.al("/api/ham-depo").await["durum"], "acilamadi");
+    let liste = a.al("/api/alarmlar").await;
+    let id = &dizi(&liste).iter().find(|x| x["tur"] == "hesap_giris").unwrap()["id"];
+    let ayrinti = a.al(&format!("/api/alarmlar/{id}")).await;
+    assert_eq!(ayrinti["ham_depo"], "acilamadi");
+    assert_eq!(ayrinti["dayanak"], json!([]));
+    let bas = once(3600).format("%Y-%m-%dT%H:%M:%SZ");
+    let bitis = once(-60).format("%Y-%m-%dT%H:%M:%SZ");
+    let yol = format!("/api/olaylar?bas={bas}&bitis={bitis}");
+    assert_eq!(a.istek("GET", &yol, json!({})).await.0, 503);
+}

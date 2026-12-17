@@ -4,7 +4,7 @@
 // API: durum, alarm listesi, alarm durumu, ayarlar, canlı alarm akışı (Server-Sent Events).
 
 use crate::alert::PanelAlarmi;
-use crate::ayarlar::{chat_id_gecerli, Ayarlar};
+use crate::ayarlar::{chat_id_gecerli, Ayarlar, JsonKaynakAyari};
 use crate::denetim;
 use crate::eylem::{self, Eylem};
 use crate::giris::{self, GirisHatasi, GirisYoneticisi, Kimlik, Rol};
@@ -100,11 +100,31 @@ fn gereken_rol(metot: &Method, yol: &str) -> Rol {
     }
 }
 
+/// Kaydetmek yazıcıyı ve JSON takipçilerini yeniden kurmaz.
+pub struct EtkinKaynaklar {
+    ham_aktif: bool,
+    ham_yolu: PathBuf,
+    ham_acilamadi: bool,
+    json: Vec<JsonKaynakAyari>,
+}
+
+impl EtkinKaynaklar {
+    pub fn yeni(ayarlar: &Ayarlar, db: &std::path::Path, ham_bagli: bool) -> Self {
+        Self {
+            ham_aktif: ayarlar.ham_depo.aktif,
+            ham_yolu: crate::ham_depo::varsayilan_yol(db, &ayarlar.ham_depo.yol),
+            ham_acilamadi: ayarlar.ham_depo.aktif && !ham_bagli,
+            json: ayarlar.kaynaklar.json.clone(),
+        }
+    }
+}
+
 /// Panelin bütün handler'larla paylaştığı durum.
 pub struct PanelDurumu {
     pub db_yolu: PathBuf,
     pub ayarlar_yolu: PathBuf,
-    /// Güncel ayarlar. Panel yeni ayar gönderir, servis döngüsü dinleyip uygular.
+    pub etkin: EtkinKaynaklar,
+    /// Kaydedilen ayarlar. Servis döngüsü çalışırken değişebilenleri uygular.
     pub ayarlar: watch::Sender<Ayarlar>,
     pub yayin: broadcast::Sender<PanelAlarmi>,
     pub calisma: Arc<CalismaDurumu>,
@@ -531,6 +551,7 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "son_eylem": depo.son_eylem().ok().flatten().map_or(0, |(_, id, _)| id),
         "kaynak_sagligi": c.saglik.ozet(Local::now().fixed_offset()),
         "kaynaklar": {
+            "yeniden_baslatma": yeniden_baslatma_uyarilari(&d, &ayarlar),
             "log_yolu": ayarlar.kaynaklar.log_yolu,
             "log_durumu": log_durumu,
             "site_db": ayarlar.kaynaklar.site_db,
@@ -609,7 +630,12 @@ async fn api_alarm_ayrintisi(State(d): State<Arc<PanelDurumu>>, Path(id): Path<i
     })
     .await;
     match sonuc {
-        Ok(Ok(Some(a))) => Json(a).into_response(),
+        Ok(Ok(Some(mut a))) => {
+            if d.etkin.ham_acilamadi {
+                a.ham_depo = String::from("acilamadi");
+            }
+            Json(a).into_response()
+        }
         Ok(Ok(None)) => hata(StatusCode::NOT_FOUND, "alarm yok"),
         Ok(Err(h)) => hata(StatusCode::INTERNAL_SERVER_ERROR, format!("alarm ayrıntısı: {h}")),
         Err(_) => hata(
@@ -877,6 +903,9 @@ async fn api_olaylar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<OlaySorg
         Err(h) => return hata(StatusCode::BAD_REQUEST, h),
     };
     let Some(yol) = ham_depo_yolu(&d) else {
+        if d.etkin.ham_acilamadi {
+            return hata(StatusCode::SERVICE_UNAVAILABLE, "Ham depo açılışta açılamadı.");
+        }
         return hata(StatusCode::CONFLICT, "Ham depo kapalı; aranacak olay yok.");
     };
     let Ok(izin) = d.arama_izni.clone().try_acquire_owned() else {
@@ -914,7 +943,8 @@ async fn api_olaylar(State(d): State<Arc<PanelDurumu>>, Query(s): Query<OlaySorg
 /// Ham deponun durumu (8.19). Kayıt sayımı bütün tabloyu gezer; `/api/durum` gibi 5 sn'de bir sorulmaz.
 async fn api_ham_depo(State(d): State<Arc<PanelDurumu>>) -> Response {
     let Some(yol) = ham_depo_yolu(&d) else {
-        return Json(json!({ "durum": "kapali" })).into_response();
+        let durum = if d.etkin.ham_acilamadi { "acilamadi" } else { "kapali" };
+        return Json(json!({ "durum": durum })).into_response();
     };
     let (saklama_gun, kota_mb) = {
         let ayar = &d.ayarlar.borrow().ham_depo;
@@ -929,11 +959,9 @@ async fn api_ham_depo(State(d): State<Arc<PanelDurumu>>) -> Response {
     Json(json!({ "durum": "acik", "saklama_gun": saklama_gun, "kota_mb": kota_mb, "depo": depo })).into_response()
 }
 
-/// Ham deponun yolu; kapalıysa None.
+/// Yalnızca yazıcının bağlandığı depoyu oku. Başarısız açılıştan sonra dosya sonradan oluşabilir.
 fn ham_depo_yolu(d: &PanelDurumu) -> Option<PathBuf> {
-    let ayar = &d.ayarlar.borrow().ham_depo;
-    ayar.aktif
-        .then(|| crate::ham_depo::varsayilan_yol(&d.db_yolu, &ayar.yol))
+    (d.etkin.ham_aktif && !d.etkin.ham_acilamadi).then(|| d.etkin.ham_yolu.clone())
 }
 
 fn vaka_islemi<T>(d: &PanelDurumu, f: impl FnOnce(&OlayDeposu) -> Result<T, VakaHatasi>) -> Result<T, VakaHatasi> {
@@ -954,6 +982,24 @@ async fn api_ayarlar(State(d): State<Arc<PanelDurumu>>) -> Json<Ayarlar> {
     Json(d.ayarlar.borrow().clone())
 }
 
+fn yeniden_baslatma_uyarilari(d: &PanelDurumu, yeni: &Ayarlar) -> Vec<String> {
+    let mut uyarilar = Vec::new();
+    if yeni.panel.port != d.port {
+        uyarilar.push("Panel portu guard yeniden başlatılınca değişecek.".to_string());
+    }
+    if yeni.ham_depo.aktif != d.etkin.ham_aktif {
+        let islem = if yeni.ham_depo.aktif { "açılacak" } else { "kapanacak" };
+        uyarilar.push(format!("Ham depo guard yeniden başlatılınca {islem}."));
+    }
+    if crate::ham_depo::varsayilan_yol(&d.db_yolu, &yeni.ham_depo.yol) != d.etkin.ham_yolu {
+        uyarilar.push("Ham depo yolu guard yeniden başlatılınca değişecek.".to_string());
+    }
+    if yeni.kaynaklar.json != d.etkin.json {
+        uyarilar.push("JSON kaynakları guard yeniden başlatılınca değişecek.".to_string());
+    }
+    uyarilar
+}
+
 async fn api_ayarlari_kaydet(
     State(d): State<Arc<PanelDurumu>>,
     Extension(ben): Extension<Kimlik>,
@@ -964,16 +1010,13 @@ async fn api_ayarlari_kaydet(
     }
 
     // Kaydetmeyi engellemeyen ama kullanıcının bilmesi gereken durumlar.
-    let mut uyarilar = Vec::new();
+    let mut uyarilar = yeniden_baslatma_uyarilari(&d, &yeni);
     if !std::path::Path::new(&yeni.kaynaklar.log_yolu).is_file() {
         uyarilar.push(format!("Log dosyası bulunamadı: {}", yeni.kaynaklar.log_yolu));
     }
     let site_db = yeni.kaynaklar.site_db.trim();
     if !site_db.is_empty() && !std::path::Path::new(site_db).is_file() {
         uyarilar.push(format!("Site veritabanı bulunamadı: {site_db}"));
-    }
-    if yeni.panel.port != d.port {
-        uyarilar.push("Panel portu değişikliği guard yeniden başlatılınca geçerli olur.".to_string());
     }
 
     let fark = {
@@ -1049,6 +1092,7 @@ mod testler {
         let dinleyici = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = dinleyici.local_addr().unwrap().port();
         let durum = Arc::new(PanelDurumu {
+            etkin: EtkinKaynaklar::yeni(&Ayarlar::default(), &dizin.join("olaylar.db"), true),
             arama_izni: arama_izni(),
             db_yolu: dizin.join("olaylar.db"),
             ayarlar_yolu: dizin.join("ayarlar.json"),

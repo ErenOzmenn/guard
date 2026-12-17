@@ -193,6 +193,7 @@
     <!-- KAYNAKLAR -->
     <section id="kaynaklar" class="bolum">
       <h1>Kaynaklar</h1>
+      <div id="kay-bekleyen" class="mesaj uyari" role="status"></div>
       <div class="panel-kutu">
         <h2>Kaynak sağlığı</h2>
         <div class="tablo-kap">
@@ -231,10 +232,10 @@
     <!-- AYARLAR (yönetici) -->
     <section id="ayarlar" class="bolum">
       <h1>Ayarlar</h1>
-      <p class="aciklama">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
+      <p class="aciklama">Değişiklikler <code>ayarlar.json</code> dosyasına yazılır. Yeniden başlatma bekleyen değişiklikleri Kaynaklar ekranında görebilirsiniz.</p>
       <form id="ayar-formu" class="ayar-formu"></form>
       <div class="ayar-alt">
-        <button id="ayar-kaydet" class="birincil" type="button">Kaydet ve uygula</button>
+        <button id="ayar-kaydet" class="birincil" type="button">Kaydet</button>
         <button id="ayar-geri" type="button">Değişiklikleri geri al</button>
         <div id="ayar-mesaj" class="mesaj" role="status"></div>
       </div>

@@ -182,8 +182,10 @@ silinir; eski log incelemek için önce `ham_depo.saklama_gun` uzatılmalıdır.
 | 2 | Komut satırı seçenekleri geçersiz. |
 | 3 | Kısmi sonuç. Erişim logu okundu ancak en az bir JSON olay dosyası veya etkin site veritabanı okunamadı. |
 
-Ayarlar `ayarlar.json`'da (yoksa varsayılanlar); panelden değiştirilince yeniden başlatmadan uygulanır, her
-değer doğrulanır. Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
+Ayarlar `ayarlar.json`'da tutulur. Dosya yoksa varsayılanlar kullanılır. Panel kaydederken her değeri doğrular.
+Panel portu, ham depoyu açma veya kapama, depo yolu ve JSON kaynakları guard yeniden başlatılınca değişir.
+Kaynaklar ekranı bekleyen değişiklikleri gösterir. Saklama süresi, kota ve ek sır parametreleri hemen uygulanır.
+Tarama kuralları `kurallar/varsayilan.json` biçiminde bir dosyayla derlemeden genişletilebilir.
 
 ## Demo
 

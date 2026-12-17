@@ -165,7 +165,7 @@ async function ayrintiAcKapa(id, b) {
   hucre.append(ust);
   hucre.append(ogeYap("h4", "", r.ham_depo === "acik"
     ? `Dayanak olaylar: ${r.dayanak.length} gösteriliyor, toplam ${a.dayanak_toplam} (ilki alarmı tetikleyen)`
-    : `Dayanak olaylar: ham depo ${r.ham_depo}`));
+    : `Dayanak olaylar: ham depo ${r.ham_depo === "acilamadi" ? "açılamadı" : r.ham_depo}`));
   if (r.dayanak.length) hucre.append(olayTablosu(r.dayanak));
   if (r.ayni_hesap.length) {
     hucre.append(ogeYap("h4", "", "Aynı hesabın kayıtları (alarmdan 60 dk önce - 5 dk sonra)"), olayTablosu(r.ayni_hesap));

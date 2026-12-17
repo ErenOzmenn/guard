@@ -1245,3 +1245,18 @@ eski satırları atlayacağım. Site veritabanı ilk kez okunabildiğinde geçmi
   hatasında eski kayıtlardan alarm, 5 yerine 10 deneme ve site geçmişiyle 1 yerine 2 alarm. Bozma geri alındı.
   Windows'ta izin hatası için dosya yerine dizin açılarak PermissionDenied doğrulandı. Geçici dizinde erişim
   logu ve site beklenirken Ctrl+C ile özet yazıldı. Alt süreci izleyen Node, Guard'ın çıkış kodunu 0 bildirdi.
+
+### 2026-12-17 — 8F.5 Etkin ve kaydedilen ayar
+Önce geçici kurulumlarda ham depoyu açma, kapama, yol ve JSON kaynağı değişikliklerini kaydedip
+yeniden başlatmanın iki yanında paneli ve yazılan olayları karşılaştıracağım. Depo açılamadığında
+panelin ne gösterdiğini de sınayacağım. Panel okumalarını açılışta bağlanan depoya yönlendirip
+bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında göstereceğim.
+
+- İlk koşuda (`cargo test --locked --test kabul etkin_ -- --test-threads=5`) beş test de düştü.
+  Panel altı kaydı göstermedi, kapalı ve açılamayan depoya "okunamadı" dedi, ayrıntı yeni dosyayı
+  okumaya çalıştı. JSON kaynağı kaldırılınca uyarı gelmedi.
+- Panel açılıştaki depo bağlantısını ve JSON listesini saklıyor. Ayar kaydı ve Kaynaklar ekranı aynı
+  karşılaştırmayı kullanıyor. Saklama süresi, kota ve ek sır parametreleri çalışırken değişebiliyor.
+- Beş test geçti. Okumaları kaydedilen yola yönlendirip JSON listesini son kayıtla karşılaştırınca
+  beş test de düştü. Bozma geri alındı. Kaynaklar modülünde uyarıların gösterilmesi ve temizlenmesi,
+  kapalı ve açılamadı durumları Node ile sahte sayfa öğelerinde denendi.

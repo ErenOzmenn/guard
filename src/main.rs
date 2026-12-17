@@ -370,6 +370,7 @@ fn paneli_baslat(
 
     let port = ayarlar.panel.port;
     let durum = Arc::new(PanelDurumu {
+        etkin: panel::EtkinKaynaklar::yeni(ayarlar, &arg.db_yolu, isleyici.ham_depo_bagli()),
         arama_izni: panel::arama_izni(),
         db_yolu: arg.db_yolu.clone(),
         ayarlar_yolu: arg.ayarlar_yolu.clone(),

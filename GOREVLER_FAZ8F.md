@@ -60,7 +60,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
   dosyanın eski satırları hâlâ okunmaz; geç gelen site veritabanı izlenir ve geçmişi alarm üretmez; Ctrl+C çalışır.
 - **Not:** panelsiz modda süreç artık kapanmaz; eski davranışı bekleyen test varsa gerekçesiyle güncellenir.
 
-### [ ] 8F.5 Etkin ve kaydedilen ayar (Y4)
+### [x] 8F.5 Etkin ve kaydedilen ayar (Y4)
 - **Bugün:** panel kaydedilen ayarı gösterir, yazıcı açılıştakini kullanır. Deney: "kapalı" iken 6 olay yazıldı; `ham_depo.yol`
   değişince ayrıntı ekranı olmayan dosyayı okumaya çalıştı; silinen JSON kaynağı izlenmeye devam etti. Üçünde de uyarı yok.
   Panel formunda bu alanlar yok; API ile olur. (`src/panel.rs`: `ham_depo_yolu`, `api_ham_depo`, `api_ayarlari_kaydet`;

@@ -21,7 +21,7 @@ const ILISKILI_SINIR: i64 = 20;
 #[derive(Debug, Serialize)]
 pub struct AlarmAyrintisi {
     pub alarm: KayitliAlarm,
-    /// "acik", "kapali" ya da "okunamadi: <neden>".
+    /// "acik", "kapali", panelde "acilamadi" ya da "okunamadi: <neden>".
     pub ham_depo: String,
     /// Dayanak olaylar (kimlik sırasıyla). Ham depoda artık yoksa `{"kimlik":..,"durum":"ham depoda yok"}`.
     pub dayanak: Vec<Value>,

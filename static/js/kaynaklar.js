@@ -1,5 +1,5 @@
 // Kaynaklar ekranı: izlenen kaynaklar, kaynak sağlığı ve denetim kaydının durumu.
-import { $, durumYaz, ogeYap, satirYap, zamanYaz } from "./ortak.js";
+import { $, durumYaz, mesajYaz, ogeYap, satirYap, zamanYaz } from "./ortak.js";
 import { api } from "./api.js";
 import { durumDinle, durumuYenile } from "./durum.js";
 
@@ -21,6 +21,7 @@ async function depoyuYenile() {
   try { r = await api("/api/ham-depo"); } catch (h) { r = { durum: "okunamadi", hata: h.message }; }
   const durum = {
     acik: ["✓ açık", "iyi"],
+    acilamadi: ["✕ açılamadı", "kotu"],
     kapali: ["– kapalı: dayanak olaylar ve olay araması çalışmaz", "kapali"],
   }[r.durum] || ["✕ okunamadı", "kotu"];
   durumYaz($("#depo-durum"), $("#depo-hata"), durum[0], durum[1], r.hata);
@@ -33,6 +34,7 @@ async function depoyuYenile() {
 }
 
 function kaynaklariYaz(d) {
+  mesajYaz($("#kay-bekleyen"), "uyari", (d.kaynaklar.yeniden_baslatma || []).join(" "));
   kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
   kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
   // Kuyruk taşmasıyla atılan Telegram mesajları da görünür (7.10).
