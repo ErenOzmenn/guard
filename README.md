@@ -152,6 +152,12 @@ değiştiremez (yetki sunucuda denetlenir). Yönetici panelin Ayarlar ekranında
 şifresini sıfırlar. Şifresini unutan yönetici için guard'ın bilgisayarında `--kullanici-sifirla AD`. Kullanıcılar ayar
 dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id özetleri).
 
+**Canlı takipte geç gelen kaynaklar.** `--takip` ve `--panel`, açılışta erişilemeyen log dosyasını veya etkin site
+veritabanını 5 saniyede bir yeniden dener. Kayıtlı konum varsa takip oradan sürer. Konum yoksa ilk denemede
+bulunmayan erişim veya JSON logu geldiğinde baştan okunur. Var olan dosyada, izin hatası dahil, takip sondan
+başlar. `--bastan` verilirse eski satırlar da işlenir. Site veritabanının ilk başarılı okuması geçmişi alarm
+üretmeden öğretir.
+
 **Eski tek şifreli kurulumdan geçiş:** bir şey yapmak gerekmez. İlk açılışta `panel-sifre.hash` aynı şifreyle `yonetici`
 kullanıcısına taşınır; girişte kullanıcı adı olarak `yonetici` yazılır. Eski dosya silinmez, artık okunmaz (kullanıcı
 dosyası silinirse yeniden kullanılır; geçişten sonra elle silinebilir). `--panel-sifresi-sifirla` kaldırıldı.
@@ -277,7 +283,7 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - `olaylar.db` 15 saniyeden uzun kilitli kalırsa (çok yavaş disk, dosyayı tutan başka bir program) o sırada üretilen alarm
   kalıcı kayda giremez: konsola uyarı yazılır, diğer kanallar yine denenir, alarm sonradan yeniden üretilmez.
 - Yeni bağlanan bir kaynağın ilk satırları okunup konum yazılmadan (en çok 2 sn) süreç ölürse o satırlar yeniden
-  okunmaz: kayıtlı konum yoksa takip dosyanın sonundan başlar.
+  okunmayabilir. Kayıtlı konum yoksa açılışta var olan dosyanın sonundan başlanır.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
 - Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
 

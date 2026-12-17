@@ -107,6 +107,20 @@ impl KaynakSagligi {
         });
     }
 
+    /// Aynı erişim hatası sürdükçe her denemede yeniden uyarmamak için.
+    pub fn okunamiyor(&self, ad: &str) -> bool {
+        self.kaynaklar
+            .lock()
+            .is_ok_and(|k| k.get(ad).is_some_and(|d| d.okunamiyor))
+    }
+
+    /// Ayarlardan kapatılan kaynağın bekleyen uyarısı da kalkar.
+    pub fn kaldir(&self, ad: &str) {
+        if let Ok(mut k) = self.kaynaklar.lock() {
+            k.remove(ad);
+        }
+    }
+
     /// Okuma hatası. `tur`: hatanın türü (ör. `io::ErrorKind` adı); hata metni ya da içerik DEĞİL.
     pub fn hata(&self, ad: &str, tur: &str) {
         self.hata_zamanli(ad, tur, simdi());

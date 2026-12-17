@@ -43,7 +43,10 @@ impl SiteDbKaynagi {
                 })
             }
             Err(hata) => {
-                eprintln!("Uyarı: site veritabanı açılamadı ({yol}): {hata}");
+                if !durum.saglik.okunamiyor("site_db") {
+                    eprintln!("Uyarı: site veritabanı açılamadı ({yol}): {hata}");
+                }
+                durum.saglik.hata("site_db", "açma hatası");
                 CalismaDurumu::yaz(&durum.site_db_durumu, format!("hata: {hata}"));
                 None
             }
@@ -53,9 +56,14 @@ impl SiteDbKaynagi {
     /// Kaynağı kurar ve mevcut geçmişi alarm üretmeden işleyiciye öğretir: hesap dedektörü
     /// kullanıcıların "normal"ini öğrenir, alarmlar yalnızca bundan sonraki olaylar için çıkar.
     pub fn kur_ve_ogret(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> Option<Self> {
+        let uyarildi = isleyici.durum.saglik.okunamiyor("site_db");
         let mut kaynak = SiteDbKaynagi::kur(ayarlar, &isleyici.durum)?;
         if let Err(hata) = isleyici.kaynaktan_isle(&mut kaynak, true) {
-            eprintln!("Uyarı: {hata}");
+            if !uyarildi {
+                eprintln!("Uyarı: {hata}");
+            }
+            // Dosya şemadan önce gelebilir. İlk başarılı okumaya kadar geçmişi sessiz öğren.
+            return None;
         }
         Some(kaynak)
     }
@@ -152,7 +160,7 @@ impl Drop for JsonTakibi {
 }
 
 /// Her JSON kaynağını ayrı görevde takip eder; satırlar tek bir SINIRLI kanalda (geri basınç, satır düşmez).
-/// Eşlemesi geçersiz ya da dosyası açılamayan kaynak uyarıyla atlanır; diğerleri çalışır.
+/// Geçersiz eşleme atlanır. Dosya henüz yoksa yalnızca o kaynağın okuyucusu bekler.
 /// `baslangic`: kaynak adına (`json:<uygulama>`) göre nereden okunacağı (8.12: kayıtlı konumdan devam).
 pub fn json_takibini_baslat(
     ayarlar: &Ayarlar,
@@ -181,8 +189,7 @@ pub fn json_takibini_baslat(
         let g = gonderici.clone();
         let durum = durum.clone();
         gorevler.push(tokio::spawn(async move {
-            // Takip yalnızca açılışta dosya açılamazsa biter: kaynak "okunamıyor" olur ve 5 sn'de bir yeniden
-            // denenir (dosya sonradan gelebilir, 8.13). Diğer uygulamaların kaynakları etkilenmez.
+            // İlk açılışı takipçi bekler. Konumlanma veya rotasyonda görevden dönen hata da takibi bitirmesin.
             let mut uyarildi = false;
             loop {
                 let sonuc = takip::takip_et_saglikli(
@@ -201,7 +208,7 @@ pub fn json_takibini_baslat(
                 let Err(h) = sonuc else { break };
                 if !uyarildi {
                     eprintln!(
-                        "Uyarı: JSON kaynağı {} açılamıyor ({:?}); yeniden denenecek",
+                        "Uyarı: JSON kaynağı {} izlenemiyor ({:?}), yeniden denenecek",
                         yol.display(),
                         h.kind()
                     );
@@ -210,7 +217,7 @@ pub fn json_takibini_baslat(
                 if let Some((s, ad)) = &saglik {
                     s.hata(ad, &format!("{:?}", h.kind()));
                 }
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::time::sleep(takip::YENIDEN_DENEME).await;
             }
         }));
     }
@@ -224,7 +231,7 @@ pub fn json_takibini_baslat(
 }
 
 /// Servis döngüsü. Ctrl+C ile düzgünce biter.
-/// `panelli`: panel açıksa log hatası servisi durdurmaz (kullanıcı panelden düzeltebilir).
+/// Açılış hatalarını okuyucu yeniden dener. Görev beklenmedik şekilde biterse panelden yol değiştirilebilir.
 pub async fn calistir(
     mut ayarlar: Ayarlar,
     mut ayar_alici: watch::Receiver<Ayarlar>,
@@ -284,6 +291,7 @@ pub async fn calistir(
         );
     }
     let mut zamanlayici = tokio::time::interval(Duration::from_secs(ayarlar.kaynaklar.site_db_kontrol_sn));
+    let mut site_deneme = tokio::time::Instant::now() + takip::YENIDEN_DENEME;
     let mut ayar_kanali_acik = true;
     // Ham olay deposu tamponu: dolunca zaten yazılır; sakin trafikte de en geç 2 sn'de bir (8.4).
     let mut ham_zamanlayici = tokio::time::interval(Duration::from_secs(2));
@@ -338,14 +346,20 @@ pub async fn calistir(
                 }
             },
 
-            // Site veritabanı kontrol zamanı. `if hesap.is_some()`: kapalıysa beklenmez.
             _ = ham_zamanlayici.tick() => isleyici.ham_bosalt(),
             // Kaynak sağlığı (8.13): yeni açılan uyarılar alarm olarak.
             _ = saglik_zamanlayici.tick() => {
                 for alarm in durum.saglik.denetle(chrono::Local::now().fixed_offset()) {
-                    eprintln!("Uyarı: {}", alarm.aciklama);
+                    // Konsol da alarm kanalı. Açılış uyarısını burada bir daha yazma.
                     isleyici.harici_alarm(alarm);
                 }
+            }
+            // İlk açılışı normal kontrol aralığından bağımsız dene. Diğer kaynaklar ve Ctrl+C beklemez.
+            _ = tokio::time::sleep_until(site_deneme),
+                if hesap.is_none() && ayarlar.hesap.aktif && !ayarlar.kaynaklar.site_db.trim().is_empty() => {
+                hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici);
+                site_deneme = tokio::time::Instant::now() + takip::YENIDEN_DENEME;
+                zamanlayici.reset();
             }
             _ = zamanlayici.tick(), if hesap.is_some() => {
                 if let Some(h) = hesap.as_mut() {
@@ -373,7 +387,11 @@ pub async fn calistir(
                     println!("Log takibi: {}", yeni.kaynaklar.log_yolu);
                 }
                 if yeni.kaynaklar.site_db != ayarlar.kaynaklar.site_db || yeni.hesap != ayarlar.hesap {
+                    if yeni.kaynaklar.site_db != ayarlar.kaynaklar.site_db || !yeni.hesap.aktif {
+                        durum.saglik.kaldir("site_db");
+                    }
                     hesap = SiteDbKaynagi::kur_ve_ogret(&yeni, isleyici);
+                    site_deneme = tokio::time::Instant::now() + takip::YENIDEN_DENEME;
                 }
                 if yeni.kaynaklar.site_db_kontrol_sn != ayarlar.kaynaklar.site_db_kontrol_sn {
                     zamanlayici = tokio::time::interval(Duration::from_secs(yeni.kaynaklar.site_db_kontrol_sn));

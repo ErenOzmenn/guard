@@ -58,6 +58,8 @@ fn devam_noktasi(konum: &str, parmak: Option<DosyaParmakIzi>, boyut: u64) -> Opt
 
 /// Yeni veri yokken iki kontrol arasındaki bekleme.
 const BEKLEME: Duration = Duration::from_millis(250);
+/// Açılamayan kaynaklar için yeniden deneme aralığı.
+pub const YENIDEN_DENEME: Duration = Duration::from_secs(5);
 /// Boşta bu kadar turda bir erişim kontrolü (dosyayı yeniden açmayı dene; izin kaldırıldı mı, 8.13).
 const ERISIM_KONTROLU_TUR: u32 = 8;
 
@@ -65,9 +67,9 @@ const ERISIM_KONTROLU_TUR: u32 = 8;
 pub type SaglikBildirimi = Option<(std::sync::Arc<KaynakSagligi>, String)>;
 
 /// `yol`daki dosyayı takip eder, her tam satır için `her_satir`ı çağırır (ve bekler).
-/// `bastan` false ise sadece bundan sonra eklenen satırları okur. Atlanan uzun satırlar `uzun_satir`a sayılır.
+/// `Son` ile var olan dosyanın eski satırları atlanır. Atlanan uzun satırlar `uzun_satir`a sayılır.
 /// Her satırla dosyadaki konumu (parmak izi + satır başı baytı) verilir: kalıcı olay kimliği (8.2).
-/// Normalde hiç bitmez; yalnızca açılışta dosya açılamazsa `Err` döner.
+/// Açılışta eksik dosya için de takip sürer.
 #[cfg(test)]
 pub async fn takip_et<F, G>(
     yol: &Path,
@@ -106,12 +108,13 @@ where
         }
     };
     let mut bos_tur: u32 = 0;
-    let (mut okuyucu, mut kimlik) = ac(yol).await?;
+    let mut baslangic = baslangic.into();
+    let (mut okuyucu, mut kimlik) = ilk_acilis(yol, &mut baslangic, &bildir).await;
     let mut d = DosyaDurumu {
         parmak: parmak_izi_oku(yol).await,
         atla_kadar: None,
     };
-    let mut konum: u64 = match baslangic.into() {
+    let mut konum: u64 = match baslangic {
         Baslangic::Bastan => 0,
         Baslangic::Son => okuyucu.seek(SeekFrom::End(0)).await?,
         Baslangic::Devam(k) => {
@@ -235,6 +238,33 @@ where
             &mut her_satir,
         )
         .await;
+    }
+}
+
+/// Yalnızca ilk denemede bulunmayan dosyanın bütün satırları yenidir. İzin hatasıyla başlayan
+/// takipte dosya daha sonra kaybolsa bile geçmişi okuma. Kayıtlı konumu her durumda koru.
+async fn ilk_acilis(
+    yol: &Path,
+    baslangic: &mut Baslangic,
+    bildir: impl Fn(Bildirim),
+) -> (BufReader<File>, Option<Handle>) {
+    let mut ilk = true;
+    loop {
+        match ac(yol).await {
+            Ok(dosya) => return dosya,
+            Err(h) => {
+                if ilk {
+                    if h.kind() == io::ErrorKind::NotFound && *baslangic == Baslangic::Son {
+                        *baslangic = Baslangic::Bastan;
+                    }
+                    let ad = crate::alert::kontrol_kacir(&yol.to_string_lossy());
+                    eprintln!("Uyarı: {ad} açılamıyor ({:?}), yeniden denenecek", h.kind());
+                    ilk = false;
+                }
+                bildir(Bildirim::Hata(h.kind()));
+                sleep(YENIDEN_DENEME).await;
+            }
+        }
     }
 }
 

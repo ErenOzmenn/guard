@@ -48,7 +48,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
   site veritabanı → 3; `kaynaklar.site_db` boşken 0; her şey yerindeyken 0.
 - **Dokunma:** "alarm yazılamadı" durumunun çıkış kodu 8F.1'in işi.
 
-### [ ] 8F.4 Geç gelen kaynak (O1 ve raporda olmayan JSON hatası)
+### [x] 8F.4 Geç gelen kaynak (O1 ve raporda olmayan JSON hatası)
 - **Bugün:** erişim logu açılışta yoksa panelli modda bir daha denenmez, panelsiz modda süreç 1 ile kapanır
   (`src/servis.rs`, `log_takibini_baslat`, `calistir`). Site veritabanı da yalnızca açılışta denenir. JSON kaynağı 5 sn'de bir
   deneniyor, ama dosya dolu gelirse SONDAN başlıyor: deneyde 7 satırdan 1'i okundu, alarm çıkmadı.

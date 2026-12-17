@@ -510,6 +510,11 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         .map(|(tur, adet)| json!({ "tur": tur, "adet": adet }))
         .collect();
     let bu_oturum = c.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
+    let log_durumu = if c.saglik.okunamiyor(crate::isleyici::KAYNAK_ERISIM_LOGU) {
+        String::from("hata: kaynak okunamıyor")
+    } else {
+        CalismaDurumu::oku(&c.log_durumu)
+    };
 
     Json(json!({
         "calisma_suresi_sn": (Local::now() - d.baslangic).num_seconds(),
@@ -527,7 +532,7 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "kaynak_sagligi": c.saglik.ozet(Local::now().fixed_offset()),
         "kaynaklar": {
             "log_yolu": ayarlar.kaynaklar.log_yolu,
-            "log_durumu": CalismaDurumu::oku(&c.log_durumu),
+            "log_durumu": log_durumu,
             "site_db": ayarlar.kaynaklar.site_db,
             "site_db_durumu": CalismaDurumu::oku(&c.site_db_durumu),
             "telegram_durumu": telegram_durumu(&d, &ayarlar),

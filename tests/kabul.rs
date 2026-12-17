@@ -276,6 +276,11 @@ fn once(sn: i64) -> chrono::DateTime<chrono::Utc> {
     chrono::Utc::now() - chrono::TimeDelta::seconds(sn)
 }
 
+fn web(yol: &str, ip: &str, ua: &str) -> String {
+    let z = chrono::Local::now().format("%d/%b/%Y:%H:%M:%S %z");
+    format!("{ip} - - [{z}] \"GET {yol} HTTP/1.1\" 200 10 \"-\" \"{ua}\"")
+}
+
 /// Birinci uygulamanın (portfoy-demo biçimi) giriş olayı.
 fn demo(sn: i64, basarili: bool, hesap: &str, ip: &str) -> String {
     let olay = if basarili {
@@ -358,10 +363,6 @@ async fn ekip_vakayi_birlikte_kapatir() {
     satirlar.push(demo(80, true, "son", "192.0.2.5"));
     o.ekle("demo.jsonl", &satirlar);
     // Madde 10: URL sorgusunda token ve sıradan adlı parametrede kısa sır; satır SQL injection alarmı üretir.
-    let web = |yol: &str, ip: &str, ua: &str| {
-        let z = chrono::Local::now().format("%d/%b/%Y:%H:%M:%S %z");
-        format!("{ip} - - [{z}] \"GET {yol} HTTP/1.1\" 200 10 \"-\" \"{ua}\"")
-    };
     let saldiri = format!("/ara?q=%27%20UNION%20SELECT%20a,b--&renk={KISA_SIR}&oturum_izi={TOKEN}");
     o.ekle("web.log", &[web(&saldiri, "203.0.113.30", "x")]);
     o.yetis("json:portfoy-demo", "demo.jsonl");
@@ -654,4 +655,228 @@ fn hesap_uygulamaya_bagli_ikinci_uygulama_eslemeyle() {
     assert_eq!(a.len(), 1);
     assert!(a[0].0.starts_with("ornek-uygulama/operator: 5 başarısız"), "{a:?}");
     assert_eq!(o.dayanak_olaylari(&a[0].1).len(), 6);
+}
+
+// --- 8F.4: ilk açılışta erişilemeyen kaynaklar ---
+
+impl Oturum {
+    // Dosyayı ancak takipçi ilk açmayı denedikten sonra değiştir. "Sağlıklı" ilk okumadan önce de görünebilir.
+    async fn kaynak_bekle(&self, ad: &str, durum: &str) {
+        let bas = Instant::now();
+        loop {
+            let ozet = self.al("/api/durum").await;
+            if dizi(&ozet["kaynak_sagligi"])
+                .iter()
+                .any(|k| k["ad"] == ad && k["durum"] == durum && (durum == "okunamıyor" || k["son_okuma"].is_string()))
+            {
+                return;
+            }
+            assert!(
+                bas.elapsed() < Duration::from_secs(15),
+                "{ad} {durum} olmadı: {}",
+                ozet["kaynak_sagligi"]
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+async fn paneli_ac(o: &mut Ortam) -> Oturum {
+    let sifre = o.kullanici_ekle("ayse", "yonetici");
+    o.baslat(&["--panel"]);
+    Oturum::ac(o, "ayse", &sifre).await
+}
+
+#[tokio::test]
+async fn gec_kaynak_json_yedi_olay_tek_alarm() {
+    let mut o = Ortam::yeni("gec-json");
+    let dosya = o.dizin.join("demo.jsonl");
+    std::fs::remove_file(&dosya).unwrap();
+    let a = paneli_ac(&mut o).await;
+    let kaynak = "json:portfoy-demo";
+    a.kaynak_bekle(kaynak, "okunamıyor").await;
+    let ip = "203.0.113.7";
+    let mut seri = basarisizlar(100, "gec", ip);
+    seri.push(demo(90, true, "gec", ip));
+    std::fs::write(dosya, format!("{}\n", seri.join("\n"))).unwrap();
+    a.kaynak_bekle(kaynak, "sağlıklı").await;
+    o.ekle("demo.jsonl", &[demo(80, true, "son", ip)]);
+    o.yetis(kaynak, "demo.jsonl");
+    let adet: i64 = o
+        .db("olaylar-ham.db")
+        .query_row("SELECT COUNT(*) FROM olaylar WHERE kaynak=?1", [kaynak], |s| s.get(0))
+        .unwrap();
+    assert_eq!(adet, 7);
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), 1);
+    let dayanak = o.dayanak_olaylari(&alarmlar[0].1);
+    assert_eq!(dayanak.len(), 6);
+    assert!(dayanak.iter().all(|(_, ad)| ad == "gec"));
+}
+
+#[tokio::test]
+async fn gec_kaynak_erisim_logu_panelde_duzelir() {
+    let mut o = Ortam::yeni("gec-web");
+    let dosya = o.dizin.join("web.log");
+    std::fs::remove_file(&dosya).unwrap();
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle("erisim_logu", "okunamıyor").await;
+    assert_eq!(
+        a.al("/api/durum").await["kaynaklar"]["log_durumu"],
+        "hata: kaynak okunamıyor"
+    );
+    std::fs::write(dosya, format!("{}\n", web("/ilk", "192.0.2.5", "test"))).unwrap();
+    a.kaynak_bekle("erisim_logu", "sağlıklı").await;
+    assert_eq!(a.al("/api/durum").await["kaynaklar"]["log_durumu"], "izleniyor");
+    o.yetis("erisim_logu", "web.log");
+    let yol: String = o
+        .db("olaylar-ham.db")
+        .query_row(
+            "SELECT json_extract(ayrinti, '$.yol') FROM olaylar WHERE kaynak='erisim_logu'",
+            [],
+            |s| s.get(0),
+        )
+        .unwrap();
+    assert_eq!(yol, "/ilk");
+}
+
+#[test]
+fn gec_kaynak_erisim_logu_panelsiz_suruyor() {
+    let mut o = Ortam::yeni("gec-panelsiz");
+    let dosya = o.dizin.join("web.log");
+    std::fs::remove_file(&dosya).unwrap();
+    o.baslat(&["--takip"]);
+    o.bekle("ilk açma hatası bildirilmedi", || {
+        o.oku("hata.txt").contains("web.log").then_some(())
+    });
+    let satir = format!("{}\n", web("/yeni", "192.0.2.6", "test"));
+    std::fs::write(dosya, satir.repeat(2)).unwrap();
+    let bas = Instant::now();
+    while o.konum("erisim_logu") != Some(o.son_satir("web.log")) {
+        assert!(
+            o.sunucu.as_mut().unwrap().try_wait().unwrap().is_none(),
+            "takip kapandı"
+        );
+        assert!(bas.elapsed() < Duration::from_secs(15), "geç gelen satırlar okunmadı");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let adet: i64 = o
+        .db("olaylar-ham.db")
+        .query_row("SELECT COUNT(*) FROM olaylar WHERE kaynak_ip='192.0.2.6'", [], |s| {
+            s.get(0)
+        })
+        .unwrap();
+    assert_eq!(adet, 2);
+}
+
+#[tokio::test]
+async fn gec_kaynak_mevcut_dosya_sondan_baslar() {
+    let mut o = Ortam::yeni("eski-json");
+    let ip = "198.51.100.2";
+    o.ekle("demo.jsonl", &basarisizlar(100, "eski", ip));
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle("json:portfoy-demo", "sağlıklı").await;
+    o.ekle("demo.jsonl", &[demo(90, true, "eski", ip)]);
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    assert!(o.alarmlar().is_empty());
+    let adet: i64 = o
+        .db("olaylar-ham.db")
+        .query_row("SELECT COUNT(*) FROM olaylar", [], |s| s.get(0))
+        .unwrap();
+    assert_eq!(adet, 1);
+}
+
+#[tokio::test]
+async fn gec_kaynak_kayitli_konumu_korur() {
+    let mut o = Ortam::yeni("gec-konum");
+    let ip = "192.0.2.7";
+    o.ekle("demo.jsonl", &basarisizlar(120, "devam", ip));
+    assert!(o.calistir(&[]).status.success());
+    let dosya = o.dizin.join("demo.jsonl");
+    let bekleyen = o.dizin.join("bekleyen");
+    std::fs::rename(&dosya, &bekleyen).unwrap();
+    o.ekle("bekleyen", &[demo(100, true, "devam", ip)]);
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle("json:portfoy-demo", "okunamıyor").await;
+    std::fs::rename(bekleyen, dosya).unwrap();
+    a.kaynak_bekle("json:portfoy-demo", "sağlıklı").await;
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), 1);
+    assert!(alarmlar[0].0.contains("devam: 5 başarısız"), "{alarmlar:?}");
+    assert_eq!(alarmlar[0].1.len(), 6);
+}
+
+#[tokio::test]
+async fn gec_kaynak_site_gecmisi_sessiz_yeni_giris_alarm() {
+    let mut o = Ortam::yeni("gec-site");
+    let sifre = o.kullanici_ekle("ayse", "yonetici");
+    o.baslat(&["--panel", "--site-db", "site.sqlite"]);
+    let a = Oturum::ac(&o, "ayse", &sifre).await;
+    a.kaynak_bekle("site_db", "okunamıyor").await;
+    // Sonraki deneme de başarısız olsun. Aynı kesinti için uyarı yinelenmemeli.
+    tokio::time::sleep(Duration::from_millis(5200)).await;
+    assert_eq!(o.oku("hata.txt").matches("Uyarı:").count(), 1, "{}", o.oku("hata.txt"));
+    let site = o.db("hazir.sqlite");
+    site.execute_batch(
+        "CREATE TABLE kullanicilar (id, kullanici_adi);
+         CREATE TABLE giris_denemeleri (id INTEGER PRIMARY KEY, kullanici_adi, ip, basarili, zaman);
+         CREATE TABLE sifre_degisiklikleri (id, kullanici_id, ip, zaman);
+         CREATE TABLE islemler (id, kullanici_id, sembol, tur, adet, fiyat, zaman);",
+    )
+    .unwrap();
+    let seri = |db: &rusqlite::Connection, ad: &str, sn: i64| {
+        for i in 0..6 {
+            db.execute(
+                "INSERT INTO giris_denemeleri (kullanici_adi, ip, basarili, zaman) VALUES (?1, '192.0.2.8', ?2, ?3)",
+                rusqlite::params![ad, i == 5, once(sn - i).to_rfc3339()],
+            )
+            .unwrap();
+        }
+    };
+    seri(&site, "eski", 100);
+    drop(site);
+    std::fs::rename(o.dizin.join("hazir.sqlite"), o.dizin.join("site.sqlite")).unwrap();
+    a.kaynak_bekle("site_db", "sağlıklı").await;
+    seri(&o.db("site.sqlite"), "yeni", 80);
+    o.bekle("yeni site girişleri işlenmedi", || {
+        let adet: i64 = o
+            .db("olaylar-ham.db")
+            .query_row("SELECT COUNT(*) FROM olaylar WHERE kaynak='site_db'", [], |s| s.get(0))
+            .unwrap();
+        (adet == 12).then_some(())
+    });
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), 1);
+    assert!(alarmlar[0].0.contains("/yeni:"), "{alarmlar:?}");
+}
+
+/// Windows'ta bir dizini normal dosya gibi açmak PermissionDenied verir. Gerçek dosya izinleri değişmez.
+#[cfg(windows)]
+#[tokio::test]
+async fn gec_kaynak_izin_hatasi_dosya_yok_sayilmaz() {
+    let mut o = Ortam::yeni("izin-json");
+    let ip = "192.0.2.3";
+    o.ekle("demo.jsonl", &basarisizlar(100, "eski", ip));
+    let dosya = o.dizin.join("demo.jsonl");
+    let bekleyen = o.dizin.join("bekleyen");
+    std::fs::rename(&dosya, &bekleyen).unwrap();
+    std::fs::create_dir(&dosya).unwrap();
+    assert_eq!(
+        std::fs::File::open(&dosya).unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle("json:portfoy-demo", "okunamıyor").await;
+    std::fs::remove_dir(&dosya).unwrap();
+    std::fs::rename(bekleyen, dosya).unwrap();
+    a.kaynak_bekle("json:portfoy-demo", "sağlıklı").await;
+    o.ekle("demo.jsonl", &[demo(90, true, "eski", ip)]);
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    assert!(o.alarmlar().is_empty());
+    let adet: i64 = o
+        .db("olaylar-ham.db")
+        .query_row("SELECT COUNT(*) FROM olaylar", [], |s| s.get(0))
+        .unwrap();
+    assert_eq!(adet, 1);
 }

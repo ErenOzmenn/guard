@@ -1229,3 +1229,19 @@ Okunamayan ek kaynakları özette belirteceğim ve sağlam kaynakları işlemeyi
   küçük noktalar: `--acikla-alarm` silinen dayanak için boş alanlar yerine "ham depoda yok" diyor (önce düşen test:
   `acikla_alarm_silinmis_dayanagi_soyler`); sabit tarihli test bugüne göre çalışıyor ve içeriğe bakıyor; `kur_ve_ogret`'in artık
   hep `true` olan parametresi silindi; eski log taramasında dayanakların hemen silindiği README'ye yazıldı.
+
+### 2026-12-17 — 8F.4 Geç gelen kaynak
+Önce geçici kurulumda erişim logu, JSON dosyası ve site veritabanı sonradan geldiğinde okunan olayları ve
+alarmları sınayacağım. İlk açılışta dosya yoksa ve kayıtlı konum yoksa baştan okuyacağım. İzin hatasında
+eski satırları atlayacağım. Site veritabanı ilk kez okunabildiğinde geçmişi sessiz öğreteceğim.
+
+- İlk koşu (`cargo test --locked --test kabul gec_kaynak_ -- --test-threads=7`): 7 testin 4'ü düştü.
+  JSON'da 7 olay yerine 1 geldi, panelsiz süreç kapandı, panelde log düzelmedi, site sağlık listesinde yoktu.
+  Mevcut dosya, izin hatası ve kayıtlı konum testleri geçti.
+- Erişim ve JSON loglarında ilk açma denemesi ortak. Yalnızca ilk hata NotFound ve başlangıç Son ise
+  Bastan'a dönüyor. Site veritabanı ilk başarılı okumaya kadar 5 saniyede bir yeniden kuruluyor.
+  Aynı hata iki uyarı veriyordu (ek kontrol 2 yerine 1 bekledi). Konsol kanalı sağlık alarmını zaten yazıyor.
+- 7 test geçti. Başlangıç koşulu ve sessiz öğrenme bilerek bozulunca 4 test düştü: 1/7 JSON olayı, izin
+  hatasında eski kayıtlardan alarm, 5 yerine 10 deneme ve site geçmişiyle 1 yerine 2 alarm. Bozma geri alındı.
+  Windows'ta izin hatası için dosya yerine dizin açılarak PermissionDenied doğrulandı. Geçici dizinde erişim
+  logu ve site beklenirken Ctrl+C ile özet yazıldı. Alt süreci izleyen Node, Guard'ın çıkış kodunu 0 bildirdi.
