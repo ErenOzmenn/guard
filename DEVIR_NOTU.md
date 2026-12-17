@@ -1,4 +1,7 @@
-# Devir notu: portfoy-guard, Faz 8 (SOC Pilot 1)
+# Devir notu: portfoy-guard
+
+> **ŞU AN: Faz 8F (sağlamlaştırma).** Görevler, sıra ve kimin yapacağı `GOREVLER_FAZ8F.md`'de. GPT yalnızca 8F.6, 8F.4, 8F.5,
+> 8F.7'yi bu sırayla yapar, sonra DURUR. Aşağısı Faz 8'in tarihçesi, mimari özeti ve pratik kurallardır.
 
 Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin diye yazıldı.
 
@@ -96,8 +99,9 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
 
 - **Döngü:** her görevde önce başarısız test, sonra uygulama, sonra `scripts\kontrol.ps1`. Kontrolün içinde fmt, clippy `-D warnings`, test, audit ve deny var.
 - **Commit yalnızca kontrolün çıkış kodu 0 ise.** Kontrol ile commit koşulsuz zincirlenmez; bir kez kırmızıyken commit atıldı.
+  Dosyalar ADIYLA eklenir, `git add -A` yok: bir kez gerçek veritabanının yan dosyaları herkese açık depoya gitti.
   ```powershell
-  .\scripts\kontrol.ps1; if ($LASTEXITCODE -eq 0) { git add -A; git commit -m "..." }
+  .\scripts\kontrol.ps1; if ($LASTEXITCODE -eq 0) { git add src/x.rs docs/gunluk.md; git commit -m "..." }
   ```
 - **Davranış değişikliğinde 5 tohum karşılaştırması:**
   ```powershell

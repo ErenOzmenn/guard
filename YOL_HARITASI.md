@@ -43,6 +43,7 @@
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 - [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
 - [x] **Faz 8 SOC Pilot 1** (görevler `GOREVLER_FAZ8.md`): 8A-8E tamam (2026-12-17). Sırada Faz 9; başlamadan önce kullanıcıyla planlama.
+- [ ] **Faz 8F Sağlamlaştırma:** dış incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ8F.md`. Faz 9'dan önce biter.
 - [ ] **Faz 9 SDK (kullanıcı kararı, 2026-12-11; Faz 8 bittikten sonra):** guard'ın başka projelere paket olarak gömülmesi.
   - Cargo workspace: `guard-motor` kütüphanesi ve bugünkü program; davranış birebir aynı kalır (5 tohum ve testler kanıtlar).
   - Kararlı açık API: başlat, olay bildir, alarm geri çağırması, kapat.

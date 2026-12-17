@@ -1203,3 +1203,13 @@ yönetici 200, `--dogrula` 0).
 - Sonuç: önce boş denetimle 3 test düştü, kurallarla 4'ü geçti. Olayın kendisi geçici kopyada kuruldu: eski `.gitignore` ile
   eklenmemiş `-wal` ve yeni `.gitignore` ile zorla eklenmiş `-wal`, ikisi de kırmızı. Sınırı: izinli türdeki bir dosyaya
   elle yazılmış sıradan şifreyi tanıyamaz. Yeni dosya türü eklemek için izin listesi bilerek değiştirilir.
+
+### 2026-12-17 — Faz 8F planı (Codex incelemesinin değerlendirmesi)
+- Codex'in sekiz bulgusu (Y1-Y4, O1-O4) kod okunarak ve geçici kopyada sentetik veriyle denendi; hepsi gerçek (O2'nin kota
+  kısmı yalnızca koddan). Görevler `GOREVLER_FAZ8F.md`'de.
+- Raporda olmayanlar: geç gelen JSON dosyasının başı okunmuyor (7 satırdan 1'i); tek seferlik tarama alarmı yazamasa da 0
+  dönüyor; JSON kaynağı ve ham depo yolu değişiklikleri uyarısız uygulanmıyor.
+- Y1 için "yalnızca konumu bekletme" çözümü reddedildi: olaylar yazılı, konum geride kalınca aynı girişler iki kez sayılıyor (3
+  yerine 6) ve yanlış alarm çıkıyor. Olaylar ve konum birlikte bekletilecek.
+- 8F, Faz 9'dan önce bitecek: kod taşınırken davranışın aynı kaldığını kanıtlamak, aynı anda hata düzeltirken mümkün değil.
+- İş bölümü: bağımsız görevler (8F.4-8F.7) GPT'ye, alarm kaydı ve kimliğe dokunanlar (8F.1-8F.3) sonraya.
