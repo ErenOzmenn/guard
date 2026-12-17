@@ -13,6 +13,9 @@ config.local.*
 # Gerçek loglar ve olay veritabanı (maskelenmemiş veri içerebilir)
 logs/
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
 # test-data/ içindeki sahte loglar commit edilir; gerçek loglar edilmez
 !test-data/*.log

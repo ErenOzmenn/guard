@@ -1157,3 +1157,20 @@ yönetici 200, `--dogrula` 0).
      kayıtta kaynağın dilimi korunuyor.
   Ayrıca tarama özetinde `hesap_giris` satırı yoktu, eklendi.
 - Bilinen sınır (düzeltilmedi): yeni kaynakta ilk konum yazılmadan (≤ 2 sn) süreç ölürse o satırlar atlanır.
+
+### 2026-12-17 — Push sonrası: kırmızı Windows CI ve sızan yan dosyalar
+- Faz 8 sonu push edildi; ubuntu yeşil, windows test adımında kırmızı. CI günlüğü oturum istediği için hangi testin kırıldığı
+  oradan okunmadı. Yerelde tek çekirdekle üretilen hata: `tests/kabul.rs`, "json:portfoy-demo okunmadı".
+- Olası neden (CI günlüğü görülmeden kesin değil): testteki yarış. Servis "Takip ediliyor" yazdıktan sonra dosyaları açar; kayıtlı konumu olmayan kaynak açıldığı
+  andaki SONDAN izlenir. Yavaş makinede testin yazdığı ilk satırlar açılıştan önceye düşüp atlanıyordu.
+  Düzeltme: testlerde ilk açılış `--bastan` ile. Ürün davranışı değişmedi.
+- Faz 9 planı commit'ine kullanıcının gerçek kurulumundaki `olaylar-ham.db-wal` ve `-shm` yan dosyaları girmiş
+  (`.gitignore` yalnızca `*.db` diyordu) ve push ile herkese açık geçmişe çıktı. Takipten çıkarıldı, `*.db-wal`,
+  `*.db-shm`, `*.db-journal` eklendi. Kullanıcının onayıyla iki dosya geçmişten çıkarıldı ve zorla push edildi; o
+  commit ve sonrasının kimlikleri değişti, kodda fark yok. Önceki hal repo dışında yerel yedekte.
+- Ders: push'tan önceki dosya adı denetimi push ile aynı komutta olmamalı; çıktı okunmadan push edilmez.
+- Açık konu: tek çekirdeğe sabitlenmiş Windows sürecinde guard ara sıra girişten hemen sonra işlemciyi doldurup 2-8 dk
+  cevap vermiyor. Sıklığı değişken (bir dizide 27 turda 0, başka dizide 8 turda 1); 2 ve 12 çekirdekte 12 şer turda
+  görülmedi. Takılma anındaki tek yığın örneği guard kodunda değil, mio 1.2.5 in Windows bekleme döngüsündeydi
+  (tokio 1.54.1, SelectorInner::feed_events). Kök neden kanıtlanmadı, bilinen bir mio/tokio kaydı bulunamadı;
+  geçici çözüm eklenmedi. Tek çekirdekli Windows makinede çalıştırılacaksa önce buna dönülmeli.

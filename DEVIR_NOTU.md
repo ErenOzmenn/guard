@@ -6,12 +6,13 @@ Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 
 - **Depo:** `C:\Users\mehme\RUST proje\portfoy-guard`, dal `main`.
 - **Push:**
-  - Uzak depoda son commit `38d0435` (8.13). Sonrası yerel; push yalnızca kullanıcı isteyince yapılır.
+  - Faz 8 sonu 2026-12-17'de push edildi; geçmiş aynı gün iki yan dosyayı çıkarmak için kullanıcı onayıyla yeniden yazıldı
+    (yedek: repo dışında `yedek-portfoy-guard-20261217.bundle`). Güncel durum için `git status -sb` ve GitHub Actions; push yalnızca kullanıcı isteyince yapılır.
 - **Son iş:** 8.22 "docs: pilot 1 demo ve belgeler".
 - **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti.**
 - **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.**
 - **Faz 8D (8.16 modüler panel, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı, 8.19b olay araması) 2026-12-17 tamamlandı.**
-- **Faz 8E (8.20 ölçüm, 8.21 `tests/kabul.rs`, 8.22 canlı demo ve belgeler) 2026-12-17 tamamlandı; Faz 8 bitti.** Sıradaki: Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama. Kullanıcının gerçek `olaylar.db`'sinin göçü henüz çalıştırılmadı (guard'ı kullanıcı açınca, yedekli).
+- **Faz 8E (8.20 ölçüm, 8.21 `tests/kabul.rs`, 8.22 canlı demo ve belgeler) 2026-12-17 tamamlandı; Faz 8 bitti.** Sıradaki: Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama. Kullanıcının gerçek `olaylar.db`'sinin göçü 2026-12-11'de çalışmış (`olaylar.goc-yedek-20261211-145306.db` var); sonucu `--dogrula` ile henüz doğrulanmadı.
 - **Yarım iş yok.**
 
 ## 2. Okunacak belgeler (sırayla)
@@ -86,7 +87,7 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
   - Sürüm 1 kayıtlar eski formülle, sürüm 2 kayıtlar zengin alanlarla doğrulanır.
   - Sürüm düşüşü (v2'den sonra v1) bozuk sayılır.
   - Tekrar anahtarı `parmak_izi` (kısmi UNIQUE).
-- **Gerçek kullanıcı veritabanı:** kullanıcının `olaylar.db`'si servisin bir sonraki açılışında yedekli göç edecek (`olaylar.goc-yedek-<zaman>.db`).
+- **Gerçek kullanıcı veritabanı:** göç 2026-12-11'de çalıştı, yedeği duruyor; sonucu doğrulanmadı (`--dogrula`).
 
 - **Panel arayüzü:** `static/js/` modülleri; yeni dosya `panel.rs`'deki `MODULLER`'e eklenir (test denetler). Ekran modülü `kur(ben)`, `ac(parametre)`, isteğe bağlı `yenile()` verir.
 - **Analistin kullanabileceği yeni değiştiren uç** `gereken_rol`'e açıkça eklenir; varsayılan yalnızca yönetici.

@@ -84,6 +84,8 @@ impl Ortam {
     }
 
     /// Servisi başlatır; çıktısı `cikti.txt` ve `hata.txt` sonuna eklenir (sır taraması bunlara da bakar).
+    /// İlk açılış `--bastan` ile yapılmalı: kayıtlı konumu olmayan kaynak, dosyanın AÇILDIĞI andaki sonundan izlenir;
+    /// yavaş makinede testin yazdığı ilk satırlar açılıştan önceye denk gelip atlanır (tek çekirdekte üretildi).
     fn baslat(&mut self, args: &[&str]) {
         let ac = |ad: &str| {
             std::fs::OpenOptions::new()
@@ -331,7 +333,7 @@ async fn ekip_vakayi_birlikte_kapatir() {
     let mut o = Ortam::yeni("ekip");
     let yonetici = o.kullanici_ekle("yonetici", "yonetici");
     let (ayse, ali) = (o.kullanici_ekle("ayse", "analist"), o.kullanici_ekle("ali", "analist"));
-    o.baslat(&["--panel"]);
+    o.baslat(&["--panel", "--bastan"]);
 
     // Madde 1, 2, 8, 10: hedef hesap; aynı IP'den (NAT) başka bir hesap; tanınmayan alanda sahte sır.
     let ip = "203.0.113.20";
@@ -539,7 +541,7 @@ fn yeniden_baslatmada_tam_bir_alarm() {
     };
 
     // 6b: başarısızlar, yeniden başlatma, sonra başarılı giriş → tam bir alarm.
-    o.baslat(&["--takip"]);
+    o.baslat(&["--takip", "--bastan"]);
     o.ekle("demo.jsonl", &basarisizlar(300, "bir", ip));
     o.yetis(kaynak, "demo.jsonl");
     assert!(o.alarmlar().is_empty());
@@ -600,7 +602,7 @@ fn yeniden_baslatmada_tam_bir_alarm() {
 fn rastgele_anlarda_kesinti() {
     let mut o = Ortam::yeni("kesinti");
     let kaynak = "json:portfoy-demo";
-    o.baslat(&["--takip"]);
+    o.baslat(&["--takip", "--bastan"]);
     o.ekle("demo.jsonl", &[demo(600, true, "ilk", "192.0.2.1")]);
     o.yetis(kaynak, "demo.jsonl");
     let gecikmeler = [0u64, 100, 250, 400, 550, 700, 1200, 1900, 2100, 2600];
@@ -636,7 +638,7 @@ fn rastgele_anlarda_kesinti() {
 fn hesap_uygulamaya_bagli_ikinci_uygulama_eslemeyle() {
     let mut o = Ortam::yeni("iki-uygulama");
     let ip = "203.0.113.40";
-    o.baslat(&["--takip"]);
+    o.baslat(&["--takip", "--bastan"]);
     // Madde 7: birinci uygulamada admin'e 5 başarısız, ikincide admin başarılı → alarm yok.
     o.ekle("demo.jsonl", &basarisizlar(100, "admin", ip));
     o.yetis("json:portfoy-demo", "demo.jsonl");
