@@ -58,7 +58,7 @@
 - [x] **8B Uygulama entegrasyonu ve tespit:** 8.8 JSON kaynağı ve eşleme, 8.9 demo sitenin güvenlik logu, 8.10 ikinci bağımsız uygulama, 8.11 hesap tabanlı tespit, 8.12 yeniden başlatma tutarlılığı, 8.13 kaynak sağlığı
 - [x] **8C Ekip:** 8.14 kullanıcılar ve roller, 8.15 analist eylemlerinin denetimi
 - [x] **8D Panel:** 8.16 modüler JS ve iskelet, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı ekranı, 8.19b olay araması
-- [ ] **8E Pilot:** 8.20 ölçüm, 8.21 uçtan uca kabul testi, 8.22 elle demo ve belgeler
+- [x] **8E Pilot:** 8.20 ölçüm, 8.21 uçtan uca kabul testi, 8.22 elle demo ve belgeler
 
 **İlk teslim (8A sonu):** analist mevcut bir alarmı açtığında hangi kuralın hangi olaylara dayanarak çalıştığını görebiliyor.
 

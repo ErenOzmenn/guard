@@ -415,3 +415,15 @@ Göç süresi (sürüm 1 veritabanı; yedek alma dahil ilk açılış; `cargo te
 | 1 000 | 0,3 MB | 0,04 sn | 0,003 sn |
 | 100 000 | 33,1 MB | 0,16 sn | 0,28 sn |
 | 1 000 000 | 332,5 MB | 1,22 sn | 2,58 sn |
+
+Kabul ve canlı demo (8.21, 8.22):
+
+- `tests/kabul.rs` `rastgele_anlarda_kesinti`: süreç, tetikleyen satır yazıldıktan 0-2 600 ms sonra 10 kez öldürüldü.
+  8.22 düzeltmesinden önceki çalıştırmalarda 2'si alarmdan önceye, 6'sı alarm ile konum kaydı arasına, 2'si ikisinden
+  sonraya denk geldi. Her hesapta tam bir alarm ve altı doğru dayanak olay. Düzeltmeden sonra alarm ile konum hemen
+  ardı ardına yazıldığı için ara pencere neredeyse kapandı; o durumu `yeniden_baslatmada_tam_bir_alarm` kesin olarak kurar.
+- Canlı demo: ikinci uygulamada giriş isteğinden analistin açık ekranında alarma kadar 132-204 ms (4 çalıştırma, aynı
+  makine, isteğin kendi süresi dahil, 50 ms'lik yoklamayla).
+- 8.22 düzeltmesi (alarm olunca ham depoya beklemeden yazma) hızı düşürmedi: + SQLite + ham depo 86 915 / 78 710 /
+  79 045 satır/sn (önce 60 751 - 85 590); tek seferlik tarama 12,5 sn ve 18,1 sn (önce 12,3 sn; ikinci değerin nedeni
+  incelenmedi, aynı ikiliyle sonraki çalıştırma 12,5 sn).

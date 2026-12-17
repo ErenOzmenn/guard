@@ -1142,3 +1142,18 @@ yönetici 200, `--dogrula` 0).
   - `zor:ayni_ad`: birinci uygulamada `admin`e 6-15 başarısız, ikinci uygulamada `admin` başarılı. Beklenti: 0 alarm.
   - `yavas` saldırı: 6-15 deneme, aralar 4-10 dk (pencere 15 dk). **Beklenti: çoğu kaçar.** Amaç körlüğü rakamla yazmak.
 - Göç süresi ve canlı dosya yolunun hızı (8.12'de "ölçülmedi" denmişti) da bu adımda ölçülecek.
+
+### 2026-12-17 — 8.20-8.22 sonuçları
+- 8.20: beklentiler tuttu. Yavaş saldırı 1/250, ısrarcı gerçek kullanıcı 244/250 alarm, iki uygulamada aynı ad 0/250.
+  Eşik ve pencere değiştirilmedi: sonucu gördükten sonra ayarlamak ölçümü anlamsız kılar; yavaş tahmin için ayrı bir
+  kural "Pilot 1 sonrası" işidir.
+- 8.21: `tests/kabul.rs`, 4 test. Kod 8 yerde bilerek bozuldu: 6'sı yakalandı; kalan ikisinde (hesap anahtarından
+  uygulamayı çıkarmak, parmak izini rastgele yapmak) ikinci bir koruma devredeydi, iki katman birden bozulunca test kırıldı.
+- 8.22: canlı demo iki hata buldu, ikisi de düzeltildi:
+  1. Tetikleyen olay ham depoya 2 sn'ye kadar geç yazılıyordu; alarmı hemen vakaya ekleyen analistin kanıtında o olay
+     yoktu. Artık alarm üretildiğinde tampon hemen boşaltılıyor (önce alarm, sonra olay ve konum: D9 sırası aynı).
+     Dayanak bulunamazsa metin artık nedenini bildiğini iddia etmiyor ("silinmiş ya da yazılamamış").
+  2. Konsol, Telegram ve canlı akış alarm saatini kaynağın diliminde yazıyordu (aynı an 13:38 ve 10:38). Artık yerel saat;
+     kayıtta kaynağın dilimi korunuyor.
+  Ayrıca tarama özetinde `hesap_giris` satırı yoktu, eklendi.
+- Bilinen sınır (düzeltilmedi): yeni kaynakta ilk konum yazılmadan (≤ 2 sn) süreç ölürse o satırlar atlanır.

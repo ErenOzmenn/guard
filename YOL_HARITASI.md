@@ -42,7 +42,7 @@
 - [ ] **Faz 5 İleri (isteğe bağlı):** 5.1 Linux lab, 5.2 paket yakalama (L4), [x] 5.3 korelasyon, [x] 5.4 Sigma alt kümesi
 - [x] **Faz 6 Vitrin:** README, diyagram, tespit kataloğu, tehdit modeli, demo, sınırlar
 - [x] **Faz 7 Sağlamlaştırma:** harici incelemenin doğrulanmış bulguları, görev listesi `GOREVLER_FAZ7.md` (7A-7D tamam)
-- [ ] **Faz 8 SOC Pilot 1** (görevler `GOREVLER_FAZ8.md`): 8A, 8B, 8C ve 8D tamam; sırada 8E.
+- [x] **Faz 8 SOC Pilot 1** (görevler `GOREVLER_FAZ8.md`): 8A-8E tamam (2026-12-17). Sırada Faz 9; başlamadan önce kullanıcıyla planlama.
 - [ ] **Faz 9 SDK (kullanıcı kararı, 2026-12-11; Faz 8 bittikten sonra):** guard'ın başka projelere paket olarak gömülmesi.
   - Cargo workspace: `guard-motor` kütüphanesi ve bugünkü program; davranış birebir aynı kalır (5 tohum ve testler kanıtlar).
   - Kararlı açık API: başlat, olay bildir, alarm geri çağırması, kapat.

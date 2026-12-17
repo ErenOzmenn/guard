@@ -7,10 +7,11 @@ Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 - **Depo:** `C:\Users\mehme\RUST proje\portfoy-guard`, dal `main`.
 - **Push:**
   - Uzak depoda son commit `38d0435` (8.13). Sonrası yerel; push yalnızca kullanıcı isteyince yapılır.
-- **Son iş:** 8.19b "feat: olay aramasi" ve 8D belgeleri.
+- **Son iş:** 8.22 "docs: pilot 1 demo ve belgeler".
 - **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti.**
 - **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.**
-- **Faz 8D (8.16 modüler panel, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı, 8.19b olay araması) 2026-12-17 tamamlandı.** Sıradaki: 8E (8.20-8.22); sonra Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama.
+- **Faz 8D (8.16 modüler panel, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı, 8.19b olay araması) 2026-12-17 tamamlandı.**
+- **Faz 8E (8.20 ölçüm, 8.21 `tests/kabul.rs`, 8.22 canlı demo ve belgeler) 2026-12-17 tamamlandı; Faz 8 bitti.** Sıradaki: Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama. Kullanıcının gerçek `olaylar.db`'sinin göçü henüz çalıştırılmadı (guard'ı kullanıcı açınca, yedekli).
 - **Yarım iş yok.**
 
 ## 2. Okunacak belgeler (sırayla)

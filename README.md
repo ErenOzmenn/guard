@@ -1,11 +1,11 @@
 # portfoy-guard
 
 Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olarak çalışan, Rust ile yazılmış,
-**uygulama farkında** güvenlik izleme servisi. Erişim logunu ve sitenin veritabanını (salt-okunur) izler,
+**uygulama farkında** güvenlik izleme servisi. Erişim logunu, uygulamaların JSON güvenlik loglarını ve sitenin veritabanını (salt-okunur) izler,
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~26k lines, 355 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 362 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -35,14 +35,18 @@ kimliğinin özeti, sitenin hesap olayları. (fail2ban / CrowdSec / Wazuh gibi a
 flowchart LR
   subgraph Kaynaklar
     LOG["nginx erişim logu<br/>(takip, logrotate)"]
+    JSON["uygulama güvenlik logları<br/>(JSON, eşleme dosyasıyla)"]
     DB[("site.db<br/>salt-okunur")]
     TLS["TLS hedefleri<br/>--tls-denetle"]
   end
   LOG -- "satır → parser → Olay::Log" --> ISL
+  JSON -- "satır → eşleme → ortak olay kaydı" --> ISL
   DB -- "SiteDbKaynagi → Olay::Hesap" --> ISL
   TLS -- "TlsKaynagi → Olay::Tls" --> ISL
   ISL["Isleyici<br/>beyaz liste → dedektörler"]
-  ISL --> DED["brute force · popülasyon (dağıtık)<br/>injection · tarama (kurallar JSON)<br/>oturum (L5) · ID tarama · hesap riski · TLS (L6)"]
+  ISL --> DED["brute force · popülasyon (dağıtık)<br/>injection · tarama (kurallar JSON)<br/>oturum (L5) · ID tarama · hesap riski · hesap girişi · TLS (L6)"]
+  ISL -- "sırları ayıklanmış olay" --> HAM[("olaylar-ham.db<br/>30 gün / 2 GB")]
+  HAM -. "dayanak olaylar, arama, vaka kanıtı" .-> K3
   DED -- Alarm + kanıt --> KAN
   subgraph KAN["Kanallar"]
     K1[konsol]
@@ -181,7 +185,32 @@ portfoy-guard --tekrar-oynat logs/access.log
 ```
 
 Demo sitede gerçek HTTP ile alınan sonuçlar: [olcumler.md](docs/olcumler.md) ("Faz 1", "Faz 3").
-(Ekran kaydı/GIF henüz yok.)
+
+### İki analist, bir vaka (Faz 8 pilotu)
+
+Demo site ve ikinci bir bağımsız uygulama ([ornekler/ikinci-uygulama](ornekler/ikinci-uygulama), PowerShell) çalışırken,
+iki ayrı tarayıcı oturumuyla oynatıldı. İkinci uygulama guard'a yalnızca bir eşleme dosyasıyla bağlı
+([kaynaklar/ornek-uygulama.json](kaynaklar/ornek-uygulama.json)).
+
+1. İkinci uygulamada `admin` hesabına 5 yanlış şifre, ardından doğru şifre. Alarm Ayşe'nin açık ekranına sayfa
+   yenilenmeden düştü. Ayrıntıda kural ve dayandığı altı olay var; aynı IP'nin kayıtları yalnızca "ilişkili olabilir".
+
+   ![Alarm kuyruğu ve alarm ayrıntısı](docs/ekran/1-alarm-ayrintisi.png)
+
+2. Ayşe alarmı vakaya aldı, not bıraktı. Ali vakayı açtı: not, kanıt olayları ve "Devral" düğmesi.
+
+   ![Ali'nin gördüğü vaka](docs/ekran/2-vaka-devir.png)
+
+3. Ali gerekçesini yazıp kapattı. Kimin ne yaptığı geçmişte ve hash zincirli eylem kaydında.
+
+   ![Kapatılmış vaka](docs/ekran/3-vaka-kapali.png)
+
+4. Kaynakların ve ham deponun durumu:
+
+   ![Kaynak sağlığı](docs/ekran/4-kaynaklar.png)
+
+Aynı senaryonun otomatik hali `tests/kabul.rs`: yeniden başlatma, kesinti, sır taraması ve kotayla silme dahil, derlenmiş
+programla çalışır.
 
 ## Ölçümler
 
@@ -192,6 +221,8 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 |---|---|
 | Credential stuffing (5 tohum, 50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **50/50** (hepsi popülasyon kuralıyla) |
 | Password spraying (50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **38/50** (36'sı yavaş tek-IP kuralıyla, 5'i popülasyon kuralıyla; herhangi bir alarmla fark edilen 40/50) |
+| `hesap_giris` (JSON loglar, 5 tohum, 250 bölüm) | tek ve dağıtık IP'den tahmin: **249/250**; 15 dk'lık pencereye sığmayan **yavaş tahmin: 1/250** (bilinen körlük) |
+| `hesap_giris` yanlış alarm | şifresini 5-9 kez yanlış yazan gerçek kullanıcı: 244/250 (log bu ikisini ayıramaz, karar analistin); iki uygulamada aynı hesap adı: 0/250 |
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
 | Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
@@ -202,6 +233,7 @@ saldırı bölümüne sayılır. Daha gevşek "fark edildi" ölçüsü (herhangi
 ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 | Hız (uçtan uca, 7 dedektör, kanalsız) | ~315 000 satır/sn (tek ölçüm, Ryzen 5 7500F) |
 | Hız (+ SQLite denetim kaydı) | ~170 000 satır/sn |
+| Hız (+ SQLite + ham olay deposu) | ~61 000 - 87 000 satır/sn (6 çalıştırma; günde 100 000 istek ≈ 38 MB ham kayıt) |
 | SQLi precision | 0.82-0.85 (masum `sleep (...)` aramaları; bilinen zayıflık) |
 
 ![Tespit oranı](docs/kiyas.svg)
@@ -227,6 +259,11 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
   ölçüm döngüsel (örnek kurallar ve üreteç aynı kişiden), SigmaHQ kurallarıyla uyumluluk ölçülmedi.
 - Korelasyon yalnızca kaynak IP üzerinden bağlar: saldırgan IP değiştirirse zincir kopar, paylaşılan IP (NAT)
   farklı kişileri tek zincirde gösterebilir; hesap üzerinden bağlama yok.
+- `hesap_giris` yavaş tahmine kör ve şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki
+  tablo). "Hesap ele geçirildi" demez, "bak" der.
+- Vaka kanıtı ve üstlenme tabloları hash zincirinin dışında; zincirde yapılan işlemin kaydı var.
+- Yeni bağlanan bir kaynağın ilk satırları okunup konum yazılmadan (en çok 2 sn) süreç ölürse o satırlar yeniden
+  okunmaz: kayıtlı konum yoksa takip dosyanın sonundan başlar.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
 - Ayrıntı: [tehdit-modeli.md](docs/tehdit-modeli.md), [tespit-katalogu.md](docs/tespit-katalogu.md).
 
@@ -268,6 +305,10 @@ Kararların tamamı tarihleriyle [docs/gunluk.md](docs/gunluk.md)'de. Mülakatta
     Tespit maskesiz yolda kalıp yalnızca gösterilen metin maskelendi; test, sızıntının küçük harfe çevrilmiş halini
     de arıyor (büyük/küçük harf duyarlı bir test sızıntıyı kaçırırdı).
 
+13. **Canlı demo, yeşil testlerin görmediğini buldu.** Alarmı tetikleyen olay ham depoya en çok 2 saniye gecikmeyle
+    yazılıyordu. Test her adımda yazmanın bitmesini beklediği için yeşildi; gerçek hızda çalışan analistin vakasına ise
+    en önemli kanıt satırı girmiyordu. Artık alarm varsa olaylar beklemeden yazılıyor ve bunu ayrı bir test denetliyor.
+
 ## Proje yapısı
 
 ```
@@ -292,6 +333,7 @@ src/
 static/                       panel arayüzü (HTML, CSS, js/ altında ES modülleri; ikiliye gömülür)
 docs/                         tasarım, ölçümler, inceleme, tehdit modeli, katalog, günlük
 tests/cli.rs                  derlenmiş ikiliyle komut satırı testleri (geçici dizinde)
+tests/kabul.rs                iki uygulama ve iki analistle uçtan uca kabul senaryosu
 scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo deny
 ```
 
