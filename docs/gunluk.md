@@ -1194,3 +1194,12 @@ yönetici 200, `--dogrula` 0).
   testi artık yazımlar arasında 150 ms bekliyor. Kilidi baştan almayan (Deferred) kodu ikisi de hâlâ yakalıyor.
 - Push'tan önce yavaş disk taklidi: her yazma işlemine 600 ms eklenmiş geçici kopyada 363 test yeşil; önceki commit aynı
   taklitte CI'daki hatayla düşüyor.
+
+### 2026-12-17 — Sızıntı denetimi (repo silinip yeniden açıldıktan sonra)
+- GitHub reposu kullanıcı onayıyla silinip aynı adla açıldı; eski commit'ler ve sızan dosya 404.
+- Plan: `tests/depo_temizligi.rs`, hem `kontrol.ps1` hem CI'da çalışır. Takip edilen VE eklenmemiş (yok sayılmayan) dosyalara
+  bakar, çünkü kontrol `git add`'den önce koşuyor. İzin listesi: tanınmayan tür ya da yer kırmızı. Ayrıca içerik imzası
+  (SQLite, WAL, özel anahtar, Telegram token biçimi). İçerik yazdırılmaz, yalnızca dosya adı.
+- Sonuç: önce boş denetimle 3 test düştü, kurallarla 4'ü geçti. Olayın kendisi geçici kopyada kuruldu: eski `.gitignore` ile
+  eklenmemiş `-wal` ve yeni `.gitignore` ile zorla eklenmiş `-wal`, ikisi de kırmızı. Sınırı: izinli türdeki bir dosyaya
+  elle yazılmış sıradan şifreyi tanıyamaz. Yeni dosya türü eklemek için izin listesi bilerek değiştirilir.

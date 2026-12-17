@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 363 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 367 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
@@ -336,7 +336,8 @@ static/                       panel arayüzü (HTML, CSS, js/ altında ES modül
 docs/                         tasarım, ölçümler, inceleme, tehdit modeli, katalog, günlük
 tests/cli.rs                  derlenmiş ikiliyle komut satırı testleri (geçici dizinde)
 tests/kabul.rs                iki uygulama ve iki analistle uçtan uca kabul senaryosu
-scripts/kontrol.ps1           fmt, clippy -D warnings, test, cargo audit, cargo deny
+tests/depo_temizligi.rs       Git sızıntı denetimi: veri, sır ya da tanınmayan dosya türü kırmızı
+scripts/kontrol.ps1           fmt, clippy -D warnings, test (Git sızıntı denetimi dahil), cargo audit, cargo deny
 ```
 
 ## Güvenlik ve lisans
