@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Portföy Guard</title>
   <link rel="stylesheet" href="/panel.css">
-  <script src="/panel.js" defer></script>
+  <script type="module" src="/js/ana.js"></script>
 </head>
 <body>
   <header class="ust">
@@ -13,67 +13,36 @@
       <span class="logo" aria-hidden="true">◆</span>
       <span>Portföy Guard</span>
     </div>
-    <nav class="sekmeler" role="tablist">
-      <button class="sekme etkin" data-sekme="genel" role="tab">Genel</button>
-      <button class="sekme" data-sekme="alarmlar" role="tab">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></button>
-      <button class="sekme" data-sekme="zincirler" role="tab">Zincirler</button>
-      <button class="sekme" data-sekme="ayarlar" role="tab">Ayarlar</button>
-    </nav>
     <div id="baglanti" class="baglanti" title="Canlı bağlantı durumu">
       <span class="nokta"></span><span class="metin">Bağlanıyor…</span>
     </div>
-    <span id="ben" class="soluk"></span>
+    <a id="ben" class="ben" href="#hesabim" title="Hesabım"></a>
     <button id="cikis" class="kucuk" type="button">Çıkış</button>
   </header>
 
+  <div class="govde">
+  <nav class="menu" aria-label="Ekranlar">
+    <a href="#alarmlar">Alarmlar <span id="yeni-rozet" class="rozet gizli">0</span></a>
+    <a href="#zincirler">Zincirler</a>
+    <a href="#kaynaklar">Kaynaklar</a>
+    <a href="#ayarlar" class="yalniz-yonetici gizli">Ayarlar</a>
+  </nav>
+
   <main>
-    <!-- GENEL -->
-    <section id="genel" class="bolum etkin">
+    <!-- ALARMLAR -->
+    <section id="alarmlar" class="bolum">
+      <h1>Alarmlar</h1>
       <div class="kartlar">
         <div class="kart"><div class="kart-etiket">İncelenmeyi bekleyen</div><div class="kart-deger" id="k-yeni">–</div></div>
         <div class="kart"><div class="kart-etiket">İşlenen log satırı</div><div class="kart-deger" id="k-gecerli">–</div><div class="kart-alt" id="k-bozuk"></div></div>
         <div class="kart"><div class="kart-etiket">Son 24 saat alarm</div><div class="kart-deger" id="k-24s">–</div></div>
         <div class="kart"><div class="kart-etiket">Çalışma süresi</div><div class="kart-deger" id="k-sure">–</div><div class="kart-alt" id="k-son-satir"></div></div>
       </div>
+      <details class="panel-kutu">
+        <summary>Son 24 saat, türe göre</summary>
+        <div id="tur-dagilimi" class="dagilim"><p class="bos">Henüz alarm yok.</p></div>
+      </details>
 
-      <div class="iki-sutun">
-        <div class="panel-kutu">
-          <h2>Son 24 saat, türe göre</h2>
-          <div id="tur-dagilimi" class="dagilim"><p class="bos">Henüz alarm yok.</p></div>
-        </div>
-        <div class="panel-kutu">
-          <h2>Kaynaklar</h2>
-          <dl class="kaynaklar">
-            <dt>Erişim logu</dt><dd><span id="kay-log-durum" class="durum"></span><code id="kay-log"></code></dd>
-            <dt>Site veritabanı</dt><dd><span id="kay-db-durum" class="durum"></span><code id="kay-db"></code></dd>
-            <dt>Telegram</dt><dd><span id="kay-tg-durum" class="durum"></span></dd>
-            <dt>Beyaz liste</dt><dd><span id="beyaz-durum" class="durum kapali"></span><code id="beyaz-ayrinti"></code></dd>
-            <dt>Denetim zinciri</dt><dd><span id="denetim-durum" class="durum"></span><code id="denetim-ayrinti"></code></dd>
-            <dt>Eylem zinciri</dt><dd><span id="eylem-durum" class="durum"></span><code id="eylem-ayrinti"></code></dd>
-            <dt>Denetim çapası</dt><dd><span id="capa-durum" class="durum"></span><code id="capa-ayrinti"></code></dd>
-            <dt>Son doğrulama</dt><dd><span id="denetim-zaman" class="durum kapali"></span></dd>
-          </dl>
-          <button id="denetim-dogrula" class="kucuk" type="button">Şimdi doğrula</button>
-        </div>
-        <div class="panel-kutu">
-          <h2>Kaynak sağlığı</h2>
-          <div class="tablo-kap">
-            <table class="tablo">
-              <thead><tr><th>Kaynak</th><th>Durum</th><th>Son olay</th><th>Olay/dk</th><th>Ayrıştırma hatası</th><th>Son hata</th></tr></thead>
-              <tbody id="saglik-satirlari"><tr><td colspan="6" class="bos">Henüz kaynak yok.</td></tr></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel-kutu">
-        <h2>Canlı alarm akışı</h2>
-        <ul id="canli-liste" class="akis"><li class="bos">Yeni alarm bekleniyor…</li></ul>
-      </div>
-    </section>
-
-    <!-- ALARMLAR -->
-    <section id="alarmlar" class="bolum">
       <form id="filtre" class="filtre">
         <label>Tür
           <select name="tur">
@@ -112,6 +81,7 @@
 
     <!-- ZİNCİRLER (Faz 5.3) -->
     <section id="zincirler" class="bolum">
+      <h1>Zincirler</h1>
       <p class="aciklama">Aynı kaynağın (IP; IPv6'da /64) en az iki farklı aşamaya yayılan alarmları, aralarında
         <span id="zincir-bosluk">60</span> dakikadan uzun sessizlik yoksa tek zincirde gösterilir:
         keşif → ilk erişim → kimlik bilgisi erişimi → etki. Zincir yeni alarm üretmez; bir öncelik ipucudur.</p>
@@ -123,31 +93,46 @@
       <p id="zincir-bos" class="bos gizli">Çok aşamalı zincir yok.</p>
     </section>
 
-    <!-- AYARLAR -->
+    <!-- KAYNAKLAR -->
+    <section id="kaynaklar" class="bolum">
+      <h1>Kaynaklar</h1>
+      <div class="panel-kutu">
+        <h2>Kaynak sağlığı</h2>
+        <div class="tablo-kap">
+          <table class="tablo kartli">
+            <thead><tr><th>Kaynak</th><th>Durum</th><th>Son olay</th><th>Olay/dk</th><th>Ayrıştırma hatası</th><th>Son hata</th></tr></thead>
+            <tbody id="saglik-satirlari"><tr><td colspan="6" class="bos">Henüz kaynak yok.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel-kutu">
+        <h2>Bağlantılar ve denetim kaydı</h2>
+        <dl class="kaynaklar">
+          <dt>Erişim logu</dt><dd><span id="kay-log-durum" class="durum"></span><code id="kay-log"></code></dd>
+          <dt>Site veritabanı</dt><dd><span id="kay-db-durum" class="durum"></span><code id="kay-db"></code></dd>
+          <dt>Telegram</dt><dd><span id="kay-tg-durum" class="durum"></span></dd>
+          <dt>Beyaz liste</dt><dd><span id="beyaz-durum" class="durum kapali"></span><code id="beyaz-ayrinti"></code></dd>
+          <dt>Denetim zinciri</dt><dd><span id="denetim-durum" class="durum"></span><code id="denetim-ayrinti"></code></dd>
+          <dt>Eylem zinciri</dt><dd><span id="eylem-durum" class="durum"></span><code id="eylem-ayrinti"></code></dd>
+          <dt>Denetim çapası</dt><dd><span id="capa-durum" class="durum"></span><code id="capa-ayrinti"></code></dd>
+          <dt>Son doğrulama</dt><dd><span id="denetim-zaman" class="durum kapali"></span></dd>
+        </dl>
+        <button id="denetim-dogrula" class="kucuk" type="button">Şimdi doğrula</button>
+      </div>
+    </section>
+
+    <!-- AYARLAR (yönetici) -->
     <section id="ayarlar" class="bolum">
-      <p id="analist-notu" class="aciklama gizli">Ayarları yalnızca yönetici değiştirebilir; burada salt-okunur görünür.</p>
-      <p class="aciklama yalniz-yonetici">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
+      <h1>Ayarlar</h1>
+      <p class="aciklama">Değişiklikler kaydedildiği anda, guard yeniden başlatılmadan uygulanır ve <code>ayarlar.json</code> dosyasına yazılır.</p>
       <form id="ayar-formu" class="ayar-formu"></form>
-      <div class="ayar-alt yalniz-yonetici">
+      <div class="ayar-alt">
         <button id="ayar-kaydet" class="birincil" type="button">Kaydet ve uygula</button>
         <button id="ayar-geri" type="button">Değişiklikleri geri al</button>
         <div id="ayar-mesaj" class="mesaj" role="status"></div>
       </div>
 
-      <form id="sifre-formu" class="ayar-grubu sifre-formu">
-        <h3>Kendi şifreni değiştir</h3>
-        <p class="grup-aciklama">En az 10 karakter. Değiştirince bu tarayıcı dışındaki oturumların kapanır.</p>
-        <label class="alan genis"><span class="alan-ad">Mevcut şifre</span>
-          <input name="eski" type="password" autocomplete="current-password" required></label>
-        <label class="alan genis"><span class="alan-ad">Yeni şifre</span>
-          <input name="yeni" type="password" autocomplete="new-password" minlength="10" required></label>
-        <label class="alan genis"><span class="alan-ad">Yeni şifre (tekrar)</span>
-          <input name="tekrar" type="password" autocomplete="new-password" minlength="10" required></label>
-        <button type="submit">Şifreyi değiştir</button>
-        <div id="sifre-mesaj" class="mesaj" role="status"></div>
-      </form>
-
-      <div class="ayar-grubu yalniz-yonetici">
+      <div class="ayar-grubu">
         <h3>Kullanıcılar</h3>
         <p class="grup-aciklama">Analist alarmları inceler; ayar, kural ve kullanıcı değiştiremez. Silinen, rolü ya da şifresi değişen kullanıcının oturumları hemen kapanır.</p>
         <div class="tablo-kap">
@@ -166,9 +151,9 @@
         <div id="kullanici-mesaj" class="mesaj" role="status"></div>
       </div>
 
-      <div class="ayar-grubu yalniz-yonetici">
+      <div class="ayar-grubu">
         <h3>Eylem kaydı</h3>
-        <p class="grup-aciklama">Kim, ne zaman, ne yaptı: giriş, ayar, kullanıcı ve alarm işlemleri (son 200). Hash zinciriyle korunur; doğrulaması Genel ekranında.</p>
+        <p class="grup-aciklama">Kim, ne zaman, ne yaptı: giriş, ayar, kullanıcı ve alarm işlemleri (son 200). Hash zinciriyle korunur; doğrulaması Kaynaklar ekranında.</p>
         <button id="eylem-yenile" class="kucuk" type="button">Yenile</button>
         <div class="tablo-kap eylem-kap">
           <table class="tablo">
@@ -178,6 +163,24 @@
         </div>
       </div>
     </section>
+
+    <!-- HESABIM -->
+    <section id="hesabim" class="bolum">
+      <h1>Hesabım</h1>
+      <form id="sifre-formu" class="ayar-grubu sifre-formu">
+        <h3>Kendi şifreni değiştir</h3>
+        <p class="grup-aciklama">En az 10 karakter. Değiştirince bu tarayıcı dışındaki oturumların kapanır.</p>
+        <label class="alan genis"><span class="alan-ad">Mevcut şifre</span>
+          <input name="eski" type="password" autocomplete="current-password" required></label>
+        <label class="alan genis"><span class="alan-ad">Yeni şifre</span>
+          <input name="yeni" type="password" autocomplete="new-password" minlength="10" required></label>
+        <label class="alan genis"><span class="alan-ad">Yeni şifre (tekrar)</span>
+          <input name="tekrar" type="password" autocomplete="new-password" minlength="10" required></label>
+        <button type="submit">Şifreyi değiştir</button>
+        <div id="sifre-mesaj" class="mesaj" role="status"></div>
+      </form>
+    </section>
   </main>
+  </div>
 </body>
 </html>

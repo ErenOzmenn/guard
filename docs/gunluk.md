@@ -1084,3 +1084,11 @@ devre dışı kalınca 5 test kırmızı. Panel geçici klasörde iki rolle elle
 Mutasyon: ret kaydı, hash denetimi, not özeti denetimi, ham giriş adı, yutulan kayıt hatası, IMMEDIATE'in kaldırılması;
 altısı da testlerde kırmızı. Testler uygulamayla aynı adımda yazıldı. Geçici klasörde canlı denendi (analist 403,
 yönetici 200, `--dogrula` 0).
+
+### 2026-12-17 — 8D planı
+- Kullanıcı kararı: olay araması (8.19b, B seçeneği) 8D'ye eklendi.
+- 8.16: `static/js/` altında ES modülleri (api, ortak, durum, canli ve ekran başına bir dosya), hepsi gömülü, derleme adımı
+  ve bağımlılık yok. Menü: Alarmlar, Zincirler, Kaynaklar, Ayarlar (yönetici); Vakalar ve Olaylar kendi görevlerinde
+  eklenir. "Genel" ekranı kalkıyor: kartlar ve tür dağılımı Alarmlar'a, kaynak ve denetim bilgisi Kaynaklar'a taşınıyor.
+  Şifre değiştirme "Hesabım"a (analist Ayarlar'ı görmüyor). Canlı akış listesi kalkıyor, alarm listesi canlı yenileniyor.
+- 8.17 sıralaması sunucuda (SQL): tek yerde, birim testli.

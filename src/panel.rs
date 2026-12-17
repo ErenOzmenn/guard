@@ -32,7 +32,20 @@ use tokio_stream::StreamExt;
 
 const HTML: &str = include_str!("../static/panel.html");
 const CSS: &str = include_str!("../static/panel.css");
-const JS: &str = include_str!("../static/panel.js");
+/// Panel betiği: ES modülleri (8.16). Derleme adımı yok; tarayıcı `import` ile birbirinden yükler.
+const MODULLER: &[(&str, &str)] = &[
+    ("ana.js", include_str!("../static/js/ana.js")),
+    ("api.js", include_str!("../static/js/api.js")),
+    ("ortak.js", include_str!("../static/js/ortak.js")),
+    ("durum.js", include_str!("../static/js/durum.js")),
+    ("canli.js", include_str!("../static/js/canli.js")),
+    ("alarmlar.js", include_str!("../static/js/alarmlar.js")),
+    ("zincirler.js", include_str!("../static/js/zincirler.js")),
+    ("kaynaklar.js", include_str!("../static/js/kaynaklar.js")),
+    ("ayarlar.js", include_str!("../static/js/ayarlar.js")),
+    ("kullanicilar.js", include_str!("../static/js/kullanicilar.js")),
+    ("hesabim.js", include_str!("../static/js/hesabim.js")),
+];
 const GIRIS_HTML: &str = include_str!("../static/giris.html");
 const GIRIS_JS: &str = include_str!("../static/giris.js");
 
@@ -141,10 +154,7 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
     Router::new()
         .route("/", get(|| async { dosya(HTML, "text/html; charset=utf-8") }))
         .route("/panel.css", get(|| async { dosya(CSS, "text/css; charset=utf-8") }))
-        .route(
-            "/panel.js",
-            get(|| async { dosya(JS, "text/javascript; charset=utf-8") }),
-        )
+        .route("/js/{ad}", get(modul))
         .route(
             "/giris",
             get(|| async { dosya(GIRIS_HTML, "text/html; charset=utf-8") }),
@@ -183,6 +193,13 @@ fn yonlendirici(durum: Arc<PanelDurumu>) -> Router {
 
 fn dosya(icerik: &'static str, tur: &'static str) -> Response {
     ([(header::CONTENT_TYPE, tur)], icerik).into_response()
+}
+
+async fn modul(Path(ad): Path<String>) -> Response {
+    match MODULLER.iter().find(|(m, _)| *m == ad) {
+        Some((_, icerik)) => dosya(icerik, "text/javascript; charset=utf-8"),
+        None => hata(StatusCode::NOT_FOUND, "Dosya yok."),
+    }
 }
 
 fn hata(kod: StatusCode, mesaj: impl Into<String>) -> Response {
@@ -1214,6 +1231,47 @@ mod testler {
         let (kod, _) = gonder(&adres, &yonetici, "DELETE", "/api/kullanicilar/ayse", json!({})).await;
         assert_eq!(kod, 400);
         assert!(alarm_aliyor(&durum, &mut akis_y).await);
+    }
+
+    /// 8.16: modüllerin birbirinden istediği her dosya gömülü listede; sayfa giriş modülünü yüklüyor; listede
+    /// olmayan ad 404. (Eksik modül tarayıcıda boş sayfa demek, derleme bunu yakalamaz.)
+    #[tokio::test]
+    async fn panel_modulleri_eksiksiz() {
+        let (adres, _, sifre) = sunucu("moduller").await;
+        let cerez = giris_yap(&adres, &sifre).await;
+        assert!(HTML.contains(r#"<script type="module" src="/js/ana.js">"#));
+        for (ad, icerik) in MODULLER {
+            for satir in icerik.lines().filter(|s| s.starts_with("import ")) {
+                let hedef = satir.split("\"./").nth(1).and_then(|s| s.strip_suffix("\";"));
+                let hedef = hedef.unwrap_or_else(|| panic!("{ad}: {satir}"));
+                assert!(MODULLER.iter().any(|(m, _)| *m == hedef), "{ad}: {hedef} gömülü değil");
+            }
+            let c = istemci().get(format!("{adres}/js/{ad}")).header(header::COOKIE, &cerez);
+            let c = c.send().await.unwrap();
+            assert_eq!(c.status(), 200, "{ad}");
+            assert!(c.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/javascript"));
+        }
+        assert_eq!(gonder(&adres, &cerez, "GET", "/js/yok.js", json!({})).await.0, 404);
+    }
+
+    /// Saldırganın metni HTML olarak işlenmesin: hiçbir betik HTML yazan arayüzleri kullanmaz.
+    #[test]
+    fn panel_betikleri_html_yazmaz() {
+        for (ad, icerik) in MODULLER.iter().chain(&[("giris.js", GIRIS_JS)]) {
+            let kod: String = icerik.lines().filter(|s| !s.trim_start().starts_with("//")).collect();
+            for yasak in [
+                "innerHTML",
+                "outerHTML",
+                "insertAdjacentHTML",
+                "document.write",
+                "eval(",
+            ] {
+                assert!(!kod.contains(yasak), "{ad}: {yasak}");
+            }
+        }
     }
 
     /// 8.7 ilk teslim: alarmdan dayanak olaylara panel API'siyle ulaşılır; girişsiz 401; gösterim maskeli.

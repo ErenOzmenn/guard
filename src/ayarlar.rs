@@ -966,7 +966,7 @@ mod testler {
             "{hatalar:?}"
         );
         assert_eq!(ayar_sinirlari()["brute_force.esik"]["max"], MAKS_DENEME);
-        let js = include_str!("../static/panel.js");
+        let js = include_str!("../static/js/ayarlar.js");
         let satir = js.lines().find(|s| s.contains("\"brute_force.esik\"")).unwrap();
         assert!(!satir.contains("max:"), "{satir}");
     }
@@ -980,7 +980,7 @@ mod testler {
         let hatalar = a.dogrula().unwrap_err();
         assert!(hatalar.iter().any(|h| h.contains(&MAKS_404.to_string())), "{hatalar:?}");
         assert_eq!(ayar_sinirlari()["tarama.esik_404"]["max"], MAKS_404);
-        let js = include_str!("../static/panel.js");
+        let js = include_str!("../static/js/ayarlar.js");
         let satir = js.lines().find(|s| s.contains("\"tarama.esik_404\"")).unwrap();
         assert!(!satir.contains("max:"), "{satir}");
     }
@@ -1010,7 +1010,7 @@ mod testler {
     #[test]
     fn panel_formunda_id_esigi_elle_yazilmaz() {
         // Form bu alanın sınırını /api/ayar-sinirlari'ndan alır; ikinci bir elle yazılı sayı kalmamalı.
-        let js = include_str!("../static/panel.js");
+        let js = include_str!("../static/js/ayarlar.js");
         let satir = js.lines().find(|s| s.contains("\"id_tarama.esik_farkli_id\"")).unwrap();
         assert!(!satir.contains("max:") && !satir.contains("min:"), "{satir}");
         assert!(js.contains("/api/ayar-sinirlari"));

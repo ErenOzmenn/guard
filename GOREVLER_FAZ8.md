@@ -57,7 +57,7 @@
 - [x] **8A Veri modeli ve kanıt:** 8.1 tasarım ve olay sözlüğü, 8.2 ortak olay kaydı, 8.3 sır ayıklama, 8.4 ham olay deposu, 8.5 zengin alarm ve dayanak olaylar, 8.6 denetim zinciri sürümü, 8.7 alarm ayrıntısı (ilk teslim)
 - [x] **8B Uygulama entegrasyonu ve tespit:** 8.8 JSON kaynağı ve eşleme, 8.9 demo sitenin güvenlik logu, 8.10 ikinci bağımsız uygulama, 8.11 hesap tabanlı tespit, 8.12 yeniden başlatma tutarlılığı, 8.13 kaynak sağlığı
 - [x] **8C Ekip:** 8.14 kullanıcılar ve roller, 8.15 analist eylemlerinin denetimi
-- [ ] **8D Panel:** 8.16 modüler JS ve iskelet, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı ekranı
+- [ ] **8D Panel:** 8.16 modüler JS ve iskelet, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı ekranı, 8.19b olay araması
 - [ ] **8E Pilot:** 8.20 ölçüm, 8.21 uçtan uca kabul testi, 8.22 elle demo ve belgeler
 
 **İlk teslim (8A sonu):** analist mevcut bir alarmı açtığında hangi kuralın hangi olaylara dayanarak çalıştığını görebiliyor.
@@ -365,6 +365,13 @@
 - **Kabul:** Sessiz ve okunamayan kaynak ekranda farklı görünüyor (ikon + metin). API testli, ekran gözle
   kontrol edildi.
 - **Commit:** `feat: kaynak sagligi ekrani`
+
+### 8.19b Olay araması v1 (kullanıcı kararı, 2026-12-17)
+- **Yapılacaklar:** Ham depoda arama ekranı: zaman aralığı (zorunlu), IP, kullanıcı, eylem, sonuç filtreleri; sonuç
+  tablosu; IP ya da kullanıcıya tıklayınca daralma. Serbest SQL kutusu yok, yalnızca parametreli sorgu, en çok 500 satır.
+- **Kabul (testli):** aralıksız ya da çok geniş istek reddediliyor; filtreler birlikte çalışıyor; sınır aşılınca
+  kesildiği söyleniyor; URL sorgu değerleri maskeli.
+- **Commit:** `feat: olay aramasi`
 
 **8D sonunda DUR, faz raporu.**
 

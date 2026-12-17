@@ -34,7 +34,7 @@ Ayrıntısı `YOL_HARITASI.md` bölüm 0'da; özeti:
 3. ✅ Injection kalıpları + `Dedektor`/`AlarmKanali` trait'leri
 4. ✅ Canlı takip (`--takip`) + SQLite olay kaydı
 5. ✅ Site DB'sinden (salt-okunur) hesap risk skoru
-6. ✅ İzleme paneli: `--panel` → http://127.0.0.1:8080 (axum + static/ içindeki HTML/CSS/JS)
+6. ✅ İzleme paneli: `--panel` → http://127.0.0.1:8080 (axum + static/ içindeki HTML/CSS/JS); betik `static/js/` altında ES modülleri (8.16)
    - Ayarlar `ayarlar.json`'da; panelden değişince yeniden başlatmadan uygulanır (watch kanalı)
    - Canlı alarmlar SSE ile; panel sadece 127.0.0.1, Host kontrolü + X-Guard-Istegi başlığı (CSRF)
    - static/ dosyaları include_str! ile gömülü: değişince yeniden derle
