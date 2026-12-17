@@ -5,7 +5,7 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 362 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 363 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
