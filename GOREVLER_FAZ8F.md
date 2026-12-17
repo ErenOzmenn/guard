@@ -116,6 +116,6 @@ sonuç türleri (Faz 9 planı).
 ## Bulunanlar
 (Liste dışı sorunlar buraya: tarih, dosya, ne görüldü, nasıl üretilir.)
 
-- 2026-12-17 — `tests/cli.rs`, `acikla_alarm_dayanak_olaylari_gosterir`: örnek girişler 30 Kasım 2026 tarihine
-  sabitlenmiş. Sistem saati bu tarihten 30 günden fazla ilerideyken testi çalıştırınca ilk taramanın süre temizliği
-  örnek kayıtları siler ve beş dayanak beklentisiyle çelişir. Kod incelemesiyle görüldü, ileri tarihte çalıştırılmadı.
+- 2026-12-17 — DÜZELTİLDİ. `tests/cli.rs`, `acikla_alarm_dayanak_olaylari_gosterir`: tarih 30 Kasım 2026'ya sabitti. Deneyle görüldü:
+  30 günden eskiyince test kırılmıyor, dayanaklar silinmiş olsa da geçiyordu (yalnızca "5 gösteriliyor" yazısına bakıyordu).
+  Tarih bugüne göre yapıldı, dayanak içeriği de denetleniyor.

@@ -50,14 +50,12 @@ impl SiteDbKaynagi {
         }
     }
 
-    /// Kaynağı kurar ve (istenirse) mevcut geçmişi alarm üretmeden işleyiciye öğretir: hesap dedektörü
+    /// Kaynağı kurar ve mevcut geçmişi alarm üretmeden işleyiciye öğretir: hesap dedektörü
     /// kullanıcıların "normal"ini öğrenir, alarmlar yalnızca bundan sonraki olaylar için çıkar.
-    pub fn kur_ve_ogret(ayarlar: &Ayarlar, isleyici: &mut Isleyici, gecmisi_sessiz_ogren: bool) -> Option<Self> {
+    pub fn kur_ve_ogret(ayarlar: &Ayarlar, isleyici: &mut Isleyici) -> Option<Self> {
         let mut kaynak = SiteDbKaynagi::kur(ayarlar, &isleyici.durum)?;
-        if gecmisi_sessiz_ogren {
-            if let Err(hata) = isleyici.kaynaktan_isle(&mut kaynak, true) {
-                eprintln!("Uyarı: {hata}");
-            }
+        if let Err(hata) = isleyici.kaynaktan_isle(&mut kaynak, true) {
+            eprintln!("Uyarı: {hata}");
         }
         Some(kaynak)
     }
@@ -278,7 +276,7 @@ pub async fn calistir(
     let mut json = json_takibini_baslat(&ayarlar, baslangic, &durum);
     let mut json_acik = !json.eslemeler.is_empty();
 
-    let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici, true);
+    let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici);
     if hesap.is_some() {
         println!(
             "Site veritabanı: {} (salt-okunur, {} sn'de bir)",
@@ -375,7 +373,7 @@ pub async fn calistir(
                     println!("Log takibi: {}", yeni.kaynaklar.log_yolu);
                 }
                 if yeni.kaynaklar.site_db != ayarlar.kaynaklar.site_db || yeni.hesap != ayarlar.hesap {
-                    hesap = SiteDbKaynagi::kur_ve_ogret(&yeni, isleyici, true);
+                    hesap = SiteDbKaynagi::kur_ve_ogret(&yeni, isleyici);
                 }
                 if yeni.kaynaklar.site_db_kontrol_sn != ayarlar.kaynaklar.site_db_kontrol_sn {
                     zamanlayici = tokio::time::interval(Duration::from_secs(yeni.kaynaklar.site_db_kontrol_sn));

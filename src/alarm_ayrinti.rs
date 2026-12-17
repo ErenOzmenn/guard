@@ -160,6 +160,10 @@ pub fn komut(olay_db: &Path, ham_yolu: Option<&Path>, id: i64, cikti: &mut dyn s
     );
     let satir = |o: &Value| -> String {
         let s = |anahtar: &str| o.get(anahtar).and_then(Value::as_str).unwrap_or("-").to_string();
+        // Ham depoda olmayan dayanak: panel gibi nedenini söyle, boş alanları basma.
+        if let Some(durum) = o.get("durum").and_then(Value::as_str) {
+            return kontrol_kacir(&format!("{}: {durum}", s("kimlik")));
+        }
         let ayrinti = o.get("ayrinti").map(|v| v.to_string()).unwrap_or_default();
         kontrol_kacir(&format!(
             "{} {} {} {} ip={} kullanıcı={} {}",

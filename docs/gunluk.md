@@ -1224,3 +1224,8 @@ Okunamayan ek kaynakları özette belirteceğim ve sağlam kaynakları işlemeyi
   denemesinde kullanılan alan 17.432.576 bayttı. Tüm kaynakların okunabildiği test geçti.
 - Son tampon yazımından sonra süre ve kota denetimi çalışıyor. Ek kaynak okuma hatalarında tarama sürüyor,
   özet eksikleri listeliyor ve çıkış kodu 3 oluyor. Erişim logu hatasında 1 öncelikli. Aynı 7 test geçti.
+
+- 8F.6 incelemesi (Claude): yeni testler eski kodda 7'de 6 düştü, temizlik ve çıkış kodu bilerek bozulunca yakalandı. Düzeltilen
+  küçük noktalar: `--acikla-alarm` silinen dayanak için boş alanlar yerine "ham depoda yok" diyor (önce düşen test:
+  `acikla_alarm_silinmis_dayanagi_soyler`); sabit tarihli test bugüne göre çalışıyor ve içeriğe bakıyor; `kur_ve_ogret`'in artık
+  hep `true` olan parametresi silindi; eski log taramasında dayanakların hemen silindiği README'ye yazıldı.

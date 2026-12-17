@@ -166,6 +166,8 @@ seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 veri
 
 **Tek seferlik tarama** sonunda son olaylar yazılır, ardından ham depoya süre ve kota sınırları uygulanır.
 Okunamayan kaynaklar özette adlarıyla listelenir. Guard diğer kaynakları taramayı sürdürür.
+Saklama süresinden (varsayılan 30 gün) eski bir log taranırsa alarmlar kalır, dayanak olayları tarama biter bitmez
+silinir; eski log incelemek için önce `ham_depo.saklama_gun` uzatılmalıdır.
 
 | Çıkış kodu | Anlamı |
 |---|---|

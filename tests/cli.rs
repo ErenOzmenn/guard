@@ -159,17 +159,58 @@ fn sigma_kontrol_reddedileni_nedeniyle_yazar_cikis_1() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// Aynı IP'den birer saniye arayla 6 başarısız giriş; ilki `once` kadar önce.
+fn basarisiz_girisler(once: chrono::TimeDelta) -> String {
+    (0..6)
+        .map(|sn| {
+            let z = (chrono::Utc::now() - once + chrono::TimeDelta::seconds(sn)).format("%d/%b/%Y:%H:%M:%S %z");
+            format!("203.0.113.61 - - [{z}] \"POST /giris HTTP/1.1\" 401 10 \"-\" \"x\"\n")
+        })
+        .collect()
+}
+
+/// `--acikla-alarm` çıktısının "Dayanak olaylar" bölümündeki satırlar.
+fn dayanak_satirlari(cikti: &str) -> Vec<&str> {
+    cikti
+        .lines()
+        .skip_while(|s| !s.starts_with("Dayanak olaylar"))
+        .skip(1)
+        .take_while(|s| s.starts_with("  "))
+        .collect()
+}
+
+/// Saklama süresinden eski log taranınca alarm kalır, dayanakları taramanın sonunda silinir (8F.6). Komut satırı
+/// bunu panel gibi açıkça söyler, boş alanlı satır basmaz.
+#[test]
+fn acikla_alarm_silinmis_dayanagi_soyler() {
+    let d = dizin("acikla-eski");
+    std::fs::write(d.join("access.log"), basarisiz_girisler(chrono::TimeDelta::days(42))).unwrap();
+    let c = calistir(&d, &["access.log", "--db", "olaylar.db", "--ayarlar", "yok.json"]);
+    assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
+    let c = calistir(
+        &d,
+        &["--acikla-alarm", "1", "--db", "olaylar.db", "--ayarlar", "yok.json"],
+    );
+    let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+    assert_eq!(c.status.code(), Some(0), "{cikti}");
+    let dayanak = dayanak_satirlari(&cikti);
+    assert_eq!(dayanak.len(), 5, "{cikti}");
+    assert!(
+        dayanak
+            .iter()
+            .all(|s| s.ends_with(": ham depoda yok (silinmiş ya da yazılamamış)") && !s.contains("ip=-")),
+        "{cikti}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// 8.7: tek seferlik tarama ham depoyu ve zengin alarmı yazar; `--acikla-alarm` dayanak olayları gösterir,
 /// veritabanını değiştirmez; olmayan alarmda çıkış 1.
 #[test]
 fn acikla_alarm_dayanak_olaylari_gosterir() {
     let d = dizin("acikla-alarm");
-    let mut log = String::new();
-    for sn in 0..6 {
-        log +=
-            &format!("203.0.113.61 - - [30/Nov/2026:10:00:0{sn} +0300] \"POST /giris HTTP/1.1\" 401 10 \"-\" \"x\"\n");
-    }
-    std::fs::write(d.join("access.log"), log).unwrap();
+    // Tarih bugüne göre: sabit tarih saklama süresini (30 gün) geçince dayanaklar taramanın sonunda silinir.
+    std::fs::write(d.join("access.log"), basarisiz_girisler(chrono::TimeDelta::minutes(5))).unwrap();
     let c = calistir(&d, &["access.log", "--db", "olaylar.db", "--ayarlar", "yok.json"]);
     assert_eq!(c.status.code(), Some(0), "{}", String::from_utf8_lossy(&c.stderr));
     assert!(d.join("olaylar-ham.db").is_file(), "ham depo oluşmadı");
@@ -183,6 +224,14 @@ fn acikla_alarm_dayanak_olaylari_gosterir() {
     assert!(cikti.contains("brute_force") && cikti.contains("T1110.001"), "{cikti}");
     assert!(
         cikti.contains("Dayanak olaylar (5 gösteriliyor, toplam 5; ham depo acik)"),
+        "{cikti}"
+    );
+    let dayanak = dayanak_satirlari(&cikti);
+    assert_eq!(dayanak.len(), 5, "{cikti}");
+    assert!(
+        dayanak
+            .iter()
+            .all(|s| s.contains("http_istek basarisiz") && s.contains("ip=203.0.113.61") && s.contains("/giris")),
         "{cikti}"
     );
     assert_eq!(std::fs::read(d.join("olaylar.db")).unwrap(), once);
