@@ -43,6 +43,8 @@ pub struct CapaDurumu {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct DenetimSonucu {
     pub zincir: ZincirDurumu,
+    /// Analist eylemlerinin zinciri (8.15).
+    pub eylem: ZincirDurumu,
     pub capa: CapaDurumu,
     pub zaman: String,
     pub sure_ms: u128,
@@ -51,7 +53,7 @@ pub struct DenetimSonucu {
 impl DenetimSonucu {
     /// CLI çıkış kodu: zincir ya da çapa bozuk/hatalıysa 1. Çapa yoksa 0 (ama açıkça "yok" denir).
     pub fn cikis_kodu(&self) -> i32 {
-        let zincir_iyi = self.zincir.durum == "saglam";
+        let zincir_iyi = self.zincir.durum == "saglam" && self.eylem.durum == "saglam";
         let capa_iyi = matches!(self.capa.durum, "saglam" | "yok");
         if zincir_iyi && capa_iyi {
             0
@@ -65,8 +67,9 @@ impl DenetimSonucu {
 pub fn denetle(db: &Path, capa_dosyasi: &Path) -> DenetimSonucu {
     let baslama = Instant::now();
     let dosya = capa_dosyasi.display().to_string();
-    let (zincir, capa) = match OlayDeposu::salt_okunur_ac(db) {
+    let (zincir, eylem, capa) = match OlayDeposu::salt_okunur_ac(db) {
         Err(h) => (
+            zincir_hatasi(h.clone()),
             zincir_hatasi(h),
             CapaDurumu {
                 durum: "hata",
@@ -75,10 +78,15 @@ pub fn denetle(db: &Path, capa_dosyasi: &Path) -> DenetimSonucu {
                 dosya,
             },
         ),
-        Ok(depo) => (zincir_durumu(&depo), capa_durumu(&depo, capa_dosyasi, dosya)),
+        Ok(depo) => (
+            zincir_durumu(depo.zinciri_dogrula()),
+            zincir_durumu(depo.eylem_zincirini_dogrula()),
+            capa_durumu(&depo, capa_dosyasi, dosya),
+        ),
     };
     DenetimSonucu {
         zincir,
+        eylem,
         capa,
         zaman: Local::now().to_rfc3339(),
         sure_ms: baslama.elapsed().as_millis(),
@@ -95,8 +103,8 @@ fn zincir_hatasi(neden: String) -> ZincirDurumu {
     }
 }
 
-fn zincir_durumu(depo: &OlayDeposu) -> ZincirDurumu {
-    match depo.zinciri_dogrula() {
+fn zincir_durumu(rapor: rusqlite::Result<crate::storage::ZincirRaporu>) -> ZincirDurumu {
+    match rapor {
         Ok(r) => ZincirDurumu {
             durum: if r.saglam { "saglam" } else { "bozuk" },
             kayit_sayisi: r.kayit_sayisi,
@@ -156,6 +164,17 @@ pub fn dogrula_komutu(db: &Path, capa_dosyasi: &Path, cikti: &mut dyn Write) -> 
         _ => writeln!(cikti, "Hata: {}", z.neden.clone().unwrap_or_default()),
     };
     if z.durum != "hata" {
+        let e = &s.eylem;
+        let _ = match e.durum {
+            "saglam" => writeln!(cikti, "Eylem zinciri SAĞLAM: {} kayıt", e.kayit_sayisi),
+            "bozuk" => writeln!(
+                cikti,
+                "Eylem zinciri BOZUK: kayıt #{} -> {}",
+                e.ilk_bozuk_id.unwrap_or(0),
+                e.neden.clone().unwrap_or_default()
+            ),
+            _ => writeln!(cikti, "Hata: eylem zinciri: {}", e.neden.clone().unwrap_or_default()),
+        };
         let c = &s.capa;
         let _ = match c.durum {
             "saglam" => writeln!(cikti, "Çapalar SAĞLAM: {} çapa ({})", c.capa_sayisi, c.dosya),
@@ -417,6 +436,7 @@ mod testler {
                 kayit_sayisi: 3,
                 son_id: 3,
                 son_hash: "f".repeat(64),
+                eylem: None,
             },
         )
         .unwrap();

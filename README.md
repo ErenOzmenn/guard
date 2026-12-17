@@ -128,7 +128,7 @@ portfoy-guard --tls-denetle ornek.com:443                   # yalnızca kendi su
 portfoy-guard --sigma-kontrol kurallar/sigma                # Sigma kuralları: yüklenen / reddedilen (nedeniyle)
 
 # Denetim kaydı
-portfoy-guard --dogrula        # hash zinciri + çapalar (bozuksa çıkış kodu 1)
+portfoy-guard --dogrula        # alarm ve eylem zincirleri + çapalar (bozuksa çıkış kodu 1)
 portfoy-guard --capa-yaz       # zincirin şu anki halini çapa dosyasına ekle
 portfoy-guard --korelasyon     # son alarmlardan saldırı zincirleri (salt-okunur)
 
@@ -146,6 +146,10 @@ dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id �
 **Eski tek şifreli kurulumdan geçiş:** bir şey yapmak gerekmez. İlk açılışta `panel-sifre.hash` aynı şifreyle `yonetici`
 kullanıcısına taşınır; girişte kullanıcı adı olarak `yonetici` yazılır. Eski dosya silinmez, artık okunmaz (kullanıcı
 dosyası silinirse yeniden kullanılır; geçişten sonra elle silinebilir). `--panel-sifresi-sifirla` kaldırıldı.
+
+**Eylem kaydı:** giriş, çıkış, ayar, kullanıcı ve alarm durumu işlemleri ile reddedilen istekler, kullanıcı adıyla `olaylar.db`'de
+ayrı bir hash zincirine yazılır. Yönetici Ayarlar ekranında görür; `--dogrula` ve çapa bu zinciri de denetler. Ayar ya da
+kullanıcı değişikliği, kaydı yazılamazsa yapılmaz.
 
 Her çağrı tek bir komut çalıştırır: iki komut birlikte (`--dogrula --panel`) ya da komutun kullanmadığı bir
 seçenek (`--acikla ... --db x.db`) açıklayıcı hata ve çıkış kodu 2 verir. `--dogrula`, `--capa-yaz` ve
@@ -271,9 +275,10 @@ src/
   satir.rs, takip.rs          okurken sınırlı satır okuma, canlı log takibi (dosya kimliğiyle değişim tespiti)
   storage.rs, capa.rs         hash zincirli denetim kaydı, kalıcı kanıt, çapa
   denetim.rs                  salt-okunur zincir/çapa doğrulaması (CLI ve panel ortak)
+  eylem.rs                    analist eylemlerinin hash zincirli kaydı
   korelasyon.rs               alarmlardan saldırı zincirleri (keşif → ... → etki)
   sigma.rs                    Sigma kural alt kümesi (YAML okuma, joker, koşul ayrıştırıcı)
-  panel.rs, giris.rs          yerel panel ve girişi
+  panel.rs, giris.rs          yerel panel, kullanıcılar ve roller
   telegram.rs, tls.rs         Telegram kanalı, TLS denetçisi
   olcum.rs, tekrar.rs, acikla.rs   benchmark/değerlendirme, replay, explain
   bin/loggen.rs, bin/saldiri_sim.rs   etiketli log üreteci, yerel saldırı simülatörü

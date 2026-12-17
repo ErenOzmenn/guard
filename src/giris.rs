@@ -171,12 +171,18 @@ impl GirisYoneticisi {
     }
 
     /// Kullanıcı listesini değiştirir: dosyanın güncel hali okunur, `islem` uygulanır, en az bir yönetici
-    /// kaldığı denetlenir, dosya yazılır, etkilenen oturumlar kapatılır.
-    fn degistir(&self, islem: impl FnOnce(&mut Vec<Kullanici>) -> Result<(), String>) -> Result<(), String> {
+    /// kaldığı denetlenir, eylem denetim kaydına yazılır (`denetle`, 8.15), dosya yazılır, etkilenen oturumlar
+    /// kapatılır. Denetim kaydı yazılamazsa değişiklik YAPILMAZ.
+    fn degistir(
+        &self,
+        islem: impl FnOnce(&mut Vec<Kullanici>) -> Result<(), String>,
+        denetle: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut k = self.kilitle()?;
         let mut yeni = oku(&self.yol).map_err(|h| format!("{}: {h}", self.yol.display()))?;
         islem(&mut yeni)?;
         yonetici_kalmali(&yeni)?;
+        denetle()?;
         yaz(&self.yol, &yeni).map_err(|h| format!("{}: {h}", self.yol.display()))?;
         self.oturumlari_ayikla(&yeni);
         *k = yeni;
@@ -305,7 +311,14 @@ impl GirisYoneticisi {
     }
 
     /// Kullanıcının kendi şifresini değiştirmesi; bu oturum dışındaki oturumlarını kapatır.
-    pub async fn sifre_degistir(&self, ad: &str, eski: String, yeni: String, bu_oturum: &str) -> Result<(), String> {
+    pub async fn sifre_degistir(
+        &self,
+        ad: &str,
+        eski: String,
+        yeni: String,
+        bu_oturum: &str,
+        denetle: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         if yeni.chars().count() < EN_KISA_SIFRE {
             return Err(format!("Yeni şifre en az {EN_KISA_SIFRE} karakter olmalı."));
         }
@@ -323,20 +336,32 @@ impl GirisYoneticisi {
         let yeni_hash = tokio::task::spawn_blocking(move || sifre_hashle(&yeni))
             .await
             .map_err(|e| e.to_string())??;
-        self.degistir(|l| {
+        let degisiklik = |l: &mut Vec<Kullanici>| {
             let k = bul(l, ad)?;
             // Araya giren bir sıfırlama bu değişiklikle ezilmesin.
             if k.hash != eski_hash {
                 return Err(String::from("Şifre bu sırada değiştirilmiş; yeniden giriş yapın."));
             }
             k.hash = yeni_hash.clone();
+            Ok(())
+        };
+        // Bu oturum yeni hash'e bağlanır; yoksa değişiklik onu da kapatırdı. Dosya yazılamazsa bu oturum da
+        // kapanır (yeniden giriş gerekir), şifre eskisi kalır.
+        self.degistir(degisiklik, || {
+            denetle()?;
             if let Ok(mut o) = self.oturumlar.lock() {
                 if let Some(ot) = o.get_mut(bu_oturum).filter(|ot| ot.kimlik.ad == ad) {
-                    ot.hash = yeni_hash;
+                    ot.hash = yeni_hash.clone();
                 }
             }
             Ok(())
         })
+    }
+
+    /// Kayıtlı kullanıcı adının yazılı hali; kayıtlı değilse None (denetim kaydına ham girdi yazılmasın).
+    pub fn kayitli_ad(&self, ad: &str) -> Option<String> {
+        let ad = ad_duzelt(ad);
+        self.kilitle().ok()?.iter().any(|k| k.ad == ad).then_some(ad)
     }
 
     /// Kullanıcılar (hash'siz).
@@ -354,40 +379,58 @@ impl GirisYoneticisi {
     }
 
     /// Yeni kullanıcı; üretilen şifre bir kez döner.
-    pub async fn kullanici_ekle(&self, ad: &str, rol: Rol) -> Result<String, String> {
+    pub async fn kullanici_ekle(
+        &self,
+        ad: &str,
+        rol: Rol,
+        denetle: impl FnOnce() -> Result<(), String>,
+    ) -> Result<String, String> {
         let (sifre, hash) = sifre_ve_hash().await?;
-        self.degistir(|l| listeye_ekle(l, ad, rol, hash))?;
+        self.degistir(|l| listeye_ekle(l, ad, rol, hash), denetle)?;
         Ok(sifre)
     }
 
     /// Yeni rastgele şifre verir; kullanıcının bütün oturumları kapanır.
-    pub async fn sifre_sifirla(&self, ad: &str) -> Result<String, String> {
+    pub async fn sifre_sifirla(
+        &self,
+        ad: &str,
+        denetle: impl FnOnce() -> Result<(), String>,
+    ) -> Result<String, String> {
         let (sifre, hash) = sifre_ve_hash().await?;
-        self.degistir(|l| {
+        let islem = |l: &mut Vec<Kullanici>| {
             bul(l, ad)?.hash = hash;
             Ok(())
-        })?;
+        };
+        self.degistir(islem, denetle)?;
         Ok(sifre)
     }
 
-    pub fn rol_degistir(&self, ad: &str, rol: Rol) -> Result<(), String> {
-        self.degistir(|l| {
+    pub fn rol_degistir(&self, ad: &str, rol: Rol, denetle: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let islem = |l: &mut Vec<Kullanici>| {
             bul(l, ad)?.rol = rol;
             Ok(())
-        })
+        };
+        self.degistir(islem, denetle)
     }
 
-    pub fn kullanici_sil(&self, ad: &str) -> Result<(), String> {
-        self.degistir(|l| {
+    pub fn kullanici_sil(&self, ad: &str, denetle: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let islem = |l: &mut Vec<Kullanici>| {
             bul(l, ad)?;
             l.retain(|k| k.ad != ad);
             Ok(())
-        })
+        };
+        self.degistir(islem, denetle)
     }
 }
 
 /// `--kullanici-ekle`: yerelden kullanıcı oluşturur (ilk yönetici dahil). Üretilen şifreyi döner.
-pub fn yerelden_ekle(yol: &Path, eski_hash: &Path, ad: &str, rol: Rol) -> Result<String, String> {
+pub fn yerelden_ekle(
+    yol: &Path,
+    eski_hash: &Path,
+    ad: &str,
+    rol: Rol,
+    denetle: impl FnOnce() -> Result<(), String>,
+) -> Result<String, String> {
     let mut l = match oku_ya_da_tasi(yol, eski_hash) {
         Ok((l, _)) => l,
         Err(h) if h.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -396,18 +439,25 @@ pub fn yerelden_ekle(yol: &Path, eski_hash: &Path, ad: &str, rol: Rol) -> Result
     let sifre = rastgele_sifre();
     listeye_ekle(&mut l, ad, rol, sifre_hashle(&sifre)?)?;
     yonetici_kalmali(&l)?;
+    denetle()?;
     yaz(yol, &l).map_err(|h| h.to_string())?;
     Ok(sifre)
 }
 
 /// `--kullanici-sifirla`: kullanıcıya yerelden yeni şifre verir.
-pub fn yerelden_sifirla(yol: &Path, eski_hash: &Path, ad: &str) -> Result<String, String> {
+pub fn yerelden_sifirla(
+    yol: &Path,
+    eski_hash: &Path,
+    ad: &str,
+    denetle: impl FnOnce() -> Result<(), String>,
+) -> Result<String, String> {
     let (mut l, _) = oku_ya_da_tasi(yol, eski_hash).map_err(|h| match h.kind() {
         io::ErrorKind::NotFound => String::from("henüz kullanıcı yok (--kullanici-ekle AD --rol yonetici)"),
         _ => h.to_string(),
     })?;
     let sifre = rastgele_sifre();
     bul(&mut l, &ad_duzelt(ad))?.hash = sifre_hashle(&sifre)?;
+    denetle()?;
     yaz(yol, &l).map_err(|h| h.to_string())?;
     Ok(sifre)
 }
@@ -573,6 +623,10 @@ pub fn cerez_sil() -> String {
 mod testler {
     use super::*;
 
+    fn iz() -> Result<(), String> {
+        Ok(())
+    }
+
     struct Ortam {
         dizin: PathBuf,
         yol: PathBuf,
@@ -593,7 +647,7 @@ mod testler {
 
         /// Yöneticisi `ayse` olan kurulum: (giriş, ayse'nin şifresi).
         fn kur(&self) -> (GirisYoneticisi, String) {
-            let sifre = yerelden_ekle(&self.yol, &self.eski, "ayse", Rol::Yonetici).unwrap();
+            let sifre = yerelden_ekle(&self.yol, &self.eski, "ayse", Rol::Yonetici, iz).unwrap();
             (GirisYoneticisi::yukle(&self.yol, &self.eski).unwrap().0, sifre)
         }
     }
@@ -625,7 +679,7 @@ mod testler {
             GirisYoneticisi::yukle(&o.yol, &o.eski).err().map(|h| h.kind()),
             Some(io::ErrorKind::NotFound)
         );
-        assert!(yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist).is_err());
+        assert!(yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist, iz).is_err());
         assert!(!o.yol.exists());
         let (g, sifre) = o.kur();
         let icerik = fs::read_to_string(&o.yol).unwrap();
@@ -656,7 +710,7 @@ mod testler {
 
         // Taşımadan önce CLI ile kullanıcı eklenirse eski şifre kaybolmaz.
         fs::remove_file(&o.yol).unwrap();
-        yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist).unwrap();
+        yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist, iz).unwrap();
         let (g, _) = GirisYoneticisi::yukle(&o.yol, &o.eski).unwrap();
         assert_eq!(g.listele().len(), 2);
     }
@@ -683,7 +737,7 @@ mod testler {
     async fn bes_yanlis_denemeden_sonra_yalniz_o_ad_kilitlenir() {
         let o = Ortam::yeni("kilit");
         let (g, sifre) = o.kur();
-        let ali = g.kullanici_ekle("ali", Rol::Analist).await.unwrap();
+        let ali = g.kullanici_ekle("ali", Rol::Analist, iz).await.unwrap();
         for _ in 0..KILIT_DENEME {
             assert_eq!(gir(&g, "ayse", "yanlis").await, Err(GirisHatasi::Hatali));
         }
@@ -740,13 +794,13 @@ mod testler {
         let a = gir(&g, "ayse", &sifre).await.unwrap();
         for _ in 0..KILIT_DENEME {
             assert!(g
-                .sifre_degistir("ayse", "yanlis".into(), "yeni-uzun-sifre".into(), &a)
+                .sifre_degistir("ayse", "yanlis".into(), "yeni-uzun-sifre".into(), &a, iz)
                 .await
                 .is_err());
         }
         // Doğru mevcut şifre bile kilit süresince kabul edilmez; şifre değişmemiş olmalı.
         assert!(g
-            .sifre_degistir("ayse", sifre.clone(), "yeni-uzun-sifre".into(), &a)
+            .sifre_degistir("ayse", sifre.clone(), "yeni-uzun-sifre".into(), &a, iz)
             .await
             .is_err());
         assert!(matches!(
@@ -759,16 +813,16 @@ mod testler {
     async fn sifre_degisince_yalniz_o_kullanicinin_diger_oturumlari_kapanir() {
         let o = Ortam::yeni("degistir");
         let (g, sifre) = o.kur();
-        let ali = g.kullanici_ekle("ali", Rol::Analist).await.unwrap();
+        let ali = g.kullanici_ekle("ali", Rol::Analist, iz).await.unwrap();
         let a = gir(&g, "ayse", &sifre).await.unwrap();
         let b = gir(&g, "ayse", &sifre).await.unwrap();
         let c = gir(&g, "ali", &ali).await.unwrap();
 
         assert!(g
-            .sifre_degistir("ayse", sifre.clone(), "kisa".into(), &a)
+            .sifre_degistir("ayse", sifre.clone(), "kisa".into(), &a, iz)
             .await
             .is_err());
-        g.sifre_degistir("ayse", sifre.clone(), "yeni-uzun-sifre".into(), &a)
+        g.sifre_degistir("ayse", sifre.clone(), "yeni-uzun-sifre".into(), &a, iz)
             .await
             .unwrap();
 
@@ -784,23 +838,23 @@ mod testler {
         let o = Ortam::yeni("yonetim");
         let (g, sifre) = o.kur();
         let y = gir(&g, "ayse", &sifre).await.unwrap();
-        let s = g.kullanici_ekle("ali", Rol::Yonetici).await.unwrap();
+        let s = g.kullanici_ekle("ali", Rol::Yonetici, iz).await.unwrap();
         assert!(
-            g.kullanici_ekle("Ali", Rol::Analist).await.is_err(),
+            g.kullanici_ekle("Ali", Rol::Analist, iz).await.is_err(),
             "aynı ad ikinci kez"
         );
 
         let a = gir(&g, "ali", &s).await.unwrap();
-        g.rol_degistir("ali", Rol::Analist).unwrap();
+        g.rol_degistir("ali", Rol::Analist, iz).unwrap();
         assert!(g.oturum_kimligi(&a).is_none(), "rolü düşen oturum açık kaldı");
 
         let a = gir(&g, "ali", &s).await.unwrap();
-        let s2 = g.sifre_sifirla("ali").await.unwrap();
+        let s2 = g.sifre_sifirla("ali", iz).await.unwrap();
         assert!(g.oturum_kimligi(&a).is_none(), "şifresi sıfırlanan oturum açık kaldı");
         assert_eq!(gir(&g, "ali", &s).await, Err(GirisHatasi::Hatali));
 
         let a = gir(&g, "ali", &s2).await.unwrap();
-        g.kullanici_sil("ali").unwrap();
+        g.kullanici_sil("ali", iz).unwrap();
         assert!(
             g.oturum_kimligi(&a).is_none(),
             "silinen kullanıcının oturumu açık kaldı"
@@ -808,8 +862,8 @@ mod testler {
         assert!(g.oturum_kimligi(&y).is_some());
 
         // Son yönetici silinemez, rolü düşürülemez.
-        assert!(g.kullanici_sil("ayse").is_err());
-        assert!(g.rol_degistir("ayse", Rol::Analist).is_err());
+        assert!(g.kullanici_sil("ayse", iz).is_err());
+        assert!(g.rol_degistir("ayse", Rol::Analist, iz).is_err());
         assert!(g.oturum_kimligi(&y).is_some());
     }
 
@@ -819,11 +873,11 @@ mod testler {
         let o = Ortam::yeni("cli");
         let (g, sifre) = o.kur();
         let y = gir(&g, "ayse", &sifre).await.unwrap();
-        let ali = yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist).unwrap();
-        g.kullanici_ekle("veli", Rol::Analist).await.unwrap();
+        let ali = yerelden_ekle(&o.yol, &o.eski, "ali", Rol::Analist, iz).unwrap();
+        g.kullanici_ekle("veli", Rol::Analist, iz).await.unwrap();
         assert!(gir(&g, "ali", &ali).await.is_ok());
         assert_eq!(g.listele().len(), 3);
-        yerelden_sifirla(&o.yol, &o.eski, "ayse").unwrap();
+        yerelden_sifirla(&o.yol, &o.eski, "ayse", iz).unwrap();
         g.tazele().unwrap();
         assert!(g.oturum_kimligi(&y).is_none(), "CLI'de sıfırlanan oturum açık kaldı");
     }

@@ -1,15 +1,15 @@
 # Devir notu: portfoy-guard, Faz 8 (SOC Pilot 1)
 
-Tarih: 2026-11-30. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin diye yazıldı.
+Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin diye yazıldı.
 
 ## 1. Durum
 
 - **Depo:** `C:\Users\mehme\RUST proje\portfoy-guard`, dal `main`.
 - **Push:**
-  - Uzak depoda son commit `f724d74` (Faz 5.4 Sigma).
-  - Sonrasında **21 yerel commit var, push edilmedi.** Push yalnızca kullanıcı isteyince yapılır.
-- **Son commit:** 8.13 "feat: kaynak sagligi" ve ardından belge commit'i.
-- **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti; 8B raporu verildi, kullanıcı kararı bekleniyor (8C öncesi).**
+  - Uzak depoda son commit `38d0435` (8.13). Sonrası yerel; push yalnızca kullanıcı isteyince yapılır.
+- **Son commit:** 8.15 "feat: analist eylemleri denetim kaydinda".
+- **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti.**
+- **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.** Sıradaki: 8D (8.16-8.19), 8E; sonra Faz 9 (SDK) öncesi DUR, kullanıcıyla planlama.
 - **Yarım iş yok.**
 
 ## 2. Okunacak belgeler (sırayla)
@@ -25,7 +25,7 @@ Tarih: 2026-11-30. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 4. `docs/olay-sozlugu.md`: kategori, eylem ve sonuç değerleri.
 5. `docs/gunluk.md` son bölümleri ve `docs/olcumler.md` "Faz 8.2" ve "Faz 8.4" bölümleri.
 
-## 3. Sıradaki işler: 8B (sırayla; ayrıntı GOREVLER_FAZ8.md'de)
+## 3. 8B işleri (TAMAMLANDI, tarihçe; ayrıntı GOREVLER_FAZ8.md'de)
 
 **8.8 JSON-lines kaynağı ve eşleme dosyası (başlatılmış):**
 - Ayarlarda kaynak listesi, eşleme dosyası doğrulaması (alan ve değer eşleme, izinli alanlar), canlı takip.

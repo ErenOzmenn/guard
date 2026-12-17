@@ -117,9 +117,9 @@ impl Komut {
             Komut::TekSeferlik | Komut::Servis { .. } => (true, true, true),
             Komut::Dogrula | Komut::CapaYaz | Komut::Korelasyon | Komut::AciklaAlarm(_) => (false, true, false),
             Komut::HesapAcikla(_) => (false, false, true),
-            Komut::KullaniciEkle { .. }
-            | Komut::KullaniciSifirla(_)
-            | Komut::Benchmark(_)
+            // Kullanıcı işlemleri denetim kaydına yazılır (8.15).
+            Komut::KullaniciEkle { .. } | Komut::KullaniciSifirla(_) => (false, true, false),
+            Komut::Benchmark(_)
             | Komut::Degerlendir(..)
             | Komut::DegerlendirJson(..)
             | Komut::TekrarOynat { .. }

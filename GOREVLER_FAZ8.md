@@ -56,7 +56,7 @@
 
 - [x] **8A Veri modeli ve kanıt:** 8.1 tasarım ve olay sözlüğü, 8.2 ortak olay kaydı, 8.3 sır ayıklama, 8.4 ham olay deposu, 8.5 zengin alarm ve dayanak olaylar, 8.6 denetim zinciri sürümü, 8.7 alarm ayrıntısı (ilk teslim)
 - [x] **8B Uygulama entegrasyonu ve tespit:** 8.8 JSON kaynağı ve eşleme, 8.9 demo sitenin güvenlik logu, 8.10 ikinci bağımsız uygulama, 8.11 hesap tabanlı tespit, 8.12 yeniden başlatma tutarlılığı, 8.13 kaynak sağlığı
-- [ ] **8C Ekip:** 8.14 kullanıcılar ve roller, 8.15 analist eylemlerinin denetimi
+- [x] **8C Ekip:** 8.14 kullanıcılar ve roller, 8.15 analist eylemlerinin denetimi
 - [ ] **8D Panel:** 8.16 modüler JS ve iskelet, 8.17 alarm kuyruğu, 8.18 vaka, 8.19 kaynak sağlığı ekranı
 - [ ] **8E Pilot:** 8.20 ölçüm, 8.21 uçtan uca kabul testi, 8.22 elle demo ve belgeler
 

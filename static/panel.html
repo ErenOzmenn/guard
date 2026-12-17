@@ -49,6 +49,7 @@
             <dt>Telegram</dt><dd><span id="kay-tg-durum" class="durum"></span></dd>
             <dt>Beyaz liste</dt><dd><span id="beyaz-durum" class="durum kapali"></span><code id="beyaz-ayrinti"></code></dd>
             <dt>Denetim zinciri</dt><dd><span id="denetim-durum" class="durum"></span><code id="denetim-ayrinti"></code></dd>
+            <dt>Eylem zinciri</dt><dd><span id="eylem-durum" class="durum"></span><code id="eylem-ayrinti"></code></dd>
             <dt>Denetim çapası</dt><dd><span id="capa-durum" class="durum"></span><code id="capa-ayrinti"></code></dd>
             <dt>Son doğrulama</dt><dd><span id="denetim-zaman" class="durum kapali"></span></dd>
           </dl>
@@ -163,6 +164,18 @@
           <button type="submit">Ekle</button>
         </form>
         <div id="kullanici-mesaj" class="mesaj" role="status"></div>
+      </div>
+
+      <div class="ayar-grubu yalniz-yonetici">
+        <h3>Eylem kaydı</h3>
+        <p class="grup-aciklama">Kim, ne zaman, ne yaptı: giriş, ayar, kullanıcı ve alarm işlemleri (son 200). Hash zinciriyle korunur; doğrulaması Genel ekranında.</p>
+        <button id="eylem-yenile" class="kucuk" type="button">Yenile</button>
+        <div class="tablo-kap eylem-kap">
+          <table class="tablo">
+            <thead><tr><th>Zaman</th><th>Kullanıcı</th><th>Eylem</th><th>Nesne</th><th>Sonuç</th><th>Ayrıntı</th></tr></thead>
+            <tbody id="eylem-satirlari"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>

@@ -19,7 +19,7 @@ use crate::alert::AlarmKanali;
 use crate::detectors::Alarm;
 use crate::korelasyon::ZincirGirdisi;
 use chrono::DateTime;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io;
@@ -41,7 +41,7 @@ fn kayit_hash(onceki: &str, tur: &str, ip: &str, zaman: &str, aciklama: &str) ->
     onaltilik_ozet(&veri)
 }
 
-fn onaltilik_ozet(veri: &str) -> String {
+pub(crate) fn onaltilik_ozet(veri: &str) -> String {
     Sha256::digest(veri.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -115,7 +115,7 @@ pub struct ZincirRaporu {
 }
 
 pub struct OlayDeposu {
-    baglanti: Connection,
+    pub(crate) baglanti: Connection,
 }
 
 /// Veritabanından okunan alarm (panelde listelenir).
@@ -283,6 +283,8 @@ impl OlayDeposu {
                  metin    TEXT NOT NULL
              );",
         )?;
+        // Analist eylemleri (8.15): ayrı tablo, ayrı hash zinciri.
+        crate::eylem::tablolari_kur(&baglanti)?;
         let depo = OlayDeposu { baglanti };
 
         // Tetikleyiciler: silme ve içerik değiştirme veritabanı seviyesinde reddedilir.
@@ -441,8 +443,9 @@ impl OlayDeposu {
     /// Böylece saldırganın kontrol ettiği metin (aciklama) SQL komutu olarak çalışamaz.
     pub fn kaydet(&self, alarm: &Alarm) -> rusqlite::Result<()> {
         // İşlem (transaction): "son hash'i oku + yeni kaydı ekle" bölünmeden yapılsın;
-        // aynı anda iki yazıcı olsa bile ikisi aynı önceki hash'e bağlanamaz.
-        let islem = self.baglanti.unchecked_transaction()?;
+        // aynı anda iki yazıcı olsa bile ikisi aynı önceki hash'e bağlanamaz. IMMEDIATE: yazma kilidi baştan
+        // alınır; önce okuyup sonra yazmaya geçen işlem, panel o an eylem yazıyorsa beklemeden hata alırdı (8.15).
+        let islem = Transaction::new_unchecked(&self.baglanti, TransactionBehavior::Immediate)?;
         let onceki: String = islem
             .query_row(
                 "SELECT hash FROM alarmlar WHERE hash IS NOT NULL ORDER BY id DESC LIMIT 1",

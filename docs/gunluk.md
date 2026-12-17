@@ -1063,3 +1063,24 @@ Tek panel şifresinden kullanıcı adı + şifreye geçildi. Kararlar:
 
 Testler uygulamayla aynı adımda yazıldı. Mutasyon: yetki denetimi kapatılınca `analist_403_yonetici_200`, oturum kapatma
 devre dışı kalınca 5 test kırmızı. Panel geçici klasörde iki rolle elle denendi.
+
+### 2026-12-17 — 8.15 Analist eylemlerinin denetimi
+`src/eylem.rs`. Kararlar:
+- **Ayrı zincir:** `olaylar.db`'de `eylemler` tablosu. Alarm zincirine karıştırılmadı: alarm kaydının biçimi ve
+  doğrulaması değişmiyor, alarm listesi ve sayıları etkilenmiyor. Hash girdisinin başındaki etiket iki zincirin
+  kayıtlarının birbirinin yerine geçmesini önler.
+- **Not:** serbest metin zincire özetiyle girer, kendisi `eylem_notlari`'nda; doğrulama metni özetle karşılaştırır.
+  Henüz kullanan yok, 8.18 (vaka) kullanacak.
+- **Sıra:** ayar ve kullanıcı değişikliğinde önce kayıt, sonra değişiklik. Kayıt yazılamazsa değişiklik yapılmaz;
+  değişiklik sonradan başarısız olursa ikinci bir "basarisiz" kaydı düşer. Giriş, çıkış ve alarm durumunda kayıt hatası
+  işlemi durdurmaz (yönetici sorunu panelden görebilsin), konsola uyarı yazılır.
+- **Kayda girmeyenler:** şifre, oturum anahtarı, Telegram sohbet kimliği; kayıtlı olmayan giriş adı (şifre yanlışlıkla ad
+  alanına yazılmış olabilir, `(bilinmeyen)` yazılır); kilitliyken gelen denemeler (kayıt taşırılmasın).
+- **CLI işlemleri** `yerel:cli` adıyla kayıtta. Bu yüzden `--kullanici-*` artık olay veritabanını açar ve `--db` alır.
+- **Çapa** iki zinciri de kapsar; eski çapa satırları okunmaya devam eder.
+- **Yan bulgu:** iki ayrı yazıcı aynı anda "oku, sonra yaz" işlemine girince SQLite beklemeden hata veriyor. Panel artık
+  eylem yazdığı için alarm kaydı düşebilirdi; iki yazıcı da `BEGIN IMMEDIATE` kullanıyor (eşzamanlılık testi var).
+
+Mutasyon: ret kaydı, hash denetimi, not özeti denetimi, ham giriş adı, yutulan kayıt hatası, IMMEDIATE'in kaldırılması;
+altısı da testlerde kırmızı. Testler uygulamayla aynı adımda yazıldı. Geçici klasörde canlı denendi (analist 403,
+yönetici 200, `--dogrula` 0).

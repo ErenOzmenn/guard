@@ -13,6 +13,7 @@ mod capa;
 mod config;
 mod denetim;
 mod detectors;
+mod eylem;
 mod giris;
 mod ham_depo;
 mod isleyici;
@@ -76,7 +77,7 @@ async fn main() {
         }
     };
 
-    // Şifre sıfırlama ayar dosyasına ya da veritabanına ihtiyaç duymaz: önce, hiçbir şey açmadan.
+    // Kullanıcı komutları ayar dosyasına ihtiyaç duymaz: bozuk ayar dosyası girişi kurtarmayı engellemesin.
     if let Some(kod) = kullanici_komutu(&arg) {
         process::exit(kod);
     }
@@ -121,12 +122,35 @@ async fn main() {
     process::exit(kod);
 }
 
-/// `--kullanici-ekle` ve `--kullanici-sifirla`: ayar dosyasını ve olay veritabanını açmaz. Başka komutta None.
+/// `--kullanici-ekle` ve `--kullanici-sifirla`: ayar dosyasını açmaz; eylemi denetim kaydına (olay veritabanı)
+/// yazar, yazamazsa kullanıcıyı değiştirmez. Başka komutta None.
 fn kullanici_komutu(arg: &Argumanlar) -> Option<i32> {
     let (yol, eski) = (arg.kullanici_yolu(), arg.eski_sifre_yolu());
+    let kaydet = |ad: &str, eylem: &str, ayrinti: &str| {
+        OlayDeposu::ac(&arg.db_yolu)
+            .and_then(|d| {
+                d.eylem_kaydet(&eylem::Eylem {
+                    kullanici: eylem::YEREL,
+                    rol: "-",
+                    eylem,
+                    nesne: &ad.trim().to_ascii_lowercase(),
+                    sonuc: eylem::BASARILI,
+                    ayrinti,
+                    not_metni: None,
+                })
+            })
+            .map(|_| ())
+            .map_err(|h| format!("denetim kaydı yazılamadı ({}): {h}", arg.db_yolu.display()))
+    };
     let (ad, sonuc) = match &arg.komut {
-        Komut::KullaniciEkle { ad, rol } => (ad, giris::yerelden_ekle(&yol, &eski, ad, *rol)),
-        Komut::KullaniciSifirla(ad) => (ad, giris::yerelden_sifirla(&yol, &eski, ad)),
+        Komut::KullaniciEkle { ad, rol } => {
+            let iz = || kaydet(ad, "kullanici_ekle", &format!("rol: {}", rol.ad()));
+            (ad, giris::yerelden_ekle(&yol, &eski, ad, *rol, iz))
+        }
+        Komut::KullaniciSifirla(ad) => {
+            let iz = || kaydet(ad, "kullanici_sifre_sifirla", "");
+            (ad, giris::yerelden_sifirla(&yol, &eski, ad, iz))
+        }
         _ => return None,
     };
     Some(match sonuc {

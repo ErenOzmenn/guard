@@ -757,6 +757,12 @@ async function denetimiYenile() {
     } else {
       durumYaz(zDurum, zAyrinti, "doğrulanamadı", "kotu", z.neden);
     }
+    const e = s.eylem;
+    const eylemMetni = {
+      saglam: [`sağlam (${e.kayit_sayisi} kayıt)`, e.kayit_sayisi ? "iyi" : "kapali"],
+      bozuk: [`BOZUK: kayıt #${e.ilk_bozuk_id}`, "kotu"],
+    }[e.durum] || ["doğrulanamadı", "kotu"];
+    durumYaz($("#eylem-durum"), $("#eylem-ayrinti"), eylemMetni[0], eylemMetni[1], e.neden);
     const c = s.capa;
     const capaMetni = {
       saglam: [`sağlam (${c.capa_sayisi} çapa)`, "iyi"],
@@ -831,7 +837,23 @@ async function benYukle() {
   document.querySelectorAll(".yalniz-yonetici").forEach((e) => e.classList.toggle("gizli", !yonetici));
   $("#analist-notu").classList.toggle("gizli", yonetici);
   $("#ayar-formu").inert = !yonetici;
-  if (yonetici) kullanicilariYukle();
+  if (yonetici) { kullanicilariYukle(); eylemleriYukle(); }
+}
+
+/** Analist eylemleri (8.15). Bütün değerler textContent ile. */
+async function eylemleriYukle() {
+  let liste;
+  try { liste = await api("/api/eylemler"); } catch (_) { return; }
+  $("#eylem-satirlari").replaceChildren(...liste.map((e) => {
+    const tr = ogeYap("tr");
+    const sinif = { basarili: "iyi", basarisiz: "uyari", reddedildi: "kotu" }[e.sonuc] || "kapali";
+    const kim = e.rol === "-" ? e.kullanici : `${e.kullanici} (${e.rol})`;
+    const sonuc = ogeYap("td");
+    sonuc.append(ogeYap("span", `durum ${sinif}`, e.sonuc));
+    tr.append(ogeYap("td", "", zamanYaz(e.zaman)), ogeYap("td", "", kim), ogeYap("td", "", e.eylem),
+      ogeYap("td", "", e.nesne), sonuc, ogeYap("td", "", e.ayrinti));
+    return tr;
+  }));
 }
 
 function kullaniciMesaji(sinif, metin) {
@@ -848,7 +870,7 @@ async function kullaniciIstegi(yol, metot, govde, basari) {
   } catch (h) {
     kullaniciMesaji("hata", h.message);
   }
-  await kullanicilariYukle();
+  await Promise.all([kullanicilariYukle(), eylemleriYukle()]);
 }
 
 async function kullanicilariYukle() {
@@ -947,6 +969,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#cikis").addEventListener("click", cikisYap);
   $("#sifre-formu").addEventListener("submit", sifreDegistir);
   $("#kullanici-formu").addEventListener("submit", kullaniciEkle);
+  $("#eylem-yenile").addEventListener("click", eylemleriYukle);
   benYukle();
   $("#denetim-dogrula").addEventListener("click", denetimiTetikle);
   denetimiYenile();

@@ -26,6 +26,17 @@ pub struct Capa {
     pub kayit_sayisi: i64,
     pub son_id: i64,
     pub son_hash: String,
+    /// Eylem zincirinin (8.15) aynı andaki hali; eski çapalarda ve eylem yokken yok.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eylem: Option<ZincirUcu>,
+}
+
+/// Bir zincirin ucu: kayıt sayısı, son kaydın kimliği ve hash'i.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ZincirUcu {
+    pub kayit_sayisi: i64,
+    pub son_id: i64,
+    pub son_hash: String,
 }
 
 /// Çapa dosyasının yolu: ayarda verilmişse o, değilse veritabanının yanında `<db>.capa`.
@@ -38,16 +49,24 @@ pub fn capa_yolu(db: &Path, a: &CapaAyarlari) -> PathBuf {
     }
 }
 
-/// Zincirin şu anki halinden çapa (zincir boşsa None).
+/// Zincirlerin şu anki halinden çapa (ikisi de boşsa None). Henüz alarm yoksa alarm kısmı `son_id` 0'dır.
 pub fn capa_al(depo: &OlayDeposu) -> rusqlite::Result<Option<Capa>> {
-    let Some((son_id, son_hash)) = depo.son_kayit()? else {
-        return Ok(None);
+    let eylem = depo.son_eylem()?.map(|(kayit_sayisi, son_id, son_hash)| ZincirUcu {
+        kayit_sayisi,
+        son_id,
+        son_hash,
+    });
+    let (son_id, son_hash) = match depo.son_kayit()? {
+        Some(s) => s,
+        None if eylem.is_some() => (0, "0".repeat(64)),
+        None => return Ok(None),
     };
     Ok(Some(Capa {
         zaman: Local::now().to_rfc3339(),
         kayit_sayisi: depo.alarm_sayisi()?,
         son_id,
         son_hash,
+        eylem,
     }))
 }
 
@@ -70,7 +89,8 @@ pub fn capalari_oku(yol: &Path) -> Result<Vec<Capa>, String> {
     for (i, satir) in metin.lines().enumerate().filter(|(_, s)| !s.trim().is_empty()) {
         let c: Capa =
             serde_json::from_str(satir).map_err(|h| format!("{} satır {}: çözülemedi ({h})", yol.display(), i + 1))?;
-        if c.son_hash.len() != 64 || !c.son_hash.chars().all(|h| h.is_ascii_hexdigit()) {
+        let gecerli = |h: &str| h.len() == 64 && h.chars().all(|k| k.is_ascii_hexdigit());
+        if !gecerli(&c.son_hash) || c.eylem.as_ref().is_some_and(|e| !gecerli(&e.son_hash)) {
             return Err(format!("{} satır {}: geçersiz hash", yol.display(), i + 1));
         }
         capalar.push(c);
@@ -89,24 +109,32 @@ pub struct CapaRaporu {
 
 /// Her çapadaki kaydın veritabanında aynı hash'le durduğunu ve kayıt sayısının azalmadığını denetler.
 pub fn capa_dogrula(depo: &OlayDeposu, capalar: &[Capa]) -> rusqlite::Result<CapaRaporu> {
-    let simdiki_sayi = depo.alarm_sayisi()?;
+    let alarm_sayisi = depo.alarm_sayisi()?;
+    let eylem_sayisi = depo.son_eylem()?.map_or(0, |(n, _, _)| n);
     for c in capalar {
-        let sorun = match depo.kayit_hash(c.son_id)? {
-            None => Some(format!(
-                "çapadaki kayıt #{} ({}) veritabanında YOK: sondan silinmiş olabilir",
-                c.son_id, c.zaman
-            )),
-            Some(h) if h != c.son_hash => Some(format!(
-                "kayıt #{} hash'i çapadakinden farklı ({}): zincir yeniden yazılmış olabilir",
-                c.son_id, c.zaman
-            )),
-            Some(_) if simdiki_sayi < c.kayit_sayisi => Some(format!(
-                "kayıt sayısı azaldı: çapada {} ({}), şimdi {simdiki_sayi}",
-                c.kayit_sayisi, c.zaman
-            )),
-            Some(_) => None,
+        // son_id 0: çapa alınırken henüz alarm yoktu (yalnızca eylem zinciri çapalandı).
+        let alarm_sorunu = if c.son_id == 0 {
+            None
+        } else {
+            uc_sorunu(
+                "kayıt",
+                (c.kayit_sayisi, c.son_id, &c.son_hash),
+                &c.zaman,
+                depo.kayit_hash(c.son_id)?,
+                alarm_sayisi,
+            )
         };
-        if let Some(s) = sorun {
+        let eylem_sorunu = match &c.eylem {
+            Some(e) => uc_sorunu(
+                "eylem kaydı",
+                (e.kayit_sayisi, e.son_id, &e.son_hash),
+                &c.zaman,
+                depo.eylem_hash(e.son_id)?,
+                eylem_sayisi,
+            ),
+            None => None,
+        };
+        if let Some(s) = alarm_sorunu.or(eylem_sorunu) {
             return Ok(CapaRaporu {
                 capa_sayisi: capalar.len(),
                 saglam: false,
@@ -121,13 +149,35 @@ pub fn capa_dogrula(depo: &OlayDeposu, capalar: &[Capa]) -> rusqlite::Result<Cap
     })
 }
 
-/// Son çapadan beri zincir ilerlediyse yeni çapa ekler. Dönüş: eklenen çapa.
+/// Çapadaki zincir ucu (kayıt sayısı, id, hash) ile veritabanının şimdiki hali arasındaki fark.
+fn uc_sorunu(
+    ad: &str,
+    (sayi, id, hash): (i64, i64, &str),
+    zaman: &str,
+    simdiki_hash: Option<String>,
+    simdiki_sayi: i64,
+) -> Option<String> {
+    match simdiki_hash {
+        None => Some(format!(
+            "çapadaki {ad} #{id} ({zaman}) veritabanında YOK: sondan silinmiş olabilir"
+        )),
+        Some(h) if h != hash => Some(format!(
+            "{ad} #{id} hash'i çapadakinden farklı ({zaman}): zincir yeniden yazılmış olabilir"
+        )),
+        Some(_) if simdiki_sayi < sayi => Some(format!(
+            "{ad} sayısı azaldı: çapada {sayi} ({zaman}), şimdi {simdiki_sayi}"
+        )),
+        Some(_) => None,
+    }
+}
+
+/// Son çapadan beri zincirlerden biri ilerlediyse yeni çapa ekler. Dönüş: eklenen çapa.
 pub fn gerekirse_capa_ekle(depo: &OlayDeposu, yol: &Path) -> Result<Option<Capa>, String> {
     let Some(yeni) = capa_al(depo).map_err(|h| h.to_string())? else {
         return Ok(None);
     };
     let son = capalari_oku(yol)?.pop();
-    if son.is_some_and(|s| s.son_id == yeni.son_id && s.son_hash == yeni.son_hash) {
+    if son.is_some_and(|s| s.son_id == yeni.son_id && s.son_hash == yeni.son_hash && s.eylem == yeni.eylem) {
         return Ok(None);
     }
     capa_ekle(yol, &yeni).map_err(|h| format!("{}: {h}", yol.display()))?;
@@ -136,8 +186,14 @@ pub fn gerekirse_capa_ekle(depo: &OlayDeposu, yol: &Path) -> Result<Option<Capa>
 
 /// Telegram'a gidecek çapa mesajı (düz metin; tam hash, elle karşılaştırma için).
 pub fn capa_mesaji(c: &Capa) -> String {
+    let eylem = c.eylem.as_ref().map_or(String::new(), |e| {
+        format!(
+            "Eylem #{} (toplam {})\nEylem hash: {}\n",
+            e.son_id, e.kayit_sayisi, e.son_hash
+        )
+    });
     format!(
-        "🔗 portfoy-guard denetim çapası\nKayıt #{} (toplam {})\nZaman: {}\nHash: {}\n\
+        "🔗 portfoy-guard denetim çapası\nKayıt #{} (toplam {})\nZaman: {}\nHash: {}\n{eylem}\
          Doğrulama: --dogrula çıktısındaki 'Son hash' ya da olaylar.capa ile karşılaştırın.",
         c.son_id, c.kayit_sayisi, c.zaman, c.son_hash
     )
@@ -294,6 +350,42 @@ mod testler {
         temizle(&db, &capa);
     }
 
+    /// 8.15: çapa eylem zincirini de kapsar (hiç alarm yokken de); sondan silme ve tablonun düşürülmesi görünür.
+    #[test]
+    fn eylem_zinciri_de_capalanir() {
+        let (db, capa) = (gecici("eylem.db"), gecici("eylem.capa"));
+        let depo = OlayDeposu::ac(&db).unwrap();
+        let e = crate::eylem::Eylem {
+            kullanici: "ayse",
+            eylem: "giris",
+            ..Default::default()
+        };
+        depo.eylem_kaydet(&e).unwrap();
+        assert!(gerekirse_capa_ekle(&depo, &capa).unwrap().is_some());
+        assert!(gerekirse_capa_ekle(&depo, &capa).unwrap().is_none());
+        depo.eylem_kaydet(&e).unwrap();
+        assert!(
+            gerekirse_capa_ekle(&depo, &capa).unwrap().is_some(),
+            "yalnız eylem ilerledi"
+        );
+        let capalar = capalari_oku(&capa).unwrap();
+        assert!(capa_dogrula(&depo, &capalar).unwrap().saglam);
+
+        depo.baglanti
+            .execute_batch("DROP TRIGGER eylemler_silinemez; DELETE FROM eylemler WHERE id = 2;")
+            .unwrap();
+        assert!(
+            depo.eylem_zincirini_dogrula().unwrap().saglam,
+            "zincir tek başına görmez"
+        );
+        let r = capa_dogrula(&depo, &capalar).unwrap();
+        assert!(r.sorun.unwrap().contains("eylem kaydı #2"));
+        depo.baglanti.execute_batch("DROP TABLE eylemler;").unwrap();
+        assert!(!capa_dogrula(&depo, &capalar).unwrap().saglam);
+        drop(depo);
+        temizle(&db, &capa);
+    }
+
     #[test]
     fn telegram_capasi_varsayilanda_kapali_ve_mesaj_bicimi() {
         let mut a = crate::ayarlar::Ayarlar::default();
@@ -312,6 +404,7 @@ mod testler {
             kayit_sayisi: 7,
             son_id: 7,
             son_hash: "a".repeat(64),
+            eylem: None,
         };
         let m = capa_mesaji(&c);
         assert!(m.contains(&"a".repeat(64)) && m.contains("Kayıt #7"));
