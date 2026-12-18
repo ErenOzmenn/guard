@@ -11,7 +11,7 @@ use crate::olay::{Kaynak, SahipliOlay};
 use crate::olay_kaydi::{KaynakOlayi, Konum};
 use crate::site_db::SiteVeritabani;
 use crate::takip;
-use chrono::Local;
+use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -110,6 +110,27 @@ impl Kaynak for SiteDbKaynagi {
 }
 type LogGorevi = JoinHandle<io::Result<()>>;
 
+/// Saati biraz geri olan kaynağın yeni olayları susturulmasın diye geç gelen kaynakta bırakılan pay.
+const GECMIS_PAYI: TimeDelta = TimeDelta::minutes(10);
+
+/// Kayıtlı konumu olmayan kaynağın dosyası izleme başlarken yoksa, dosya gelince baştan okunur (8F.4): satırları
+/// izlemeden sonra yazılmış olmalı. Ama dosya geçmişiyle de gelebilir (geç bağlanan disk, geri yüklenen log). İkinci
+/// değer: bu andan `GECMIS_PAYI` öncesine ait olaylar alarm üretmeden öğrenilir. İzin hatası dosyanın var olduğunu
+/// gösterir: o zaman bugünkü gibi sondan okunur.
+fn acilis_baslangici(yol: &Path, baslangic: takip::Baslangic) -> (takip::Baslangic, Option<DateTime<FixedOffset>>) {
+    let yok = std::fs::metadata(yol).is_err_and(|h| h.kind() == io::ErrorKind::NotFound);
+    if baslangic != takip::Baslangic::Son || !yok {
+        return (baslangic, None);
+    }
+    let sinir = Local::now().fixed_offset() - GECMIS_PAYI;
+    println!(
+        "Bilgi: {} henüz yok; gelince baştan okunacak, {} öncesine ait olaylar alarm üretmeden öğrenilecek",
+        crate::alert::kontrol_kacir(&yol.to_string_lossy()),
+        sinir.format("%H:%M")
+    );
+    (takip::Baslangic::Bastan, Some(sinir))
+}
+
 /// Log satırı kanalının kapasitesi (satır). En kötü durumda ~`LOG_KUYRUK_SINIRI × MAKS_SATIR` bellek.
 pub const LOG_KUYRUK_SINIRI: usize = 10_000;
 
@@ -148,6 +169,8 @@ pub struct JsonTakibi {
     pub eslemeler: Vec<(PathBuf, json_kaynak::Esleme)>,
     pub sayaclar: Vec<json_kaynak::JsonSayac>,
     pub alici: mpsc::Receiver<(usize, String, Konum)>,
+    /// Açılışta dosyası olmayan kaynakların sessiz öğrenme sınırı (`acilis_baslangici`).
+    pub gecmis_sinirlari: Vec<(String, DateTime<FixedOffset>)>,
     gorevler: Vec<JoinHandle<()>>,
 }
 
@@ -170,6 +193,7 @@ pub fn json_takibini_baslat(
     let (gonderici, alici) = mpsc::channel::<(usize, String, Konum)>(LOG_KUYRUK_SINIRI);
     let mut eslemeler = Vec::new();
     let mut gorevler = Vec::new();
+    let mut gecmis_sinirlari = Vec::new();
     for j in &ayarlar.kaynaklar.json {
         let esleme = match json_kaynak::Esleme::yukle(Path::new(j.esleme.trim())) {
             Ok(e) => e,
@@ -180,7 +204,12 @@ pub fn json_takibini_baslat(
         };
         let sira = eslemeler.len();
         let yol = PathBuf::from(j.dosya.trim());
-        let bas = baslangic(&esleme.kaynak_adi());
+        // Görev beklenmedik bir hatayla dönüp yeniden başlarsa dosya baştan okunmaz (olaylar iki kez sayılırdı).
+        let sonraki = baslangic(&esleme.kaynak_adi());
+        let (ilk, sinir) = acilis_baslangici(&yol, sonraki.clone());
+        if let Some(s) = sinir {
+            gecmis_sinirlari.push((esleme.kaynak_adi(), s));
+        }
         let sessizlik = (j.sessizlik_dk > 0).then(|| chrono::TimeDelta::minutes(j.sessizlik_dk as i64));
         durum.saglik.kaydet(&esleme.kaynak_adi(), sessizlik);
         let saglik = Some((durum.saglik.clone(), esleme.kaynak_adi()));
@@ -191,10 +220,11 @@ pub fn json_takibini_baslat(
         gorevler.push(tokio::spawn(async move {
             // İlk açılışı takipçi bekler. Konumlanma veya rotasyonda görevden dönen hata da takibi bitirmesin.
             let mut uyarildi = false;
+            let mut bas = Some(ilk);
             loop {
                 let sonuc = takip::takip_et_saglikli(
                     &yol,
-                    bas.clone(),
+                    bas.take().unwrap_or_else(|| sonraki.clone()),
                     &durum.uzun_satir,
                     saglik.clone(),
                     |satir: String, konum: Konum| {
@@ -226,6 +256,7 @@ pub fn json_takibini_baslat(
         eslemeler,
         sayaclar,
         alici,
+        gecmis_sinirlari,
         gorevler,
     }
 }
@@ -267,7 +298,10 @@ pub async fn calistir(
             .kayitli_konum(kaynak)
             .map_or(takip::Baslangic::Son, takip::Baslangic::Devam)
     };
-    let log_baslangic = baslangic(crate::isleyici::KAYNAK_ERISIM_LOGU);
+    let (log_baslangic, log_siniri) = acilis_baslangici(
+        Path::new(&ayarlar.kaynaklar.log_yolu),
+        baslangic(crate::isleyici::KAYNAK_ERISIM_LOGU),
+    );
     let log_sessizlik = |a: &Ayarlar| {
         (a.kaynaklar.log_sessizlik_dk > 0).then(|| chrono::TimeDelta::minutes(a.kaynaklar.log_sessizlik_dk as i64))
     };
@@ -282,6 +316,10 @@ pub async fn calistir(
     let mut log_acik = true;
     let mut json = json_takibini_baslat(&ayarlar, baslangic, &durum);
     let mut json_acik = !json.eslemeler.is_empty();
+    isleyici.gecmis_siniri(crate::isleyici::KAYNAK_ERISIM_LOGU, log_siniri);
+    for (kaynak, sinir) in &json.gecmis_sinirlari {
+        isleyici.gecmis_siniri(kaynak, Some(*sinir));
+    }
 
     let mut hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici);
     if hesap.is_some() {
@@ -382,7 +420,9 @@ pub async fn calistir(
 
                 if yeni.kaynaklar.log_yolu != ayarlar.kaynaklar.log_yolu || !log_acik {
                     log_gorevi.abort();
-                    (log_gorevi, alici) = log_takibini_baslat(&yeni.kaynaklar.log_yolu, takip::Baslangic::Son, &durum);
+                    let (bas, sinir) = acilis_baslangici(Path::new(&yeni.kaynaklar.log_yolu), takip::Baslangic::Son);
+                    isleyici.gecmis_siniri(crate::isleyici::KAYNAK_ERISIM_LOGU, sinir);
+                    (log_gorevi, alici) = log_takibini_baslat(&yeni.kaynaklar.log_yolu, bas, &durum);
                     log_acik = true;
                     println!("Log takibi: {}", yeni.kaynaklar.log_yolu);
                 }

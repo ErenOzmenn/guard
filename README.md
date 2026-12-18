@@ -154,7 +154,8 @@ dosyasının yanındaki `panel-kullanicilar.json`'da durur (yalnızca Argon2id �
 
 **Canlı takipte geç gelen kaynaklar.** `--takip` ve `--panel`, açılışta erişilemeyen log dosyasını veya etkin site
 veritabanını 5 saniyede bir yeniden dener. Kayıtlı konum varsa takip oradan sürer. Konum yoksa ilk denemede
-bulunmayan erişim veya JSON logu geldiğinde baştan okunur. Var olan dosyada, izin hatası dahil, takip sondan
+bulunmayan erişim veya JSON logu geldiğinde baştan okunur; dosya geçmişiyle gelirse (geç bağlanan disk, geri
+yüklenen log) izleme başlamadan 10 dakikadan eski olaylar depoya yazılır ama alarm üretmez. Var olan dosyada, izin hatası dahil, takip sondan
 başlar. `--bastan` verilirse eski satırlar da işlenir. Site veritabanının ilk başarılı okuması geçmişi alarm
 üretmeden öğretir.
 

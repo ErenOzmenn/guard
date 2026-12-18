@@ -852,6 +852,51 @@ async fn gec_kaynak_site_gecmisi_sessiz_yeni_giris_alarm() {
 }
 
 /// Windows'ta bir dizini normal dosya gibi açmak PermissionDenied verir. Gerçek dosya izinleri değişmez.
+/// Geç gelen dosya geçmişiyle gelebilir (geç bağlanan disk, geri yüklenen log): izleme başlamadan önceki
+/// olaylar depoya yazılır ama alarm üretmez; aynı dosyadaki yeni seri alarm üretir.
+#[tokio::test]
+async fn gec_kaynak_gecmisi_alarm_uretmez() {
+    let mut o = Ortam::yeni("gec-gecmis");
+    for ad in ["demo.jsonl", "web.log"] {
+        std::fs::remove_file(o.dizin.join(ad)).unwrap();
+    }
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle("json:portfoy-demo", "okunamıyor").await;
+    a.kaynak_bekle("erisim_logu", "okunamıyor").await;
+    // İki saat önceki iki saldırı (hesap serisi, web brute force) ve şimdiki bir hesap serisi.
+    let mut json = basarisizlar(7200, "eski", "203.0.113.8");
+    json.push(demo(7190, true, "eski", "203.0.113.8"));
+    json.extend(basarisizlar(60, "yeni", "203.0.113.9"));
+    json.push(demo(50, true, "yeni", "203.0.113.9"));
+    std::fs::write(o.dizin.join("demo.jsonl"), format!("{}\n", json.join("\n"))).unwrap();
+    let z = (chrono::Local::now() - chrono::TimeDelta::hours(2)).format("%d/%b/%Y:%H:%M:%S %z");
+    let web: Vec<String> = (0..8)
+        .map(|_| format!("203.0.113.10 - - [{z}] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\""))
+        .collect();
+    std::fs::write(o.dizin.join("web.log"), format!("{}\n", web.join("\n"))).unwrap();
+    o.yetis("json:portfoy-demo", "demo.jsonl");
+    o.yetis("erisim_logu", "web.log");
+
+    let say = |sql: &str| -> i64 { o.db("olaylar-ham.db").query_row(sql, [], |s| s.get(0)).unwrap() };
+    assert_eq!(
+        say("SELECT COUNT(*) FROM olaylar"),
+        20,
+        "geçmiş olaylar da depoda olmalı"
+    );
+    let alarmlar = o.alarmlar();
+    assert_eq!(alarmlar.len(), 1, "{alarmlar:?}");
+    assert!(alarmlar[0].0.contains("/yeni"), "{alarmlar:?}");
+    let diger: i64 = o
+        .db("olaylar.db")
+        .query_row(
+            "SELECT COUNT(*) FROM alarmlar WHERE tur <> 'hesap_giris' AND tur <> 'kaynak_sagligi'",
+            [],
+            |s| s.get(0),
+        )
+        .unwrap();
+    assert_eq!(diger, 0, "geçmiş web satırları alarm üretmemeli");
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn gec_kaynak_izin_hatasi_dosya_yok_sayilmaz() {

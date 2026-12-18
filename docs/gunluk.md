@@ -1260,3 +1260,15 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Beş test geçti. Okumaları kaydedilen yola yönlendirip JSON listesini son kayıtla karşılaştırınca
   beş test de düştü. Bozma geri alındı. Kaynaklar modülünde uyarıların gösterilmesi ve temizlenmesi,
   kapalı ve açılamadı durumları Node ile sahte sayfa öğelerinde denendi.
+
+### 2026-12-18 — Geç gelen dosyanın geçmişi alarm yağdırmasın (8F.4 incelemesi)
+- İnceleme (Claude): 8F.4 ve 8F.5'in yeni testleri GPT'nin değişikliğinden önceki kodda 12'de 9 düştü (geçen 3'ü eski
+  davranışı koruyan testler); kontrol yeşil. Bulunan risk görev tanımından: "geç gelen dosyanın her satırı yenidir" varsayımı
+  geç bağlanan diskte ya da geri yüklenen logda yanlış; aylarca eski satırlar alarma dönüşür, Telegram'a yağar.
+- Plan: açılışta dosya yok mu kararı takip kodundan servise taşınır (`acilis_baslangici`); dosya baştan okunur ama izleme
+  başlamadan 10 dk'dan eski olaylar `ogren` kipinde işlenir (depoya yazılır, dedektör hafızasına girer, alarm yok). Pay, saati
+  biraz geri olan kaynağın yeni olaylarını susturmamak için.
+- Önce düşen test: `gec_kaynak_gecmisi_alarm_uretmez` (iki saat önceki seri de alarm verdi: 1 yerine 2). Sonra 8 geç
+  kaynak testi geçti. Bilerek bozma: sınır yok sayılınca yeni test, eksik dosya sondan okununca 4 test düştü.
+- Yan düzeltme: JSON görevi beklenmedik bir hatayla yeniden başlarsa artık dosyayı baştan okumuyor (olaylar iki kez
+  sayılırdı); ilk turdan sonra kayıtlı başlangıç kullanılıyor. Bu yol test edilmedi (hatayı tetiklemek zor).

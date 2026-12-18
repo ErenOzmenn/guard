@@ -108,8 +108,8 @@ where
         }
     };
     let mut bos_tur: u32 = 0;
-    let mut baslangic = baslangic.into();
-    let (mut okuyucu, mut kimlik) = ilk_acilis(yol, &mut baslangic, &bildir).await;
+    let baslangic = baslangic.into();
+    let (mut okuyucu, mut kimlik) = ilk_acilis(yol, &bildir).await;
     let mut d = DosyaDurumu {
         parmak: parmak_izi_oku(yol).await,
         atla_kadar: None,
@@ -241,22 +241,15 @@ where
     }
 }
 
-/// Yalnızca ilk denemede bulunmayan dosyanın bütün satırları yenidir. İzin hatasıyla başlayan
-/// takipte dosya daha sonra kaybolsa bile geçmişi okuma. Kayıtlı konumu her durumda koru.
-async fn ilk_acilis(
-    yol: &Path,
-    baslangic: &mut Baslangic,
-    bildir: impl Fn(Bildirim),
-) -> (BufReader<File>, Option<Handle>) {
+/// Dosya açılana kadar bekler; uyarı bir kez yazılır. Açılışta olmayan dosyanın nereden okunacağına çağıran karar
+/// verir (`servis::acilis_baslangici`): burada başlangıç değişmez.
+async fn ilk_acilis(yol: &Path, bildir: impl Fn(Bildirim)) -> (BufReader<File>, Option<Handle>) {
     let mut ilk = true;
     loop {
         match ac(yol).await {
             Ok(dosya) => return dosya,
             Err(h) => {
                 if ilk {
-                    if h.kind() == io::ErrorKind::NotFound && *baslangic == Baslangic::Son {
-                        *baslangic = Baslangic::Bastan;
-                    }
                     let ad = crate::alert::kontrol_kacir(&yol.to_string_lossy());
                     eprintln!("Uyarı: {ad} açılamıyor ({:?}), yeniden denenecek", h.kind());
                     ilk = false;

@@ -102,6 +102,8 @@ pub struct Isleyici {
     satir_no: u64,
     /// Ham olay deposu (8.4; bağlıysa). Olaylar tamponlanır, alarmlarından SONRA toplu yazılır (D9).
     ham: Option<HamYazici>,
+    /// Geç gelen kaynakların sessiz öğrenme sınırı (8F.4): bundan eski olaylar alarm üretmez.
+    gecmis_sinirlari: std::collections::BTreeMap<String, DateTime<FixedOffset>>,
 }
 
 /// Ham depoya toplu yazıcı.
@@ -317,6 +319,7 @@ impl Isleyici {
             uygulama: ayarlar.kaynaklar.uygulama.clone(),
             satir_no: 0,
             ham: None,
+            gecmis_sinirlari: Default::default(),
         }
     }
 
@@ -420,6 +423,11 @@ impl Isleyici {
 
     /// Ortak olay kaydını dedektörlerden geçirir (8.2: her olay buradan geçer).
     pub fn kayit_isle(&mut self, kayit: &OlayKaydi, ogren: bool) {
+        let ogren = ogren
+            || self
+                .gecmis_sinirlari
+                .get(&kayit.kaynak)
+                .is_some_and(|s| kayit.zaman < *s);
         let alarm = self.isle_ortak(&kayit.olay(), Some(kayit), ogren);
         let dolu = match self.ham.as_mut() {
             Some(h) => {
@@ -432,6 +440,20 @@ impl Isleyici {
         // yazıldı, olaylar ve konum ondan sonra kalıcı oluyor (8.12).
         if dolu || alarm {
             self.ham_bosalt();
+        }
+    }
+
+    /// Kaynağın `sinir`dan eski olayları alarm üretmeden öğrenilir (yine depoya yazılır): geçmişiyle gelen dosya
+    /// eski saldırılar için alarm yağdırmasın, ama dedektör hafızasına ve depoya girsin (8F.4). `None`
+    /// sınırı kaldırır.
+    pub fn gecmis_siniri(&mut self, kaynak: &str, sinir: Option<DateTime<FixedOffset>>) {
+        match sinir {
+            Some(s) => {
+                self.gecmis_sinirlari.insert(kaynak.to_string(), s);
+            }
+            None => {
+                self.gecmis_sinirlari.remove(kaynak);
+            }
         }
     }
 
