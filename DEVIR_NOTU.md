@@ -11,6 +11,8 @@ Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin
 - **Push:**
   - Faz 8 sonu 2026-12-17'de push edildi; geçmiş aynı gün iki yan dosyayı çıkarmak için kullanıcı onayıyla yeniden yazıldı
     (yedek: repo dışında `yedek-portfoy-guard-20261217.bundle`). Güncel durum için `git status -sb` ve GitHub Actions; push yalnızca kullanıcı isteyince yapılır.
+  - Push `scripts\gonder.ps1` ile tek adımda (2026-12-18): commit ve dosya listesini yazar; veri/sır dosyası, belgeleme
+    dışı IP ya da token biçimi görürse push etmeden durur. Testleri yeniden çalıştırmaz, CI sonucuna sonra bakılır.
 - **Son iş:** 8.22 "docs: pilot 1 demo ve belgeler".
 - **Faz 8A (8.1-8.7) tamamlandı; 8.8 (JSON kaynağı ve eşleme), 8.9 (demo JSON güvenlik logu, portfoy-demo ccf55db), 8.10 (ikinci uygulama), 8.11 (hesap tabanlı tespit) , 8.12 (yeniden başlatma tutarlılığı) ve 8.13 (kaynak sağlığı) 2026-12-11 tamamlandı. Faz 8B bitti.**
 - **Faz 8C (8.14 kullanıcılar ve roller, 8.15 eylem kaydı) 2026-12-17 tamamlandı.**
@@ -103,6 +105,8 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
   ```powershell
   .\scripts\kontrol.ps1; if ($LASTEXITCODE -eq 0) { git add src/x.rs docs/gunluk.md; git commit -m "..." }
   ```
+- **Kod yazan ikinci model (GPT/Codex):** kuralları `AGENTS.md`'de; Claude her işini inceler. İncelemede tam kontrol
+  yalnızca Claude bir şey değiştirip commit atacaksa yeniden çalışır; yoksa yeni testler ve eski kodla deneme yeter.
 - **Davranış değişikliğinde 5 tohum karşılaştırması:**
   ```powershell
   foreach ($t in 42,7,2026,11,99) { target\release\portfoy-guard.exe --degerlendir uretilen\f1-$t\access.log uretilen\f1-$t\etiketler.csv --ayarlar uretilen\yok.json > uretilen\f5\yeni-$t.md }

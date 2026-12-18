@@ -1272,3 +1272,11 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
   kaynak testi geçti. Bilerek bozma: sınır yok sayılınca yeni test, eksik dosya sondan okununca 4 test düştü.
 - Yan düzeltme: JSON görevi beklenmedik bir hatayla yeniden başlarsa artık dosyayı baştan okumuyor (olaylar iki kez
   sayılırdı); ilk turdan sonra kayıtlı başlangıç kullanılıyor. Bu yol test edilmedi (hatayı tetiklemek zor).
+
+### 2026-12-18 — Kısa akış: AGENTS.md ve tek adımlı push
+- Neden: kontrol üç kez (GPT, inceleme, CI), push iki adımda koşuyordu; her görevde GPT'ye uzun kural mesajı yazılıyordu.
+- `AGENTS.md`: GPT/Codex'in kendiliğinden okuduğu kurallar (okuma sırası, kod, test, kendini inceleme, yasaklar, rapor).
+- `scripts/gonder.ps1`: liste, sır taraması ve push tek komutta. Eski "listeyi ayrı adımda oku" kuralının yerini otomatik
+  durma alıyor. Geçici kopyada sahte bir origin'e karşı denendi: temiz commit gitti; zorla eklenen `.db`, 8.8.8.8, token
+  biçimi ve commit edilmemiş değişiklik push'u durdurdu (çıkış 1); token ekrana yazılmadı; projenin son 10 commit'i yanlış
+  alarm vermedi. Desen dışı bir sır biçimini (ör. düz metin şifre) yakalamaz: dosyaları adıyla ekleme kuralı sürüyor.
