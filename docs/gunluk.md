@@ -1335,3 +1335,17 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
   önceliği ve servisin yedek konumu; yedisi de yakalandı.
 - Denenmedi: aynı depoya aynı anda canlı yazan iki guard süreci (taramalar sırayla çalıştırıldı).
 - Kalan sınır: ad değişimi ile log rotasyonu servis kapalıyken birlikte olursa dosya sondan izlenir, arada yazılanlar kaçar.
+
+### 2026-12-27 — 8F.8 Ölçüm, belgeler, faz raporu
+- Plan: 8F öncesi sürüm (`ace5fad`) ile bugünkü sürüm aynı makinede yan yana ölçülür. 5 tohumda `--degerlendir` ve
+  `--degerlendir-json` (kolay ve zor senaryo) çıktıları satır satır karşılaştırılır; hız dönüşümlü çalıştırmalarla,
+  göç süresi `goc_suresi` ile, açılışta öğrenme sınırı (5 M olay) geçici depoyla ölçülür.
+- Beklenti (ölçümden önce): 8F kalıcılığı ve kimliği değiştirdi, kuralları değil; değerlendirme çıktıları birebir aynı olmalı.
+  Hız farkı ölçüm gürültüsü içinde, göç eskisinden yavaş olmalı (tablo sürüm 1 dosyada da yeniden kuruluyor).
+
+- Sonuç: 5 tohumda iki değerlendirme de bayt bayt aynı. Plana eklendi: `--degerlendir` depoyu kullanmadığı için tek seferlik
+  taramanın yazdığı 6 062 alarm ve 5 M olay kimliği de karşılaştırıldı, onlar da aynı.
+- Hız farkı yok (~290 k / ~167 k / ~85 k satır/sn). Göç 1 M alarmda 1,4-2,0 sn yerine 5,1 sn. 5 M olayla açılış 16-19 sn.
+- Düzeltilen belgeler: README ve özgeçmişteki ~315 k satır/sn → ~290 k (düşüş 8F'den önce); README'de 8F.1 ile yanlış kalan
+  "alarm sonradan yeniden üretilmez" maddesi silindi; ölçüm tablosundan kopmuş hız satırları yerine taşındı.
+- Faz raporu `GOREVLER_FAZ8F.md`'de. Faz 8F bitti; sırada canlıya hazırlık, sonra Faz 9 planı (kullanıcıyla).

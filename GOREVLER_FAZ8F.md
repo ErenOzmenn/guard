@@ -105,9 +105,30 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 - **Yap:** F2'ye göre. Alarm parmak izi olay kimliğinden türediği için kendiliğinden ayrılır (8F.2 gerekir).
 - **Testler:** iki uygulama 24 olay, 2 alarm, iki ayrı konum; tekrar okumada aynı; varsayılan adda kimlikler bugünküyle birebir.
 
-### [ ] 8F.8 Ölçüm, belgeler, faz raporu
+### [x] 8F.8 Ölçüm, belgeler, faz raporu
 - 5 tohum (`42, 7, 2026, 11, 99`) `--degerlendir` ve `--degerlendir-json` öncekiyle karşılaştırılır; hız ölçülür. Fark açıklanır,
   düşen rakam README, kıyas ve özgeçmiş maddesinde düzeltilir. Her bulgu için test adı, önceki ve yeni sonuç, kalan risk.
+
+## Faz raporu (2026-12-27)
+
+8 görevin 8'i tamam. Test sayısı 409 (1 ölçüm testi elle çalıştırılır). Tespit sonuçları ve hız 8F öncesiyle aynı; ayrıntı
+`docs/olcumler.md` "Faz 8F.8". Testler: `kalici_*`, `gec_kaynak_*`, `etkin_*` ve uygulama testleri `tests/kabul.rs`'de,
+`tarama_8f6_*` `tests/cli.rs`'de, geri kalanı ilgili modülde.
+
+| Bulgu | Test | Önce | Şimdi | Kalan risk |
+|---|---|---|---|---|
+| Y1 alarm yazılamıyor (8F.1) | `kalici_alarm_deposu_uzun_kilit`, `kalici_alarm_beklerken_kesinti` | 15 sn'yi aşan kilitte 0 alarm, yeniden başlatınca da 0 | tek alarm, 6/6 dayanak | Depo yazılamadıkça yeni saldırı görülmez; süreç ölürse site DB ve sağlık alarmları kaybolur |
+| Y2 ham depo yazılamıyor (8F.1) | `kalici_ham_depo_kilitli`, `ham_depo_yazilamazsa_sinirli_bekler_bosluk_kaydedilir` | 8 olaydan 2'si, 6 dayanaktan 0'ı | 8/8 ve 6/6 | 20 000 olaydan uzun kesintide en eskiler bırakılır, boşluk kaydedilir |
+| Y3 aynı saniyede iki seri (8F.2) | `ayni_saniyede_iki_seri_iki_alarm`, `eski_kisit_gocu_kimlik_bag_zincir_ve_capayi_korur` | kayıtta 1 alarm | 2 alarm, yeniden taramada 2 | Kullanıcının gerçek veritabanında göç denenmedi (yedek alınır) |
+| Y4 kaydedilen ile etkin ayar (8F.5) | `etkin_*` (5) | panel kaydedileni etkinmiş gibi gösteriyordu | etkin durum ve "yeniden başlatınca değişecek" uyarısı | Ham depo ve JSON kaynakları hâlâ yeniden başlatma ister |
+| O1 ve JSON: geç gelen kaynak (8F.4) | `gec_kaynak_*` (8) | 7 satırdan 1'i okundu, 0 alarm; panelsiz süreç kapandı | 7 olay, 1 alarm; süreç bekliyor | 10 dakikadan eski satırlar bilerek alarm vermez |
+| O2 temizlik (8F.6) | `tarama_8f6_ilk_komutta_sure_ve_bos_site_db`, `tarama_8f6_ilk_komutta_kota` | 42 günlük olay ilk taramadan sonra depoda | ilk komutta silinir | Eski log taramasında dayanaklar hemen silinir (README) |
+| O4 eksik kaynak (8F.6) | `tarama_8f6_eksik_json_sonraki_kaynagi_engellemez`, `tarama_8f6_eksik_site_db` | çıkış kodu 0 | çıkış kodu 3, özet eksik kaynağı yazar | - |
+| O3 ortak depoda iki uygulama (8F.3) | `iki_uygulama_ayni_depoda_ayri_kalir`, `uygulama_adi_degisince_kaldigi_yerden_devam` | ikinci uygulamanın 12 web ve 6 giriş olayı kayıp | 12 + 6, ikişer alarm, iki konum | İki canlı süreç aynı anda denenmedi; açılışta öğrenme uygulamaları karıştırır ("Bulunanlar"); `site` dışı adda baştan tarama eski kayıtları yineler |
+| Öğrenme sınırı (8F.7a) | `pencere_siniri_en_yenileri_verir` | en eski olaylar | en yeni olaylar | 5 M olayda açılış 16-19 sn |
+| Ayar kaydı (8F.7b) | `ayar_dosyasi_yazilamazsa_basarili_gorunmez`, `ayar_sonucu_yazilamazsa_istek_kalir` | yazılmadan "başarılı" | önce istek, sonra sonuç | Kullanıcı işlemlerinde aynı kalıp duruyor ("Bulunanlar") |
+
+Açık kalan iki sorun "Bulunanlar"da (2026-12-27); ikisi de kod okunarak bulundu, denenmedi.
 
 ## 8F dışında (bilerek)
 Yavaş saldırı kuralı, hesap bazlı korelasyon, kanıt içeriğini zincire bağlama, `chrono` geçişi, tek çekirdek takılması, SDK'nın

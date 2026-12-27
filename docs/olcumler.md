@@ -427,3 +427,54 @@ Kabul ve canlı demo (8.21, 8.22):
 - 8.22 düzeltmesi (alarm olunca ham depoya beklemeden yazma) hızı düşürmedi: + SQLite + ham depo 86 915 / 78 710 /
   79 045 satır/sn (önce 60 751 - 85 590); tek seferlik tarama 12,5 sn ve 18,1 sn (önce 12,3 sn; ikinci değerin nedeni
   incelenmedi, aynı ikiliyle sonraki çalıştırma 12,5 sn).
+
+## Faz 8F.8: sağlamlaştırma öncesi ve sonrası (2026-12-27)
+
+8F öncesi sürüm (`ace5fad`) ve 8F.3 sonrası (`f756b37`) aynı makinede, aynı derleyiciyle (rustc 1.100.0) derlenip yan yana
+çalıştırıldı. Veri: Faz 1 erişim logu ve 8.11/8.20 JSON senaryoları, tohum 42, 7, 2026, 11, 99.
+
+**Tespit: fark yok.**
+
+| Karşılaştırma (5 tohum) | Sonuç |
+|---|---|
+| `--degerlendir` çıktısı | iki sürümde bayt bayt aynı; Faz 5.4'ün kayıtlı çıktısıyla da aynı |
+| `--degerlendir-json`, kolay ve zor senaryo | iki sürümde bayt bayt aynı; 8.11 ve 8.20 tablolarıyla aynı |
+| Tek seferlik tarama, `olaylar.db` (1161 + 1198 + 1235 + 1228 + 1240 = 6 062 alarm) | tür, IP, zaman, metin ve sıra aynı; zincirler sağlam |
+| Aynı tarama, ham depo (5 M olay) | olay kimlikleri ve sırası aynı (F2: varsayılan adda kimlik değişmez) |
+
+`--degerlendir` alarm deposunu kullanmaz; 8F'nin değiştirdiği yolu son iki satır ölçer. 8F.2'nin düzelttiği durum (aynı
+saniyede aynı metinli iki seri) bu verilerde hiç geçmiyor, bu yüzden alarm sayısı artmadı.
+
+**Hız: ölçülebilir gerileme yok** (tohum 42, 1 M satır, dönüşümlü çalıştırma):
+
+| Ölçüm | 8F öncesi | 8F sonrası |
+|---|---|---|
+| `--benchmark` uçtan uca, kanalsız (satır/sn) | 290 336 / 290 192 / 290 379 | 290 055 / 293 019 / 291 738 |
+| + SQLite | 156 268 / 164 311 / 165 199 | 167 564 / 168 031 / 167 177 |
+| + SQLite + ham depo | 82 836 / 84 485 / 85 053 | 85 068 / 85 046 / 85 083 |
+| Tek seferlik tarama, ham depo açık (sn) | 12,9 / 12,7 / 12,6 | 12,5 / 12,5 / 12,6 |
+| Tek seferlik tarama, ham depo kapalı (sn) | 6,7 / 6,8 / 6,8 | **11,3** / 6,7 / 6,6 |
+
+- 11,3 sn'lik değer tekrarlanmadı: ayrıca 5'er dönüşümlü çalıştırmada yeni 6,64-6,71, eski 6,74-6,84 sn. Nedeni bilinmiyor.
+- Faz 2'deki 315 014 satır/sn artık geçerli değil. Düşüş 8F'den değil (eski sürüm de ~290 k); 8.3'te kalıcı olay
+  kimliğinin maliyeti ölçülmüştü. README ve özgeçmiş maddesi düzeltildi.
+
+**Göç: yavaşladı, beklenen.** Tablo artık sürüm 1 dosyada da yeniden kuruluyor (8F.2). `goc_suresi`, 3 dönüşümlü çalıştırma,
+yedek alma dahil, veritabanı başına bir kez:
+
+| Alarm kaydı | Dosya | 8F öncesi | 8F sonrası |
+|---:|---:|---:|---:|
+| 1 000 | 0,3 MB | 0,04 sn | 0,04 sn |
+| 100 000 | 33,1 MB | 0,17-0,18 sn | 0,51-0,55 sn |
+| 1 000 000 | 332,5 MB | 1,4-2,0 sn | 5,0-5,1 sn |
+
+Süre yalnızca sürüm 1 dosyayla ölçüldü. Doğruluk ayrıca eski sürümün taramayla yazdığı gerçek bir sürüm 2 dosyada denendi
+(1 161 alarm, 1 M olay): yeni sürüm yedek aldı, zincir sağlam ve son hash aynı, aynı logu yeniden taramak alarm ya da olay
+eklemedi.
+
+**Açılışta öğrenme sınırı (8F.7):** son 20 saate yayılmış 5,25 M olaylı ham depo (1,9 GB), `hesap_giris` penceresi 24 saat
+(sınıra ulaşmak için seçildi), `--takip` ile açılış, ikişer çalıştırma. Yeni sürüm en yeni 5 M olayı 16,2 ve 18,7 sn'de öğrendi,
+tepe bellek 85-86 MB. Eski sürüm en eski 5 M olayı 16,4 ve 17,1 sn'de öğreniyordu, 85 MB. Doğru olayları seçmek süreyi belirgin
+artırmadı. Bu sürede kaynaklar izlenmez; okuma kayıtlı konumdan sürer.
+
+Ölçülmedi: gerçek trafik, canlı takibin üst sınırı, aynı depoya aynı anda yazan iki süreç, varsayılan dışı uygulama adında hız.

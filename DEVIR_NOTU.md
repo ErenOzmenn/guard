@@ -1,7 +1,7 @@
 # Devir notu: portfoy-guard
 
-> **ŞU AN: Faz 8F (sağlamlaştırma).** Görevler, sıra ve kimin yapacağı `GOREVLER_FAZ8F.md`'de. GPT yalnızca 8F.6, 8F.4, 8F.5,
-> 8F.7'yi bu sırayla yapar, sonra DURUR. Aşağısı Faz 8'in tarihçesi, mimari özeti ve pratik kurallardır.
+> **ŞU AN: Faz 8F bitti (2026-12-27).** Faz raporu `GOREVLER_FAZ8F.md`'de. Sırada canlıya hazırlık, sonra Faz 9 (SDK);
+> ikisi de kullanıcıyla planlanmadan başlamaz. Aşağısı Faz 8'in tarihçesi, mimari özeti ve pratik kurallardır.
 
 Tarih: 2026-12-17. Bu notu okuyan model/kişi, kaldığı yerden devam edebilsin diye yazıldı.
 
@@ -116,7 +116,7 @@ panel /api/alarmlar/{id} ve --acikla-alarm ─► alarm_ayrinti.rs (ham depo sal
   ```powershell
   target\release\portfoy-guard.exe --benchmark uretilen\f1-42\access.log --ayarlar uretilen\yok.json
   ```
-  Bugünkü değerler: kanalsız ~276 000, SQLite ~154 000, + ham depo ~79 000 satır/sn.
+  Bugünkü değerler: kanalsız ~290 000, SQLite ~167 000, + ham depo ~85 000 satır/sn (2026-12-27).
 - **Dosya düzenleme:** Edit ya da `sed` kullan.
   - PowerShell 5.1 `Set-Content`/`Get-Content -Raw` kullanma: Türkçe karakterleri bozar, BOM ekler.
   - `ayarlar.json` gibi dosyalar `[IO.File]::WriteAllText` ile (BOM'suz) yazılır.

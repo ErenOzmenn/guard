@@ -11,12 +11,12 @@ korunmalı: sonuçlar sentetik etiketli veriden.
 > stuffing plus a slow single-source rule for spraying) and an attack simulator; it raised a correctly typed
 > alarm for **88 of 100 simulated distributed attack episodes** (50/50 stuffing, 38/50 spraying) that the
 > per-IP brute-force rule missed entirely, with **0 false positives across 10M synthetic log lines**, at
-> **~315k log lines/s**.
+> **~290k log lines/s**.
 
 Kısa sürüm:
 
 > Rust security monitor; new distributed-login detector caught 88/100 simulated credential-stuffing and
-> spraying episodes (correct alarm type) that per-IP rules missed (0 false positives in 10M lines, ~315k lines/s).
+> spraying episodes (correct alarm type) that per-IP rules missed (0 false positives in 10M lines, ~290k lines/s).
 
 ## Türkçe
 
@@ -25,7 +25,7 @@ Kısa sürüm:
 > saldırıları için bir dedektör (düşük hızlı credential stuffing için popülasyon düzeyinde kural, spraying için
 > yavaş tek kaynak kuralı) ve saldırı simülatörü tasarladım; IP başına brute force kuralının hiç yakalamadığı
 > simüle edilmiş 100 dağıtık saldırı bölümünün **88'inde doğru türde alarm** üretti (stuffing 50/50, spray
-> 38/50), **10 M sentetik log satırında 0 yanlış pozitif**, saniyede **~315 bin satır**.
+> 38/50), **10 M sentetik log satırında 0 yanlış pozitif**, saniyede **~290 bin satır**.
 
 ## SOC yönü (Faz 8, ayrı madde olarak)
 
@@ -47,11 +47,14 @@ Kısa sürüm:
 |---|---|
 | 88/100 | 5 tohum × (10 stuffing + 10 spray), "tür ve kampanya uyumlu" ölçü (Faz 7.4): stuffing 50/50 (popülasyon kuralı) + spray 38/50 (36 bölüm yavaş tek-IP, 5 bölüm popülasyon kuralıyla); per-IP brute force 0/100 |
 | 0 yanlış pozitif / 10 M | `dagitik_giris`: 5 M satır dağıtık saldırılı + 5 M satır saldırısız veri |
-| ~315 k satır/sn | `--benchmark`, uçtan uca, 7 dedektör, kanalsız, tek ölçüm, Ryzen 5 7500F (2026-11-29) |
+| ~290 k satır/sn | `--benchmark`, uçtan uca, kanalsız, 3 çalıştırma (290-293 k), Ryzen 5 7500F (Faz 8F.8, 2026-12-27) |
 | 249/250 ve 1/250 | `hesap_giris`, 5 tohum × 50 bölüm: tek ve dağıtık IP (Faz 8.11 ve 8.20), yavaş saldırı (Faz 8.20) |
 
 Önceki sürümde "90/100" yazıyordu: o, herhangi bir alarmın ve zamanı örtüşen her bölümün sayıldığı daha gevşek
 "fark edildi" ölçüsüydü (spray 40/50). Faz 7.4'te iki ölçü ayrıldı; özgeçmişte sıkı olan kullanılır.
+
+2026-12-27'ye kadar hız "~315 k" yazıyordu: Faz 2'nin tek ölçümüydü. Kalıcı olay kimliği (Faz 8.3) hızı düşürdü, rakam
+yeniden ölçülüp düzeltildi.
 
 Mülakatta sorulursa söylenmesi gerekenler: veri sentetik ve üreteç aynı kişiden (döngüsellik; eşikler tek tohumda
 ayarlandı, görülmemiş tohumlar ayrı raporlandı); YP=0 gerçek trafik iddiası değil; spray'i asıl yakalayan

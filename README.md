@@ -5,14 +5,14 @@ Bir web uygulamasının (portföy yönetimi sitesi) yanında ayrı süreç olara
 şüpheli davranışta alarm üretir; alarmlar konsola, hash zincirli bir denetim kaydına, yerel bir panele ve
 Telegram'a gider.
 
-> **In short (EN):** An application-aware security monitor in Rust (~28k lines, 367 tests). It watches the
+> **In short (EN):** An application-aware security monitor in Rust (~30k lines, 409 tests). It watches the
 > HTTP access log and the site's database read-only, and detects brute force, distributed credential
 > stuffing and password spraying, injection, scanning, session hijacking and IDOR enumeration. Alarms go to
 > a tamper-evident (hash-chained, externally anchored) audit log, a local web panel and Telegram. On
 > synthetic labelled data (5 seeds × 1M lines) the distributed-login detector raised a correctly typed,
 > campaign-matched alarm for **50/50 credential stuffing episodes (population-level rule) and 38/50 password
 > spraying episodes (36 of them via its slow single-source rule)**, which the per-IP brute-force rule missed
-> entirely (0/100), with **0 false positives in 10M lines**, at **~315k log lines/s** end-to-end (single run, Ryzen 5 7500F). Synthetic
+> entirely (0/100), with **0 false positives in 10M lines**, at **~290k log lines/s** end-to-end (3 runs, Ryzen 5 7500F). Synthetic
 > results; real-traffic performance is unmeasured.
 
 ## Neden
@@ -252,14 +252,14 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
 | Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
 | Sigma: 4 örnek kural (5 tohum, Faz 1 verisi) | ilgili bölümler 50/50, YP **0**; maliyet ≈ +1,4 µs/satır (uçtan uca ~310 000 → ~214 000 satır/sn) |
+| Hız (uçtan uca, 7 dedektör, kanalsız) | ~290 000 satır/sn (3 çalıştırma, Ryzen 5 7500F, 2026-12-27) |
+| Hız (+ SQLite denetim kaydı) | ~167 000 satır/sn |
+| Hız (+ SQLite + ham olay deposu) | ~85 000 satır/sn (3 çalıştırma; makine meşgulken 61 000'e kadar düştü; günde 100 000 istek ≈ 38 MB ham kayıt) |
+| SQLi precision | 0.82-0.85 (masum `sleep (...)` aramaları; bilinen zayıflık) |
 
 Yakalama, "tür ve kampanya uyumlu" ölçüdür: alarm türü bölümün türüne uyar ve dağıtık bir alarm en çok bir
 saldırı bölümüne sayılır. Daha gevşek "fark edildi" ölçüsü (herhangi bir alarm, zamanı örtüşen her bölüme)
 ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
-| Hız (uçtan uca, 7 dedektör, kanalsız) | ~315 000 satır/sn (tek ölçüm, Ryzen 5 7500F) |
-| Hız (+ SQLite denetim kaydı) | ~170 000 satır/sn |
-| Hız (+ SQLite + ham olay deposu) | ~61 000 - 87 000 satır/sn (6 çalıştırma; günde 100 000 istek ≈ 38 MB ham kayıt) |
-| SQLi precision | 0.82-0.85 (masum `sleep (...)` aramaları; bilinen zayıflık) |
 
 ![Tespit oranı](docs/kiyas.svg)
 
@@ -289,8 +289,6 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - `hesap_giris` yavaş tahmine kör ve şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki
   tablo). "Hesap ele geçirildi" demez, "bak" der.
 - Vaka kanıtı ve üstlenme tabloları hash zincirinin dışında; zincirde yapılan işlemin kaydı var.
-- `olaylar.db` 15 saniyeden uzun kilitli kalırsa (çok yavaş disk, dosyayı tutan başka bir program) o sırada üretilen alarm
-  kalıcı kayda giremez: konsola uyarı yazılır, diğer kanallar yine denenir, alarm sonradan yeniden üretilmez.
 - Yeni bağlanan bir kaynağın ilk satırları okunup konum yazılmadan (en çok 2 sn) süreç ölürse o satırlar yeniden
   okunmayabilir. Kayıtlı konum yoksa açılışta var olan dosyanın sonundan başlanır.
 - Otomatik engelleme yok (bilinçli: yalnızca alarm).
