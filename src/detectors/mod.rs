@@ -67,6 +67,8 @@ impl Seviye {
 
 /// Toplu alarmda saklanan en çok dayanak olay (tetikleyen dahil; toplam ayrıca sayılır).
 pub const MAKS_DAYANAK: usize = 50;
+/// Alarmda saklanan en çok ilgili IP (en yeniler).
+pub const MAKS_ILGILI_IP: usize = 20;
 
 /// Zengin alarm alanları (tasarım: docs/tasarim-olay-semasi.md D5).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,6 +82,8 @@ pub struct AlarmEki {
     /// Hesap varlığı (uygulama, kullanıcı); `None`: tetikleyen olaydan.
     pub hesap: Option<(String, String)>,
     pub makine: Option<String>,
+    /// Alarmın kendi IP'si dışında ilgili IP'ler (ör. başarısız denemelerin geldiği); korelasyon kullanır.
+    pub ipler: Vec<String>,
     /// Dayanak olaylar. İşleyici tetikleyen olayı başa ekler; en çok `MAKS_DAYANAK`.
     pub dayanak: Vec<crate::olay_kaydi::OlayKimligi>,
     /// Penceredeki toplam olay (toplu alarmda dayanak listesinden büyük olabilir).
@@ -113,6 +117,17 @@ pub(crate) fn son_kimlikler(
 ) -> Vec<crate::olay_kaydi::OlayKimligi> {
     let mut v: Vec<_> = kimlikler.rev().flatten().take(MAKS_DAYANAK).collect();
     v.reverse();
+    v
+}
+
+/// En yeni `MAKS_ILGILI_IP` farklı IP. IP alanı log'dan gelir: IP olarak çözülemeyen değer alınmaz.
+pub(crate) fn ilgili_ipler<'a>(ipler: impl DoubleEndedIterator<Item = &'a str>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for ip in ipler.rev().filter(|ip| ip.trim().parse::<IpAddr>().is_ok()) {
+        if v.len() < MAKS_ILGILI_IP && !v.iter().any(|x| x == ip) {
+            v.push(ip.to_string());
+        }
+    }
     v
 }
 

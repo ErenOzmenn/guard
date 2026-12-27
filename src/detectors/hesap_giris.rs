@@ -11,7 +11,7 @@
 // yanılan kullanıcı tek oturuştur) ve giriş hesabın tanıdığı bir IP'den gelmişse alarm verilmez.
 
 use super::injection::guvenli_ozet;
-use super::{son_kimlikler, zaman_listesi, Alarm, AlarmEki, Seviye};
+use super::{ilgili_ipler, son_kimlikler, zaman_listesi, Alarm, AlarmEki, Seviye};
 use crate::ayarlar::HesapGirisAyarlari;
 use crate::olay::{Olay, OlayDedektoru};
 use crate::olay_kaydi::{OlayKaydi, OlayKimligi};
@@ -133,12 +133,19 @@ impl HesapGirisDedektoru {
         }
 
         let seri = self.hizli_seri(&anahtar, k);
-        let tanidik = self.tanidik_mi(&anahtar, k);
+        let tanidik = k
+            .kaynak_ip
+            .as_deref()
+            .is_some_and(|ip| self.tanidik_mi(&anahtar, ip, k.zaman));
         let oturuslar = self.oturuslari_al(&anahtar, k);
         let alarm = if seri.len() >= self.ayarlar.esik {
-            self.alarm(k, kullanici, &seri)
+            let mut a = self.alarm(k, kullanici, &seri);
+            a.ek.ipler = self.yabanci_ipler(&anahtar, k.zaman, seri.iter().filter_map(|b| b.ip.as_deref()));
+            a
         } else if k.kaynak_ip.is_some() && !tanidik && oturuslar.len() >= self.ayarlar.yavas_esik {
-            self.yavas_alarm(k, kullanici, &oturuslar)
+            let mut a = self.yavas_alarm(k, kullanici, &oturuslar);
+            a.ek.ipler = self.yabanci_ipler(&anahtar, k.zaman, oturuslar.iter().filter_map(|o| o.ip.as_deref()));
+            a
         } else {
             // Kişi yalnızca kendi yanlışlarını kapatır; başka IP'lerin denemeleri sayılmaya devam eder.
             let kalan: VecDeque<Oturus> = oturuslar
@@ -254,11 +261,22 @@ impl HesapGirisDedektoru {
             .collect()
     }
 
-    fn tanidik_mi(&self, anahtar: &(String, String), k: &OlayKaydi) -> bool {
-        let sinir = k.zaman - TANIDIK_SURESI;
+    fn tanidik_mi(&self, anahtar: &(String, String), ip: &str, simdi: Zaman) -> bool {
+        let sinir = simdi - TANIDIK_SURESI;
         self.tanidik
             .get(anahtar)
-            .is_some_and(|l| l.iter().any(|(ip, z)| Some(ip) == k.kaynak_ip.as_ref() && *z >= sinir))
+            .is_some_and(|l| l.iter().any(|(i, z)| i == ip && *z >= sinir))
+    }
+
+    /// Denemelerin geldiği IP'lerden hesabın tanımadıkları (korelasyon için). Sahibin kendi yanlışı, aynı ağdaki
+    /// ilgisiz alarmları bu saldırıya bağlamasın.
+    fn yabanci_ipler<'a>(
+        &self,
+        anahtar: &(String, String),
+        simdi: Zaman,
+        ipler: impl DoubleEndedIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        ilgili_ipler(ipler.filter(|ip| !self.tanidik_mi(anahtar, ip, simdi)))
     }
 
     fn tanidik_ekle(&mut self, anahtar: (String, String), k: &OlayKaydi) {
@@ -607,6 +625,7 @@ mod testler {
             olaylar[1..6].iter().map(|o| o.kimlik).collect::<Vec<_>>()
         );
         assert_eq!(a[0].ek.dayanak_toplam, 6);
+        assert_eq!(a[0].ek.ipler, [SALDIRGAN]);
         // Bir eksik deneme, dar pencere ya da kapalı kural: alarm yok.
         g.remove(1);
         assert!(calistir(&gunluk(&g)).is_empty());

@@ -509,3 +509,23 @@ toplamı. "Yalnız pencere": yavaş kural yok, eski kuralın penceresi 15 dk yer
   başarıya ulaşmayan tahmin ve kurbanla aynı IP'den gelen saldırı bu kuralla görünmez.
 - Varsayılan öğrenme penceresi 6 saate çıktı: açılış yoğun sitede uzar (üst sınır ölçülmüştü: 5 M olay 16-19 sn). Hız etkisi ayrıca
   ölçülmedi; kural yalnızca giriş olaylarında çalışır, erişim logu satırlarında erken döner.
+
+## Hesap üzerinden korelasyon (5 tohum, 2026-12-28)
+
+Komut: `cargo test --test korelasyon -- --nocapture` (derlenmiş program, web logu + JSON log; tohum başına tür başına 20 bölüm).
+Sayılan: bölümün BÜTÜN alarmları tek zincirde mi.
+
+| Bölüm | Önce | Şimdi | İstenen |
+|---|---:|---:|---:|
+| A tarar ve dener, B girer | 0 / 100 | 100 / 100 | 100 |
+| A dener, B girer ve SQL enjeksiyonu dener | 0 / 100 | 100 / 100 | 100 |
+| Aynı hesap iki ayrı IP'den ele geçirilir | 0 / 100 | 100 / 100 | 100 |
+| Masum: şifresini çok yanlış yazan kişi (tek alarm) | 0 / 100 | 0 / 100 | 0 |
+| Masum: aynı ofisten iki ayrı kişi | 0 / 100 | 0 / 100 | 0 |
+| İki ayrı olay, mağdur bildik ofisinden bir kez yanılmış | 0 / 100 | 0 / 100 | 0 |
+| Aynısı, mağdur o ofisten daha önce girmemiş | 0 / 100 | **100 / 100** | 0 |
+
+- İlk uygulamada "bildik ofis" satırı da 100/100 yanlış birleşiyordu; hesabın tanıdığı IP'ler bağ dışı bırakılınca 0 oldu.
+- Bölümlerin IP ve hesapları ayrıktır (son üç satırdaki ortak IP dışında): rakam bağın çalıştığını gösterir, gerçek trafikte ne sıklıkta
+  yanlış birleştiğini değil. Senaryolar ve kural aynı kişiden.
+- Hesap bilgisi olmayan veri (Faz 5.3 komutu, 5 tohum × 1 M satır): `--degerlendir` raporu önceki sürümle birebir aynı.

@@ -105,7 +105,7 @@ Alarma eklenen alanlar:
 | `seviye` | bilgi / düşük / orta / yüksek / kritik; dedektör varsayılanı tespit kataloğundan, Sigma'da `level` |
 | `kural` | kural kimliği: yerleşik dedektörde `guard:<tür>[:<alt kural>]`, Sigma'da `sigma:<id ya da dosya>` |
 | `teknik` | ATT&CK teknik kimliği (ör. `T1110.001`); Sigma'da `tags` içindeki `attack.tXXXX` |
-| `varliklar` | `{ ip, hesap: (uygulama, kullanıcı), makine }` (olanlar) |
+| `varliklar` | `{ ip, hesap: (uygulama, kullanıcı), makine }` (olanlar); `hesap_giris`te ek `ipler`: denemelerin geldiği, hesabın tanımadığı IP'ler (en çok 20) |
 | `dayanak` | olay kimlikleri; **ilk eleman her zaman tetikleyen olay**; toplu alarmda penceredeki son en çok 50 |
 | `dayanak_toplam` | toplu alarmda pencerede sayılan toplam olay |
 | `parmak_izi` | `SHA-256(kural ‖ tetikleyen olay kimliği)` ilk 16 bayt |

@@ -17,7 +17,7 @@
 // Bunu dış çapa yakalar (capa.rs: son hash veritabanı dışına ve isteğe bağlı Telegram'a; `--dogrula`).
 
 use crate::alert::AlarmKanali;
-use crate::detectors::Alarm;
+use crate::detectors::{Alarm, MAKS_ILGILI_IP};
 use crate::korelasyon::ZincirGirdisi;
 use chrono::DateTime;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -55,7 +55,7 @@ struct EkAlanlar {
     seviye: Option<String>,
     kural: Option<String>,
     teknik: Option<String>,
-    /// JSON: `{"ip": .., "hesap": [uygulama, kullanıcı] | null, "makine": .. | null}`
+    /// JSON: `{"ip": .., "hesap": [uygulama, kullanıcı] | null, "makine": .. | null}`, varsa `"ipler": [..]`
     varliklar: String,
     /// JSON: olay kimlikleri (onaltılık) dizisi.
     dayanak: String,
@@ -66,16 +66,20 @@ struct EkAlanlar {
 impl EkAlanlar {
     fn alarmdan(alarm: &Alarm) -> Self {
         let ek = &alarm.ek;
+        let mut varliklar = serde_json::json!({
+            "ip": alarm.ip,
+            "hesap": ek.hesap.as_ref().map(|(u, k)| [u, k]),
+            "makine": ek.makine,
+        });
+        // Yalnızca varsa: diğer alarmların metni (ve hash girdisi) önceki sürümle aynı kalır.
+        if !ek.ipler.is_empty() {
+            varliklar["ipler"] = serde_json::json!(ek.ipler);
+        }
         EkAlanlar {
             seviye: ek.seviye.map(|s| s.ad().to_string()),
             kural: ek.kural.clone(),
             teknik: ek.teknik.clone(),
-            varliklar: serde_json::json!({
-                "ip": alarm.ip,
-                "hesap": ek.hesap.as_ref().map(|(u, k)| [u, k]),
-                "makine": ek.makine,
-            })
-            .to_string(),
+            varliklar: varliklar.to_string(),
             dayanak: serde_json::Value::from(ek.dayanak.iter().map(|k| k.to_string()).collect::<Vec<_>>()).to_string(),
             dayanak_toplam: i64::try_from(ek.dayanak_toplam).unwrap_or(i64::MAX),
             parmak_izi: ek.parmak_izi.map(|p| format!("{p:032x}")),
@@ -542,8 +546,8 @@ impl OlayDeposu {
     /// kurcalanmış) kayıt atlanır ve ikinci değerde sayılır; liste düşmez.
     pub fn zincir_girdileri(&self, limit: i64) -> rusqlite::Result<(Vec<ZincirGirdisi>, usize)> {
         let mut sorgu = self.baglanti.prepare(
-            "SELECT id, tur, ip, zaman FROM
-               (SELECT id, tur, ip, zaman FROM alarmlar ORDER BY id DESC LIMIT ?1)
+            "SELECT id, tur, ip, zaman, varliklar FROM
+               (SELECT id, tur, ip, zaman, varliklar FROM alarmlar ORDER BY id DESC LIMIT ?1)
               ORDER BY id",
         )?;
         let satirlar = sorgu.query_map(params![limit], |s| {
@@ -552,24 +556,36 @@ impl OlayDeposu {
                 s.get::<_, String>(1)?,
                 s.get::<_, String>(2)?,
                 s.get::<_, String>(3)?,
+                s.get::<_, Option<String>>(4)?,
             ))
         })?;
         let mut girdiler = Vec::new();
         let mut okunamayan = 0;
         for satir in satirlar {
-            let (id, tur, ip, zaman) = satir?;
+            let (id, tur, ip, zaman, varliklar) = satir?;
+            let (hesap, ipler) = varliklar.as_deref().map(hesap_ve_ipler).unwrap_or_default();
             match DateTime::parse_from_rfc3339(&zaman) {
                 Ok(zaman) => girdiler.push(ZincirGirdisi {
                     id: Some(id),
                     tur,
                     ip,
                     zaman,
+                    hesap,
+                    ipler,
                 }),
                 Err(_) => okunamayan += 1,
             }
         }
         Ok((girdiler, okunamayan))
     }
+}
+
+/// `varliklar` metninden korelasyon alanları; okunamayan (elle kurcalanmış) alan boş sayılır.
+fn hesap_ve_ipler(metin: &str) -> (Option<(String, String)>, Vec<String>) {
+    let v: serde_json::Value = serde_json::from_str(metin).unwrap_or_default();
+    let hesap = serde_json::from_value(v["hesap"].clone()).ok();
+    let ipler: Vec<String> = serde_json::from_value(v["ipler"].clone()).unwrap_or_default();
+    (hesap, ipler.into_iter().take(MAKS_ILGILI_IP).collect())
 }
 
 /// Hash'i olmayan (zincirden önceki sürümde yazılmış) kayıtları sırayla zincire ekler.
@@ -882,6 +898,29 @@ mod testler {
         assert_eq!(idler, vec![Some(2), Some(3)]);
         assert_eq!(girdiler[0].ip, "198.51.100.77");
         assert_eq!(girdiler[0].tur, "sql_injection");
+    }
+
+    #[test]
+    fn zincir_girdisi_hesap_ve_ipleri_tasir() {
+        let depo = OlayDeposu::bellekte().unwrap();
+        let mut a = alarm("ipler");
+        a.ek.hesap = Some((String::from("site"), String::from("ayse")));
+        a.ek.ipler = vec![String::from("203.0.113.8")];
+        depo.kaydet(&a).unwrap();
+        depo.kaydet(&alarm("bos")).unwrap();
+        let (g, _) = depo.zincir_girdileri(10).unwrap();
+        assert_eq!((&g[0].hesap, &g[0].ipler), (&a.ek.hesap, &a.ek.ipler));
+        assert_eq!((&g[1].hesap, g[1].ipler.len()), (&None, 0));
+        let metin = |id: i64| -> String {
+            let sql = "SELECT varliklar FROM alarmlar WHERE id = ?1";
+            depo.baglanti.query_row(sql, [id], |s| s.get(0)).unwrap()
+        };
+        assert!(metin(1).contains("ipler"));
+        assert!(!metin(2).contains("ipler"), "ilgili IP yoksa biçim eskisi gibi");
+        assert!(depo.zinciri_dogrula().unwrap().saglam);
+        for bozuk in ["", "[]", r#"{"hesap": 5, "ipler": "x"}"#] {
+            assert_eq!(hesap_ve_ipler(bozuk), (None, Vec::new()));
+        }
     }
 
     #[test]
@@ -1407,6 +1446,7 @@ mod testler {
             teknik: Some(String::from("T1190")),
             hesap: Some((String::from("site"), String::from("ayse"))),
             makine: None,
+            ipler: Vec::new(),
             dayanak: vec![crate::olay_kaydi::OlayKimligi(7), crate::olay_kaydi::OlayKimligi(8)],
             dayanak_toplam: 2,
             parmak_izi: Some(parmak),

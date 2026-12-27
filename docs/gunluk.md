@@ -1407,3 +1407,19 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Sonuç: yavaş saldırı 1/250 → 242/250, yeni üç saldırı türü 750/750; ek yanlış alarm yalnızca beklenen durumda (50/50).
   Ayrıntı `docs/olcumler.md`. Hızlı kuralın sonuçları sütun sütun aynı. Ayarlar panele eklendi (bu kuralın ayarı panelde hiç yoktu).
 - Yayında (C.16): ortak `demo` hesabı sürekli denenirse yeni ziyaretçinin girişi yavaş tahmin alarmı verebilir.
+
+### 2026-12-28 — Zincirleri hesap üzerinden de bağlamak
+- Bugün: zincir yalnızca IP'ye göre. Saldırgan IP değiştirince kopuyor. Ayrıca `hesap_giris` türünün aşaması tanımlı değil: bu
+  alarmlar hiçbir zincire girmiyor (8.11'de eklenirken unutulmuş).
+- Tasarım:
+  - `hesap_giris` "kimlik bilgisi erişimi" aşaması olur ve başarısız denemelerin IP'lerini taşır (`varliklar.ipler`, en çok 20, yalnızca
+    varsa yazılır; eski kayıtların hash'i değişmez). Eski alarmlarda bu alan yok, geriye dönük doldurulmaz.
+  - Bir alarm üç anahtara bağlanır: kendi IP'si, denemelerin IP'leri, hesabı (uygulama + kullanıcı). Aynı anahtarda en çok 60 dk
+    arayla gelen alarmlar aynı zincirdedir. IP kuralının sonucu hesap bilgisi olmayan alarmlarda değişmez.
+  - En az iki aşama şartı kalır; ek olarak hesabı bilinen bir alarm içeren ve en az iki farklı türe ya da kaynağa yayılan tek
+    aşamalı grup da gösterilir (A'dan deneme, B'den giriş).
+- Bilinen risk: ortak IP (NAT) ve ortak hesap ilgisiz alarmları köprüleyebilir. Ölçülecek, gizlenmeyecek.
+- Ölçüm: `tests/korelasyon.rs`, derlenmiş programla web logu + JSON log üzerinden (5 tohum): IP değiştiren saldırılar ve masumlar.
+- Sonuç: IP değiştiren saldırı 0/300 → 300/300 tek zincirde; Faz 5.3 raporu 5 tohumda birebir aynı. İlk sürüm, mağdurun kendi
+  yanlışı yüzünden aynı ofisteki ilgisiz alarmı da bağlıyordu; hesabın tanıdığı IP'ler artık bağ kurmuyor. Hiç girilmemiş ortak ağ
+  durumu kaldı (100/100 yanlış birleşme), belgelendi. Panelde geçici klasörde gözle bakıldı.

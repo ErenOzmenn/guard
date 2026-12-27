@@ -28,10 +28,16 @@ export async function ac() {
     const kart = ogeYap("article", "zincir");
     const baslik = ogeYap("div", "zincir-baslik");
     baslik.append(
-      ogeYap("span", "zincir-kaynak", z.kaynak),
+      ogeYap("span", "zincir-kaynak", z.hesaplar.length ? z.hesaplar.join(", ") : z.kaynak),
       ogeYap("span", "soluk", `${zamanYaz(z.baslangic)} → ${zamanYaz(z.bitis)}`),
       ogeYap("span", "soluk", `${z.alarm_sayisi} alarm`),
     );
+    // Hesap üzerinden bağlanan zincirde hangi IP'lerin birleştiği (IP'ler: alarmların ve denemelerin geldiği).
+    if (z.hesaplar.length && z.kaynaklar.length) {
+      const kalan = z.kaynak_sayisi - z.kaynaklar.length;
+      const ipler = `${z.kaynak_sayisi} IP: ${z.kaynaklar.join(", ")}${kalan > 0 ? ` (+${kalan})` : ""}`;
+      kart.append(ogeYap("div", "zincir-ipler", ipler));
+    }
     if (z.ilerleyen) {
       const rozet = ogeYap("span", "ilerleyen", "ilerleyen");
       rozet.title = "Aşamalar keşiften etkiye doğru sırayla görüldü";
@@ -46,7 +52,7 @@ export async function ac() {
       baslik.append(bag);
     }
     if (bosta.length) {
-      baslik.append(dugme(`Vakaya ekle (${bosta.length} alarm)`, () => vakayaEkle(bosta, `Saldırı zinciri: ${z.kaynak}`)));
+      baslik.append(dugme(`Vakaya ekle (${bosta.length} alarm)`, () => vakayaEkle(bosta, `Saldırı zinciri: ${z.hesaplar[0] || z.kaynak}`)));
     }
     const serit = ogeYap("div", "asama-serit");
     const gorulen = new Set(z.asamalar);
@@ -61,11 +67,14 @@ export async function ac() {
         turEtiketi(a.tur),
         Object.assign(ogeYap("span", "adim-asama", a.asama_adi), { title: `MITRE ATT&CK (yaklaşık): ${a.attack_taktigi}` }),
       );
+      if (z.kaynak_sayisi > 1) li.append(ogeYap("span", "ip", a.ip));
+      if (z.hesaplar.length > 1 && a.hesap) li.append(ogeYap("span", "soluk", a.hesap));
       if (a.id !== null && a.id !== undefined) li.append(ogeYap("span", "soluk", `#${a.id}`));
       adimlar.append(li);
     }
     if (z.atlanan_adim > 0) adimlar.append(ogeYap("li", "soluk", `… ${z.atlanan_adim} adım daha`));
-    kart.append(baslik, serit, adimlar);
+    kart.prepend(baslik);
+    kart.append(serit, adimlar);
     liste.append(kart);
   }
 }

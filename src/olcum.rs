@@ -497,6 +497,8 @@ fn korelasyon_olc(
             tur: a.tur.to_string(),
             ip: a.ip.clone(),
             zaman: a.zaman,
+            hesap: a.ek.hesap.clone(),
+            ipler: a.ek.ipler.clone(),
         })
         .collect();
     let zincirler = zincirle(&girdiler, chrono::TimeDelta::minutes(ZINCIR_BOSLUGU_DK));

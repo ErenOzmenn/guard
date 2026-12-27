@@ -304,6 +304,7 @@ button.bag { padding: 0; border: 0; background: none; color: var(--vurgu); text-
 .zincir { background: var(--yuzey); border: 1px solid var(--kenar); border-radius: 10px; padding: 14px 16px; box-shadow: var(--golge); }
 .zincir-baslik { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin-bottom: 10px; }
 .zincir-kaynak { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-weight: 600; overflow-wrap: anywhere; }
+.zincir-ipler { font-size: 13px; color: var(--soluk); margin-bottom: 10px; overflow-wrap: anywhere; }
 .ilerleyen { font-size: 12px; font-weight: 600; color: var(--tehlike); border: 1px solid currentColor; border-radius: 10px; padding: 0 8px; }
 .asama-serit { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-bottom: 10px; }
 .asama { font-size: 12px; text-align: center; padding: 4px 2px; border-radius: 6px; background: var(--zemin); color: var(--soluk); border: 1px dashed var(--kenar); }

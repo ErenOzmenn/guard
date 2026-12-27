@@ -90,7 +90,7 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 Her alarm bir **kanıt** listesi taşır ("hangi kural, hangi sayılar, hangi eşik"): panelde "Neden?",
 `--acikla` ve replay çıktısında görünür.
 
-**Korelasyon (Faz 5.3):** aynı kaynağın en az iki farklı aşamaya yayılan alarmları (keşif → ilk erişim → kimlik
+**Korelasyon (Faz 5.3):** aynı kaynağın ya da aynı hesabın (saldırgan IP değiştirse de) farklı aşamalara yayılan alarmları (keşif → ilk erişim → kimlik
 bilgisi erişimi → etki, aralarında en çok 60 dk) tek bir saldırı zincirinde gösterilir: panelde "Zincirler"
 sekmesi, komut satırında `--korelasyon`. Sorgu anında hesaplanır, denetim kaydına yazmaz. Tasarım:
 [docs/tasarim-korelasyon.md](docs/tasarim-korelasyon.md).
@@ -251,6 +251,7 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
 | Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
+| Korelasyon: IP değiştiren saldırı (5 tohum, 300 bölüm, kendi senaryomuz) | bütün alarmları tek zincirde: **300/300** (hesap bağından önce 0/300); aynı ofisten iki ilgisiz kullanıcı 0/100 birleşti. Mağdur daha önce girmediği ortak ağdan yanılmışsa ilgisiz alarm da bağlanır: 100/100 |
 | Sigma: 4 örnek kural (5 tohum, Faz 1 verisi) | ilgili bölümler 50/50, YP **0**; maliyet ≈ +1,4 µs/satır (uçtan uca ~310 000 → ~214 000 satır/sn) |
 | Hız (uçtan uca, 7 dedektör, kanalsız) | ~290 000 satır/sn (3 çalıştırma, Ryzen 5 7500F, 2026-12-27) |
 | Hız (+ SQLite denetim kaydı) | ~167 000 satır/sn |
@@ -284,8 +285,9 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
 - Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force ve tarama dedektörlerinin IP sayısı).
 - Sigma: yalnızca web sunucusu alt kümesi; değerler log'da yazıldığı haliyle (URL çözümü yok) karşılaştırılır;
   ölçüm döngüsel (örnek kurallar ve üreteç aynı kişiden), SigmaHQ kurallarıyla uyumluluk ölçülmedi.
-- Korelasyon yalnızca kaynak IP üzerinden bağlar: saldırgan IP değiştirirse zincir kopar, paylaşılan IP (NAT)
-  farklı kişileri tek zincirde gösterebilir; hesap üzerinden bağlama yok.
+- Korelasyon IP ve hesap üzerinden bağlar. Hesap yalnızca `hesap_giris` ve `hesap_riski` alarmlarında bilinir; taramayı hiç
+  deneme yapmadığı bir IP'den yapan saldırganın zinciri kopar. Paylaşılan IP (NAT) ya da ortak hesap farklı kişileri tek
+  zincirde gösterebilir.
 - `hesap_giris` şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki tablo). "Hesap ele
   geçirildi" demez, "bak" der. 6 saate 5 deneme sığmayacak kadar yavaş, başarıya ulaşmayan ya da hesabın tanıdığı IP'den
   gelen (aynı ağ) tahmini görmez. Tanıdık IP listesi bellekte: yeniden başlatma en çok öğrenme penceresini geri getirir.

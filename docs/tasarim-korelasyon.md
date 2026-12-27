@@ -12,9 +12,9 @@ giriş formuna kaba kuvvet uygular; panelde bunlar birbirinden bağımsız üç 
 |---|---|---|
 | Ne bağlanır | **Kaydedilmiş alarmlar** (olay değil) | Alarm zaten "şüpheli" süzgecinden geçmiş; ham olayları bağlamak çok gürültülü olur ve tüm olayları saklamayı gerektirir. Dedektörlere dokunulmaz. |
 | Ne zaman | **Sorgu anında** (panel `/api/zincirler`, CLI `--korelasyon`, `--degerlendir` raporu) | Zincir, alarmlardan her an yeniden hesaplanabilir türetilmiş bilgidir. Denetim kaydına (hash zinciri) yeni kayıt türü eklenmez; korelasyon kuralı değişince geçmiş yeniden yorumlanır. |
-| Bağlama anahtarı | **Kaynak**: `ip_anahtari` (IPv4 olduğu gibi, IPv6 /64) | Alarmların tamamında olan tek ortak alan. |
-| Zincir sınırı | Aynı kaynağın ardışık iki alarmı arasında en çok **60 dk** (`ZINCIR_BOSLUGU_DK`) | Daha uzun sessizlik yeni zincir başlatır. Sabittir (ayar değil): ölçüm bu değerle yapıldı. |
-| Zincir sayılma şartı | En az **2 farklı aşama** | Tek aşamalı tekrarlar (aynı taramanın 5 alarmı) zaten alarm listesinde; zincir "ilerleme" bilgisi taşımalı. |
+| Bağlama anahtarı | **Kaynak** (`ip_anahtari`: IPv4 olduğu gibi, IPv6 /64) ve 2026-12-28'den beri **hesap** (uygulama + kullanıcı). `hesap_giris` ayrıca başarısız denemelerin IP'lerine bağlanır. Bağ geçişlidir. | IP değiştiren saldırgan tek zincirde kalır. Hesabın tanıdığı IP (sahibin kendi yanlışı) bağ kurmaz. |
+| Zincir sınırı | Aynı kaynağın ya da hesabın ardışık iki alarmı arasında en çok **60 dk** (`ZINCIR_BOSLUGU_DK`) | Daha uzun sessizlik yeni zincir başlatır. Sabittir (ayar değil): ölçüm bu değerle yapıldı. |
+| Zincir sayılma şartı | En az **2 farklı aşama**; ya da hesabı bilinen bir alarm ve en az 2 farklı tür veya kaynak | Tek aşamalı tekrarlar (aynı taramanın 5 alarmı) zaten alarm listesinde; zincir "ilerleme" bilgisi taşımalı. |
 | Sıralama | Aşama sayısı, sonra son alarm zamanı (yeni önce) | En ileri gitmiş saldırı en üstte. |
 
 ## Aşamalar
@@ -26,7 +26,7 @@ eşleme bu projenin kararıdır, ATT&CK'in resmî eşlemesi değildir.
 |---|---|---|
 | 1. Keşif | Reconnaissance (TA0043) | `tarama`, `saldiri_araci`, `cok_404` |
 | 2. İlk erişim | Initial Access (TA0001), açık uygulamayı istismar | `sql_injection`, `xss` |
-| 3. Kimlik bilgisi erişimi | Credential Access (TA0006) | `brute_force`, `dagitik_giris`, `oturum_ele_gecirme` |
+| 3. Kimlik bilgisi erişimi | Credential Access (TA0006) | `brute_force`, `dagitik_giris`, `hesap_giris`, `oturum_ele_gecirme` |
 | 4. Etki | Impact (TA0040) / hedefe ulaşma | `hesap_riski`, `id_tarama` |
 
 Tartışmalı yerleşimler:
@@ -45,13 +45,16 @@ tarama). Bu bir öncelik ipucudur, kesin hüküm değildir.
 
 ## Sınırlar (bilinçli)
 
-- **Hesap üzerinden bağlama yok.** Alarm kaydında hesap alanı yok; kullanıcı adı yalnızca maskelenmiş açıklama
-  metninde geçiyor ve metinden ayrıştırmak kırılgan olur. Hesap tabanlı alarmlar (`hesap_riski`) hesabın SON
-  giriş IP'siyle kaydedildiği için, saldırgan kendi IP'siyle giriş yaptıysa zincire yine bağlanır.
-  Saldırgan IP değiştirirse (ör. tarama bir IP'den, giriş başka IP'den) zincir kopar.
+- **Hesap yalnızca bazı alarmlarda bilinir** (`hesap_giris`, `hesap_riski`). Erişim logu alarmları (tarama, SQLi, kaba
+  kuvvet) hesaba ancak IP üzerinden bağlanır: saldırgan taramayı hiçbir denemede kullanmadığı bir IP'den yaparsa zincir kopar.
+- **Yavaş tahmin:** denemelerin IP'si giriş anında bağlanır; o IP'nin girişten 60 dk'dan önceki alarmı zincire girmez.
+  Bir oturuşta birden çok IP varsa o oturuşun IP'leri taşınmaz.
+- **2026-12-28 öncesi `hesap_giris` alarmlarında** deneme IP'leri yok; onlar yalnızca giriş IP'si ve hesapla bağlanır.
+- **Ortak hesap** (ör. herkese açık demo hesabı) ilgisiz ziyaretçileri tek zincirde toplayabilir.
 - **Dağıtık alarmlar** (`dagitik_giris` popülasyon kuralı, kaynak `dağıtık`) bir IP'ye ait değil: zincire
   girmez. Yavaş tek-IP kuralının `dagitik_giris` alarmı IP taşır ve girer.
-- **Aynı NAT / paylaşılan IP**: farklı kişilerin alarmları aynı kaynağa düşerse sahte zincir oluşabilir.
+- **Aynı NAT / paylaşılan IP**: farklı kişilerin alarmları aynı kaynağa düşerse sahte zincir oluşabilir. Mağdurun hiç
+  girmediği bir ortak ağdan yaptığı tek yanlış da bağ kurar (ölçüldü: 100/100).
 - Panel ve CLI en çok son **5000** alarmı (`ZINCIR_GIRDI_SINIRI`) değerlendirir; zincir başına en çok
   **50** adım listelenir (gerisi sayılır).
 - Korelasyon yeni alarm üretmez ve Telegram'a bildirim göndermez (ilk sürüm yalnızca görüntüleme).
