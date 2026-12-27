@@ -4,7 +4,7 @@
 //! (8.12) yeniden başlatmada durum kurma buradan okunur. Denetim kaydından ayrıdır: kişisel veri içerir, boyutu
 //! büyür ve süre/kota ile silinir. Silme YALNIZCA `temizle` ile (süre ya da kota) yapılır.
 
-use crate::olay_kaydi::SaklananOlay;
+use crate::olay_kaydi::{DosyaParmakIzi, SaklananOlay};
 use chrono::{DateTime, FixedOffset};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -251,6 +251,20 @@ impl HamDepo {
             .query_row(
                 "SELECT konum FROM kaynak_konumlari WHERE kaynak = ?1",
                 params![kaynak],
+                |s| s.get(0),
+            )
+            .optional()
+    }
+
+    /// Dosyanın, kaynağın herhangi bir uygulama adıyla (`<kaynak>` ya da `<kaynak>:<uygulama>`) yazılmış en ileri konumu.
+    pub fn dosya_konumu(&self, kaynak: &str, parmak: DosyaParmakIzi) -> rusqlite::Result<Option<String>> {
+        self.baglanti
+            .query_row(
+                "SELECT konum FROM kaynak_konumlari
+                  WHERE (kaynak = ?1 OR substr(kaynak, 1, length(?1) + 1) = ?1 || ':')
+                    AND substr(konum, 1, length(?2)) = ?2
+                  ORDER BY CAST(substr(konum, length(?2) + 1) AS INTEGER) DESC LIMIT 1",
+                params![kaynak, format!("dosya:{parmak}:")],
                 |s| s.get(0),
             )
             .optional()
@@ -789,6 +803,21 @@ mod testler {
             "aynı kimlik ikinci kez yazılmaz"
         );
         assert_eq!(d.konum("erisim_logu").unwrap().as_deref(), Some("dosya:ab:20"));
+        // 8F.3: aynı dosyanın başka uygulama adıyla yazılmış konumu; en ileri bayt (sayı olarak), yalnızca o dosya ve kaynak.
+        let (bu, baska) = (DosyaParmakIzi([1; 16]), DosyaParmakIzi([2; 16]));
+        let yaz = [
+            ("erisim_logu:a", bu, 9),
+            ("erisim_logu:b", bu, 100),
+            ("json:c", bu, 500),
+            ("erisim_logu:d", baska, 700),
+        ]
+        .map(|(k, p, b)| (String::from(k), format!("dosya:{p}:{b}")));
+        d.yaz_konumlu(&[], &yaz).unwrap();
+        assert_eq!(
+            d.dosya_konumu("erisim_logu", bu).unwrap(),
+            Some(format!("dosya:{bu}:100"))
+        );
+        assert_eq!(d.dosya_konumu("erisim_logu", DosyaParmakIzi([3; 16])).unwrap(), None);
         // Konum yazılamazsa olaylar da yazılmaz (tek işlem): tablo kaldırılınca hata ve olay sayısı aynı.
         d.baglanti.execute_batch("DROP TABLE kaynak_konumlari").unwrap();
         assert!(d.yaz_konumlu(&[olay(3, z(0), "/c")], &k("dosya:ab:30")).is_err());

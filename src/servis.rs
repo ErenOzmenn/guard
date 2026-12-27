@@ -298,10 +298,15 @@ pub async fn calistir(
             .kayitli_konum(kaynak)
             .map_or(takip::Baslangic::Son, takip::Baslangic::Devam)
     };
-    let (log_baslangic, log_siniri) = acilis_baslangici(
-        Path::new(&ayarlar.kaynaklar.log_yolu),
-        baslangic(crate::isleyici::KAYNAK_ERISIM_LOGU),
-    );
+    let log_yolu = Path::new(&ayarlar.kaynaklar.log_yolu);
+    let log_baslangic = if bastan {
+        takip::Baslangic::Bastan
+    } else {
+        isleyici
+            .log_konumu(log_yolu)
+            .map_or(takip::Baslangic::Son, takip::Baslangic::Devam)
+    };
+    let (log_baslangic, log_siniri) = acilis_baslangici(log_yolu, log_baslangic);
     let log_sessizlik = |a: &Ayarlar| {
         (a.kaynaklar.log_sessizlik_dk > 0).then(|| chrono::TimeDelta::minutes(a.kaynaklar.log_sessizlik_dk as i64))
     };

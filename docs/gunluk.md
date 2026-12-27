@@ -1322,3 +1322,16 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Yan düzeltme: `KILIT_BEKLEME` yorumu 8F.1 öncesi davranışı anlatıyordu.
 - Denenmedi: gerçek `olaylar.db` ile göç (testler geçici dosyalarda). Göç süresi 8F.8'de yeniden ölçülecek: tablo artık
   sürüm 1 dosyada da yeniden kuruluyor, 8.20'deki rakam eskidi.
+
+### 2026-12-27 — 8F.3 Olay kimliğinde uygulama
+- Karar F2 kullanıcı onayıyla kesinleşti: varsayılan `site` adında kimlikler ve konum anahtarı bugünküyle aynı.
+- Plan: başka adlarda erişim logu ve site veritabanı kimliğinin girdisi `<kaynak>:<uygulama>`, erişim logunun konum anahtarı
+  `erisim_logu:<uygulama>` olur. JSON kaynağı adını zaten taşıyor, TLS hedefini; ikisi değişmez. `kaynak` alanı da değişmez.
+- Tuzak: adı değişen ya da zaten başka ad kullanan kurulum yeni anahtarla konumunu bulamaz, dosyanın sonundan başlar ve
+  kapalıyken yazılanları kaçırırdı. Kendi konumu yoksa aynı dosyanın (parmak izi aynı) başka adla yazılmış konumu kullanılır.
+- Önce düşen testler: ikinci uygulamanın 12 web ve 6 giriş olayının hepsi kayboluyordu; düzeltmeden sonra ayrı ayrı 12 ve 6,
+  her saldırıdan ikişer alarm, iki konum; ikinci taramada aynı. Varsayılan ad için sabit kimlikler Rust dışında hesaplandı.
+- Bilerek bozma: web ve site DB kimliği, varsayılan adın korunması, konum anahtarı, dosya parmak izi koşulu, kendi konumunun
+  önceliği ve servisin yedek konumu; yedisi de yakalandı.
+- Denenmedi: aynı depoya aynı anda canlı yazan iki guard süreci (taramalar sırayla çalıştırıldı).
+- Kalan sınır: ad değişimi ile log rotasyonu servis kapalıyken birlikte olursa dosya sondan izlenir, arada yazılanlar kaçar.

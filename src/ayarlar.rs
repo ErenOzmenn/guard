@@ -428,7 +428,7 @@ impl Default for KaynakAyarlari {
             log_yolu: String::from("test-data/sample.log"),
             site_db: String::new(),
             site_db_kontrol_sn: 5,
-            uygulama: String::from("site"),
+            uygulama: String::from(crate::olay_kaydi::VARSAYILAN_UYGULAMA),
             json: Vec::new(),
             log_sessizlik_dk: 0,
         }

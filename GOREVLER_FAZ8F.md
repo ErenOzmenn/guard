@@ -17,7 +17,7 @@
 | No | Karar | Durum |
 |---|---|---|
 | F1 | Alarm deposu yazılamıyorsa okuma bekler. Yalnızca ham depo yazılamıyorsa tespit sürer; sınırlı bekletme dolunca eksik dayanak açıkça kaydedilir. | kesin (kullanıcı onayı, 2026-12-27) |
-| F2 | Varsayılan `site` adı bugünkü olay kimliklerini korur; yalnızca başka uygulama adları yeni biçimi alır. | öneri, 8F.3 başlarken kesinleşir |
+| F2 | Varsayılan `site` adı bugünkü olay kimliklerini korur; yalnızca başka uygulama adları yeni biçimi alır. | kesin, kullanıcı onayı 2026-12-27 |
 
 ## Sıra ve sahip
 
@@ -99,7 +99,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 - **Testler:** iki seri 2 alarm, tekrar okumada 2; eski şemalardan göç; yarıda kesilen göç; alarm kimlikleri, vaka bağları,
   kanıt, zincir ve çapa aynı.
 
-### [ ] 8F.3 Olay kimliğinde uygulama (O3)
+### [x] 8F.3 Olay kimliğinde uygulama (O3)
 - **Bugün:** web ve site veritabanı kimliğinde uygulama adı yok; aynı depoya yazan ikinci uygulamanın 12 olayı ve alarmı kayboldu.
   Okuma konumu anahtarı `erisim_logu` da ortak.
 - **Yap:** F2'ye göre. Alarm parmak izi olay kimliğinden türediği için kendiliğinden ayrılır (8F.2 gerekir).
@@ -122,3 +122,6 @@ sonuç türleri (Faz 9 planı).
 - 2026-12-27 — `src/giris.rs`, `degistir`: kullanıcı ekleme, silme, rol ve şifre değişiminde "basarili" eylemi dosya
   yazılmadan ÖNCE kaydediliyor (8F.7'deki ayar kaydıyla aynı kalıp). Dosya yazılamazsa kayıtta önce "basarili", sonra
   "basarisiz" kalır. Kod okunarak bulundu, denenmedi. Üretmek için: kullanıcı dosyasını yazılamaz yapıp panelden kullanıcı ekle.
+- 2026-12-27 — `src/isleyici.rs`, `depodan_ogren`: açılışta depodaki BÜTÜN uygulamaların olaylarından öğreniliyor. Aynı depoyu
+  paylaşan iki guard'da web dedektörleri (IP'ye göre sayar, uygulamaya bakmaz) öbür uygulamanın olaylarını da sayabilir;
+  yeniden başlatma sonrası sayım normalden farklı olur. Kod okunarak bulundu, denenmedi.

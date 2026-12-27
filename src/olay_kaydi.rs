@@ -9,6 +9,7 @@ use crate::site_db::HesapOlayi;
 use crate::tls::TlsGozlemi;
 use chrono::{DateTime, FixedOffset};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
@@ -23,7 +24,21 @@ pub const PARMAK_IZI_BAYT: usize = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OlayKimligi(pub u128);
 
+/// `kaynaklar.uygulama` varsayılanı.
+pub const VARSAYILAN_UYGULAMA: &str = "site";
+
+/// Erişim logu ve site veritabanının uygulamaya ayrılmış anahtarı (8F.3): aynı depoya yazan iki uygulamanın kimlikleri
+/// ve okuma konumları karışmasın. Varsayılan adda kaynak adının kendisi: önceki sürümlerin kimlikleri değişmez.
+pub fn kaynak_anahtari<'a>(kaynak: &'a str, uygulama: &str) -> Cow<'a, str> {
+    if uygulama == VARSAYILAN_UYGULAMA {
+        Cow::Borrowed(kaynak)
+    } else {
+        Cow::Owned(format!("{kaynak}:{uygulama}"))
+    }
+}
+
 impl OlayKimligi {
+    /// `kaynak`: birden çok uygulamada aynı adı taşıyan kaynakta `kaynak_anahtari`.
     pub fn hesapla(kaynak: &str, konum: &Konum, zaman: &DateTime<FixedOffset>) -> Self {
         let mut h = Sha256::new();
         h.update(kaynak.as_bytes());
@@ -348,7 +363,7 @@ impl OlayKaydi {
             _ => Sonuc::Bilinmiyor,
         };
         OlayKaydi {
-            kimlik: OlayKimligi::hesapla(kaynak, konum, &kayit.zaman),
+            kimlik: OlayKimligi::hesapla(&kaynak_anahtari(kaynak, uygulama), konum, &kayit.zaman),
             kaynak: kaynak.to_string(),
             uygulama: uygulama.to_string(),
             zaman: kayit.zaman,
@@ -365,6 +380,11 @@ impl OlayKaydi {
     /// Kaynak arayüzünden gelen olaydan (site DB, TLS).
     pub fn kaynaktan(o: KaynakOlayi, kaynak: &str, uygulama: &str) -> Self {
         let konum = o.konum;
+        // TLS konumu hedefi zaten taşıyor.
+        let anahtar = match &o.olay {
+            SahipliOlay::Hesap(_) => kaynak_anahtari(kaynak, uygulama),
+            SahipliOlay::Tls(_) => Cow::Borrowed(kaynak),
+        };
         let (zaman, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, uygulama, govde) = match o.olay {
             SahipliOlay::Hesap(h) => {
                 let (kategori, eylem, sonuc, ip, kullanici) = match &h {
@@ -435,7 +455,7 @@ impl OlayKaydi {
             }
         };
         OlayKaydi {
-            kimlik: OlayKimligi::hesapla(kaynak, &konum, &zaman),
+            kimlik: OlayKimligi::hesapla(&anahtar, &konum, &zaman),
             kaynak: kaynak.to_string(),
             uygulama,
             zaman,
@@ -562,6 +582,39 @@ mod testler {
             OlayKimligi::hesapla("a", &Konum(String::from("bc")), &z())
         );
         assert_eq!(a.to_string().len(), 32);
+    }
+
+    /// 8F.3: varsayılan adda kimlikler 8F.3 öncesiyle birebir (değerler Rust dışında, D3 tanımından hesaplandı); başka
+    /// uygulama adında ayrı.
+    #[test]
+    fn kimlik_uygulamaya_bagli_varsayilan_adda_degismez() {
+        let t = DateTime::parse_from_rfc3339("2026-12-01T10:00:00+03:00").unwrap();
+        let web = |uygulama: &str| {
+            let mut l = log("203.0.113.1", 401);
+            l.zaman = t;
+            OlayKaydi::logdan(l, "erisim_logu", uygulama, &Konum::satir(3))
+        };
+        let giris = |uygulama: &str| {
+            let olay = HesapOlayi::Giris {
+                kullanici: String::from("ayse"),
+                ip: String::from("198.51.100.4"),
+                basarili: false,
+                zaman: t,
+            };
+            let o = KaynakOlayi {
+                olay: SahipliOlay::Hesap(olay),
+                konum: Konum::db("giris_denemeleri", 7),
+            };
+            OlayKaydi::kaynaktan(o, "site_db", uygulama)
+        };
+        assert_eq!(web("site").kimlik.to_string(), "01a2306735807abdf558d9af6804aa0c");
+        assert_eq!(giris("site").kimlik.to_string(), "01a2306735800785f119eeb67cfec223");
+        for uret in [&web as &dyn Fn(&str) -> OlayKaydi, &giris] {
+            assert_ne!(uret("site").kimlik, uret("blog").kimlik);
+            assert_ne!(uret("dukkan").kimlik, uret("blog").kimlik);
+            assert_eq!(uret("blog").kimlik, uret("blog").kimlik);
+            assert_eq!(uret("site").kaynak, uret("blog").kaynak, "kaynak adı değişmez");
+        }
     }
 
     #[test]

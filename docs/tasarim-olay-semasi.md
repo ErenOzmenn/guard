@@ -74,6 +74,11 @@ depo yazımını ~20 kat yavaşlatıyordu (7 000 satır/sn); zaman önekli kimli
 | Site DB | `db:<tablo>:<satır id>` |
 | TLS | `tls:<hedef>:<zaman>` |
 
+- **Uygulama (8F.3):** aynı ham depoya birden çok uygulama yazabilir. Erişim logu ve site DB'de `kaynak` girdisi, uygulama adı
+  varsayılan `site` değilse `<kaynak>:<uygulama>` olur; varsayılan adda kimlikler önceki sürümlerle birebir aynıdır. JSON
+  kaynağının adı (`json:<uygulama>`) ve TLS konumu (hedef) bunu zaten taşır. Olayın `kaynak` alanı değişmez. Sınır: adı
+  `site` olmayan kurulumda ya da ad değişince kimlikler de değişir; eski satırlar `--bastan` ya da tek seferlik taramayla
+  yeniden okunursa olayları ve alarmları ikinci kez yazılır.
 - **Dosya parmak izi:** dosyanın ilk 1 KiB'ının SHA-256'sı (ilk satır dahil; dosya 1 KiB'tan kısaysa o anki
   içerik ve uzunluk, dosya büyüyünce parmak izi değişmesin diye "ilk tam satıra kadar, en çok 1 KiB"). Windows'ta
   `same-file` dosya numarasını dışarı vermediği için kalıcı ve platformdan bağımsız kimlik budur. Sınır: ilk
@@ -208,8 +213,9 @@ alarm yalnızca uyarı basıyor, konum ilerliyordu. Şimdi:
   kalanı 7.13'teki mantıkla okunur.
 - Uygulama (8.12): kayıtlı konum son kalıcı satırın **başı** (`dosya:<parmak>:<bayt>`, olay kimliğiyle aynı metin).
   Devamda okuyucu o bayta konumlanır ve o satır atlanır (zaten işlenmiş); bozuk ve eşlenmeyen satırların konumu
-  da ilerler. Konum yalnızca dosya kaynakları için tutulur (erişim logu, JSON kaynakları; anahtar `erisim_logu`,
-  `json:<uygulama>`; bu yüzden JSON kaynaklarında uygulama adı tekil olmak zorunda). Site DB kaynağı açılışta
+  da ilerler. Konum yalnızca dosya kaynakları için tutulur (erişim logu, JSON kaynakları; anahtar `erisim_logu`
+  (varsayılan dışı adda `erisim_logu:<uygulama>`, 8F.3; bu adla konum yoksa aynı parmak izli dosyanın başka adla yazılmış en
+  ileri konumu kullanılır), `json:<uygulama>`; bu yüzden JSON kaynaklarında uygulama adı tekil olmak zorunda). Site DB kaynağı açılışta
   kendi tarihçesinden öğrenir (değişmedi) ve durum kurmada atlanır; TLS durumsuz.
 - Bilinen sınır: kesinti 1 ile 2 arasında olursa yeniden üretilen alarm olay veritabanında tekilleşir, ama
   Telegram ve panel kanalına ikinci kez gidebilir (kanallar "yeni mi" bilgisini almıyor).

@@ -1320,3 +1320,79 @@ fn ayni_saniyede_iki_seri_iki_alarm() {
         assert_ne!(alarmlar[0].1, alarmlar[1].1, "dayanaklar ayrı olmalı");
     }
 }
+
+impl Ortam {
+    /// Yalnızca erişim logu ve site veritabanı, verilen uygulama adıyla.
+    fn uygulama_ayari(&self, uygulama: &str, site_db: &str) {
+        let ayar = json!({
+            "panel": {"port": self.port},
+            "kaynaklar": {"uygulama": uygulama, "log_yolu": "web.log", "site_db": site_db, "json": []}
+        });
+        std::fs::write(self.dizin.join("guard.json"), ayar.to_string()).unwrap();
+    }
+}
+
+fn web_durumlu(durum: u16, ip: &str) -> String {
+    web("/giris", ip, "test").replace(" 200 ", &format!(" {durum} "))
+}
+
+/// 8F.3: aynı depoya yazan iki uygulama. İçerikleri birebir aynı olsa da (en zor durum: kaynak, konum, zaman eşit)
+/// olaylar, alarmlar ve okuma konumları ayrı; yeniden tarama hiçbirini çoğaltmaz.
+#[test]
+fn iki_uygulama_ayni_depoda_ayri_kalir() {
+    let o = Ortam::yeni("ayni-depo");
+    let mut satirlar: Vec<String> = (0..5).map(|_| web_durumlu(401, "203.0.113.7")).collect();
+    satirlar.extend((0..7).map(|_| web_durumlu(200, "192.0.2.8")));
+    o.ekle("web.log", &satirlar);
+    let site = o.db("site.sqlite");
+    site.execute_batch(
+        "CREATE TABLE kullanicilar (id, kullanici_adi);
+         CREATE TABLE giris_denemeleri (id, kullanici_adi, ip, basarili, zaman);
+         CREATE TABLE sifre_degisiklikleri (id, kullanici_id, ip, zaman);
+         CREATE TABLE islemler (id, kullanici_id, sembol, tur, adet, fiyat, zaman);",
+    )
+    .unwrap();
+    for i in 0..6 {
+        site.execute(
+            "INSERT INTO giris_denemeleri VALUES (?1, 'bir', '203.0.113.9', ?2, ?3)",
+            rusqlite::params![i + 1, i == 5, once(100 - i).to_rfc3339()],
+        )
+        .unwrap();
+    }
+    drop(site);
+    for tur in 0..2 {
+        for uygulama in ["site", "blog"] {
+            o.uygulama_ayari(uygulama, "site.sqlite");
+            assert_eq!(o.calistir(&[]).status.code(), Some(0), "{}", o.oku("hata.txt"));
+        }
+        for uygulama in ["site", "blog"] {
+            let say = |kaynak: &str| o.ham_say(&format!("uygulama = '{uygulama}' AND kaynak = '{kaynak}'"));
+            assert_eq!((say("erisim_logu"), say("site_db")), (12, 6), "{uygulama}, tur {tur}");
+        }
+        let db = o.db("olaylar.db");
+        let alarm = |t: &str| -> i64 {
+            db.query_row("SELECT COUNT(*) FROM alarmlar WHERE tur = ?1", [t], |s| s.get(0))
+                .unwrap()
+        };
+        assert_eq!((alarm("brute_force"), alarm("hesap_giris")), (2, 2), "tur {tur}");
+        let son = Some(o.son_satir("web.log"));
+        assert_eq!((o.konum("erisim_logu"), o.konum("erisim_logu:blog")), (son, son));
+    }
+}
+
+/// 8F.3: uygulama adı servis kapalıyken değişirse erişim logu yine kaldığı yerden okunur: arada yazılan satırlar
+/// kaçmaz, eskiler ikinci kez okunmaz.
+#[test]
+fn uygulama_adi_degisince_kaldigi_yerden_devam() {
+    let mut o = Ortam::yeni("ad-degisti");
+    o.uygulama_ayari("site", "");
+    let satirlar = |n: usize| -> Vec<String> { (0..n).map(|_| web_durumlu(200, "192.0.2.8")).collect() };
+    o.ekle("web.log", &satirlar(3));
+    assert_eq!(o.calistir(&[]).status.code(), Some(0));
+    o.ekle("web.log", &satirlar(2));
+    o.uygulama_ayari("blog", "");
+    o.baslat(&["--takip"]);
+    o.yetis("erisim_logu:blog", "web.log");
+    o.kes();
+    assert_eq!((o.ham_say("uygulama = 'site'"), o.ham_say("uygulama = 'blog'")), (3, 2));
+}

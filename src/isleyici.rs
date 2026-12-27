@@ -19,12 +19,13 @@ use crate::detectors::{Alarm, Seviye, MAKS_DAYANAK};
 use crate::ham_depo::{Bosluk, HamDepo, HamDepoDurumu};
 use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
-use crate::olay_kaydi::{Konum, OlayKaydi, SaklananOlay};
+use crate::olay_kaydi::{kaynak_anahtari, DosyaParmakIzi, Konum, OlayKaydi, SaklananOlay};
 use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -741,6 +742,22 @@ impl Isleyici {
         }
     }
 
+    /// Erişim logunun kayıtlı konumu. Bu uygulama adıyla konum yoksa aynı dosyanın başka adla yazılmış konumu: ad
+    /// değişince (ya da 8F.3 öncesi ortak anahtardan geçişte) kapalıyken yazılan satırlar kaçmasın.
+    pub fn log_konumu(&self, yol: &Path) -> Option<String> {
+        if let Some(k) = self.kayitli_konum(&kaynak_anahtari(KAYNAK_ERISIM_LOGU, &self.uygulama)) {
+            return Some(k);
+        }
+        let parmak = DosyaParmakIzi::dosyadan(yol).ok().flatten()?;
+        match self.ham.as_ref()?.depo.dosya_konumu(KAYNAK_ERISIM_LOGU, parmak) {
+            Ok(k) => k,
+            Err(hata) => {
+                eprintln!("Uyarı: erişim logunun önceki okuma konumu aranamadı: {hata}");
+                None
+            }
+        }
+    }
+
     /// Açılışta dedektör durumunu ham depodaki son `pencere`den kurar (8.12, D9): olaylar "öğren" kipinde
     /// işlenir, alarm üretilmez, ham depoya yeniden yazılmaz. Ham depo bağlı değilse `None`.
     pub fn depodan_ogren(&mut self, simdi: DateTime<FixedOffset>, pencere: TimeDelta) -> Option<OgrenmeOzeti> {
@@ -785,7 +802,8 @@ impl Isleyici {
             return None;
         }
         // Bozuk satırın konumu da ilerler (yeniden başlatmada tekrar okunmasın, 8.12).
-        self.konum_kaydet(KAYNAK_ERISIM_LOGU, konum);
+        let anahtar = kaynak_anahtari(KAYNAK_ERISIM_LOGU, &self.uygulama);
+        self.konum_kaydet(&anahtar, konum);
 
         let kayit = match self.parser.parse(satir) {
             Ok(kayit) => kayit,
@@ -1177,6 +1195,28 @@ mod testler {
         ayarlar.populasyon.min_ip = 3;
         i.ayarlari_uygula(&ayarlar);
         assert_eq!(populasyon_alarmi(&mut i, 20), 1);
+    }
+
+    /// 8F.3: uygulamanın kendi konumu, aynı dosyanın başka adla yazılmış daha ileri konumundan önce gelir.
+    #[test]
+    fn log_konumunda_uygulamanin_kendi_konumu_oncelikli() {
+        let dizin = std::env::temp_dir().join(format!("pg-log-konumu-{}", std::process::id()));
+        std::fs::create_dir_all(&dizin).unwrap();
+        let log = dizin.join("web.log");
+        std::fs::write(&log, "ilk satır\n").unwrap();
+        let parmak = DosyaParmakIzi::dosyadan(&log).unwrap().unwrap();
+        let mut ayarlar = Ayarlar::default();
+        ayarlar.kaynaklar.uygulama = String::from("blog");
+        let mut i = Isleyici::new(&ayarlar, Vec::new());
+        i.ham_depo_bagla(HamDepo::ac(&dizin.join("ham.db")).unwrap(), &ayarlar.ham_depo);
+        assert_eq!(i.log_konumu(&log), None);
+        for (anahtar, bayt) in [("erisim_logu", 900), ("erisim_logu:blog", 40)] {
+            i.konum_kaydet(anahtar, &Konum::dosya(Some(parmak), bayt));
+            i.ham_bosalt();
+            assert_eq!(i.log_konumu(&log), Some(format!("dosya:{parmak}:{bayt}")));
+        }
+        drop(i);
+        let _ = std::fs::remove_dir_all(&dizin);
     }
 
     /// 8.4: olaylar ham depoya yazılır; aynı satırlar aynı konumlarla yeniden işlenince kayıt artmaz (D9).
