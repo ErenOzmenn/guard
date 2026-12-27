@@ -759,14 +759,30 @@ impl Isleyici {
     }
 
     /// Açılışta dedektör durumunu ham depodaki son `pencere`den kurar (8.12, D9): olaylar "öğren" kipinde
-    /// işlenir, alarm üretilmez, ham depoya yeniden yazılmaz. Ham depo bağlı değilse `None`.
-    pub fn depodan_ogren(&mut self, simdi: DateTime<FixedOffset>, pencere: TimeDelta) -> Option<OgrenmeOzeti> {
+    /// işlenir, alarm üretilmez, ham depoya yeniden yazılmaz. Depoyu başka uygulamaların guard'ları da kullanabilir:
+    /// yalnızca bu guard'ın izlediği kaynaklar (kendi uygulaması ve `json` adlı kaynaklar) işlenir. Ham depo bağlı
+    /// değilse `None`.
+    pub fn depodan_ogren(
+        &mut self,
+        simdi: DateTime<FixedOffset>,
+        pencere: TimeDelta,
+        json: &[String],
+    ) -> Option<OgrenmeOzeti> {
         let h = self.ham.take()?;
         let bas = (simdi - pencere).timestamp_millis();
+        let uygulama = self.uygulama.clone();
+        let izlenen = |k: &OlayKaydi| {
+            if k.kaynak.starts_with("json:") {
+                json.contains(&k.kaynak)
+            } else {
+                k.uygulama == uygulama
+            }
+        };
         let mut ozet = OgrenmeOzeti::default();
         let sonuc = h
             .depo
             .pencere_olaylari(bas, MAKS_OGRENME, |s| match OlayKaydi::depodan(&s) {
+                Some(k) if !izlenen(&k) => {}
                 Some(k) => {
                     self.isle_ortak(&k.olay(), Some(&k), true);
                     ozet.olay += 1;
@@ -1038,11 +1054,46 @@ mod testler {
         assert_eq!(depo.bosluk_olaylari(ms, i64::MAX).unwrap(), 0);
 
         let saat = TimeDelta::hours(1);
-        let ozet = i.depodan_ogren(iki, saat);
+        let ozet = i.depodan_ogren(iki, saat, &[]);
         let u = durum_kurma_uyarisi(ozet.as_ref(), iki, saat).unwrap();
         assert!(u.contains("1000 olay ham depoya yazılamamıştı"), "{u}");
         drop((i, b, depo));
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Aynı depoyu paylaşan iki guard: açılışta yalnızca kendi izlediği kaynakların olaylarından öğrenilir.
+    #[test]
+    fn acilista_baska_uygulamadan_ogrenilmez() {
+        let yol = std::env::temp_dir().join(format!("pg-ogren-uygulama-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&yol);
+        let simdi = Local::now().fixed_offset();
+        let satir = |sn: i64| {
+            let z = (simdi - TimeDelta::seconds(sn)).format("%d/%b/%Y:%H:%M:%S %z");
+            format!("203.0.113.7 - - [{z}] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"x\"")
+        };
+        let guard = |uygulama: &str| {
+            let mut a = Ayarlar::default();
+            a.kaynaklar.uygulama = uygulama.to_string();
+            let mut i = Isleyici::new(&a, Vec::new());
+            i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &a.ham_depo);
+            i
+        };
+        // "blog" guard'ı eşiğin bir altında kalan denemeleri depoya yazar.
+        let mut blog = guard("blog");
+        for sn in 2..6 {
+            blog.satir_isle(&satir(sn));
+        }
+        assert!(blog.kaydi_bitir(1));
+        drop(blog);
+        for (uygulama, olay, alarm) in [("dukkan", 0, 0), ("blog", 4, 1)] {
+            let mut i = guard(uygulama);
+            let ozet = i.depodan_ogren(simdi, TimeDelta::minutes(5), &[]).unwrap();
+            assert_eq!(ozet.olay, olay, "{uygulama}");
+            i.satir_isle(&satir(1));
+            assert_eq!(brute_alarmi(&i), alarm, "{uygulama}");
+            i.ham = None;
+        }
+        let _ = std::fs::remove_file(&yol);
     }
 
     fn brute_alarmi(i: &Isleyici) -> u64 {
@@ -1419,7 +1470,7 @@ mod testler {
         let mut i = Isleyici::new(&ayar, Vec::new());
         i.ham_depo_bagla(ham, &ayar.ham_depo);
         let p = ogrenme_penceresi(&ayar);
-        let ozet = i.depodan_ogren(simdi, p);
+        let ozet = i.depodan_ogren(simdi, p, &[]);
         let u = durum_kurma_uyarisi(ozet.as_ref(), simdi, p).expect("kota pencereyi kısalttı: uyarı");
         assert!(u.contains("dakikayla kuruldu"), "{u}");
         drop(i);

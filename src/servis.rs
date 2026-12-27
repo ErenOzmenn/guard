@@ -261,6 +261,17 @@ pub fn json_takibini_baslat(
     }
 }
 
+/// İzlenen JSON kaynaklarının adları (`json:<uygulama>`). Okunamayan eşlemeyi `json_takibini_baslat` bildirir.
+fn json_kaynak_adlari(ayarlar: &Ayarlar) -> Vec<String> {
+    ayarlar
+        .kaynaklar
+        .json
+        .iter()
+        .filter_map(|j| json_kaynak::Esleme::yukle(Path::new(j.esleme.trim())).ok())
+        .map(|e| e.kaynak_adi())
+        .collect()
+}
+
 /// Servis döngüsü. Ctrl+C ile düzgünce biter.
 /// Açılış hatalarını okuyucu yeniden dener. Görev beklenmedik şekilde biterse panelden yol değiştirilebilir.
 pub async fn calistir(
@@ -277,7 +288,7 @@ pub async fn calistir(
     if !bastan {
         let simdi = chrono::Local::now().fixed_offset();
         let pencere = crate::isleyici::ogrenme_penceresi(&ayarlar);
-        let ozet = isleyici.depodan_ogren(simdi, pencere);
+        let ozet = isleyici.depodan_ogren(simdi, pencere, &json_kaynak_adlari(&ayarlar));
         if let Some(o) = &ozet {
             println!(
                 "Dedektör durumu ham depodan kuruldu: {} olay (son {} dk; {} site DB/TLS olayı atlandı)",
@@ -613,7 +624,11 @@ mod testler {
                 takip::Baslangic::Bastan
             } else {
                 let simdi = chrono::Local::now().fixed_offset();
-                i.depodan_ogren(simdi, crate::isleyici::ogrenme_penceresi(&self.ayar));
+                i.depodan_ogren(
+                    simdi,
+                    crate::isleyici::ogrenme_penceresi(&self.ayar),
+                    &[esleme.kaynak_adi()],
+                );
                 i.kayitli_konum(&esleme.kaynak_adi())
                     .map_or(takip::Baslangic::Bastan, takip::Baslangic::Devam)
             };
@@ -670,6 +685,29 @@ mod testler {
         o.calistir(&mut i, true).await;
         drop(i);
         assert_eq!(o.alarmlar().len(), 1, "yeniden okuma ikinci alarm üretmemeli");
+        let _ = std::fs::remove_dir_all(&o.dizin);
+    }
+
+    /// Açılışta yalnızca izlenen JSON kaynaklarından öğrenilir; adlar ayarlardaki eşleme dosyalarından gelir.
+    #[tokio::test]
+    async fn acilista_yalnizca_izlenen_json_kaynagindan_ogrenilir() {
+        let mut o = Ortam812::yeni("json-ogren");
+        o.ekle(&basarisizlar_812());
+        let mut i = o.isleyici(Vec::new());
+        o.calistir(&mut i, false).await;
+        drop(i);
+        let esleme = o.dizin.join("esleme.json");
+        std::fs::write(&esleme, ESLEME_812).unwrap();
+        for (kaynaklar, beklenen) in [
+            (serde_json::json!([]), 0),
+            (serde_json::json!([{ "dosya": o.log, "esleme": esleme }]), 5),
+        ] {
+            o.ayar.kaynaklar.json = serde_json::from_value(kaynaklar).unwrap();
+            let mut i = o.isleyici(Vec::new());
+            let simdi = chrono::Local::now().fixed_offset();
+            let ozet = i.depodan_ogren(simdi, chrono::TimeDelta::minutes(15), &json_kaynak_adlari(&o.ayar));
+            assert_eq!(ozet.unwrap().olay, beklenen);
+        }
         let _ = std::fs::remove_dir_all(&o.dizin);
     }
 
