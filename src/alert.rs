@@ -97,34 +97,6 @@ pub fn kontrol_kacir(metin: &str) -> String {
     cikti
 }
 
-#[cfg(test)]
-mod testler {
-    use super::*;
-
-    #[test]
-    fn ayni_an_farkli_dilimde_ayni_saat_yazilir() {
-        let z = |s: &str| yerel_zaman(&DateTime::parse_from_rfc3339(s).unwrap());
-        assert_eq!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T10:38:03Z"));
-        assert_ne!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T13:38:03Z"));
-    }
-
-    #[test]
-    fn konsola_kacis_dizisi_gitmez() {
-        // Saldırganın seçtiği kullanıcı adı / IP alanı terminali temizleyip sahte satır basamamalı.
-        let alarm = Alarm {
-            tur: "hesap_riski",
-            ip: String::from("203.0.113.5\x1b[2J"),
-            zaman: DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
-            aciklama: String::from("kullanıcı=ali\r\n[2026-11-28 10:00:00] sahte satır\x07"),
-            ek: crate::detectors::AlarmEki::default(),
-            kanit: Vec::new(),
-        };
-        let satir = konsol_satiri(&alarm);
-        assert!(!satir.chars().any(|c| c.is_control()), "{satir:?}");
-        assert!(satir.contains("\\u{1b}[2J"));
-    }
-}
-
 /// Panelin canlı akışına giden alarm (JSON'a çevrilebilir hali).
 #[derive(Debug, Clone, Serialize)]
 pub struct PanelAlarmi {
@@ -159,5 +131,33 @@ impl AlarmKanali for PanelKanali {
             kanit: alarm.kanit.clone(),
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod testler {
+    use super::*;
+
+    #[test]
+    fn ayni_an_farkli_dilimde_ayni_saat_yazilir() {
+        let z = |s: &str| yerel_zaman(&DateTime::parse_from_rfc3339(s).unwrap());
+        assert_eq!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T10:38:03Z"));
+        assert_ne!(z("2026-12-17T13:38:03+03:00"), z("2026-12-17T13:38:03Z"));
+    }
+
+    #[test]
+    fn konsola_kacis_dizisi_gitmez() {
+        // Saldırganın seçtiği kullanıcı adı / IP alanı terminali temizleyip sahte satır basamamalı.
+        let alarm = Alarm {
+            tur: "hesap_riski",
+            ip: String::from("203.0.113.5\x1b[2J"),
+            zaman: DateTime::parse_from_rfc3339("2026-11-28T10:00:00+03:00").unwrap(),
+            aciklama: String::from("kullanıcı=ali\r\n[2026-11-28 10:00:00] sahte satır\x07"),
+            ek: crate::detectors::AlarmEki::default(),
+            kanit: Vec::new(),
+        };
+        let satir = konsol_satiri(&alarm);
+        assert!(!satir.chars().any(|c| c.is_control()), "{satir:?}");
+        assert!(satir.contains("\\u{1b}[2J"));
     }
 }

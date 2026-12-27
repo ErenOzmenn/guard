@@ -1349,3 +1349,8 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Düzeltilen belgeler: README ve özgeçmişteki ~315 k satır/sn → ~290 k (düşüş 8F'den önce); README'de 8F.1 ile yanlış kalan
   "alarm sonradan yeniden üretilmez" maddesi silindi; ölçüm tablosundan kopmuş hız satırları yerine taşındı.
 - Faz raporu `GOREVLER_FAZ8F.md`'de. Faz 8F bitti; sırada canlıya hazırlık, sonra Faz 9 planı (kullanıcıyla).
+
+### 2026-12-27 — CI: Rust 1.101 uyarısı
+- `213c99c` push'unda CI clippy adımında düştü; yerelde 1.100 ile temizdi. CI `stable` kullanıyor, 22 Aralık'ta 1.101 çıktı.
+- 1.101 yan yana kurulup hata üretildi: `items_after_test_module` (`src/alert.rs`, test modülü dosyanın ortasında). Modül dosya
+  sonuna taşındı, davranış değişmedi. Kontrol 1.100 ve 1.101 ile çalıştırıldı.
