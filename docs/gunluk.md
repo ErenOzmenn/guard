@@ -1293,3 +1293,17 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Bilerek bozma: sınırın bir kayması, aynı andaki olayda sınır, isteğin "basarili" yazılması, istek hatasının yutulması ve
   uyarının kaldırılması testlerce yakalandı.
 - Denenmedi: 5 milyon olayla sınırın süresi (8F.8'de ölçülecek). Kullanıcı işlemlerindeki aynı sıra "Bulunanlar"a yazıldı.
+
+### 2026-12-27 — 8F.1 Alarm, dayanak ve konum birlikte kalıcı
+- Kullanıcı F1'i onayladı: alarm deposu yazılamıyorsa okuma bekler; yalnızca ham depo yazılamıyorsa tespit sürer.
+- Plan: `AlarmKanali::kalici` kayıt kanalını bildirim kanallarından ayırır. Yazılamayan alarm sırada bekler; o sırada ham
+  olaylar ve konum da yazılmaz, servis kaynaklardan okumaz. Yeniden deneme yalnızca kayıt kanalına gider (ikinci bildirim yok).
+- Ham depo yazılamazsa olaylar ve konum birlikte bellekte bekler (en çok 20.000 olay); taşarsa en eskiler bırakılır ve
+  boşluk (`bosluklar` tablosu) ilk başarılı yazmayla aynı işlemde kaydedilir. Tek seferlik tarama 3 denemeden sonra 3 ile biter.
+- Önce düşen testler (`tests/kabul.rs`, `kalici_*`): alarm deposu yazılamazken olaylar kalıcı oldu, kesintide ve 15 sn'yi aşan
+  gerçek kilitte alarm sayısı 0 kaldı, kilitli ham depoda olaylar kayboldu, tek seferlik tarama 0 ile bitti.
+  `kalici_ham_depo_kilitliyken_kesinti` eski kodda da geçiyordu (koruma testi).
+- Bilerek bozma: beklerken JSON okumanın sürmesi, bildirimin tekrarı, yazılamayan olayın atılması, olayların konumsuz yazılması
+  (3 başarısız giriş iki kez sayıldı, yanlış alarm çıktı) ve taramanın durmaması yakalandı.
+- Test edilmedi: beklerken site veritabanı, erişim logu ve sağlık dallarının durması (aynı koşul, yalnızca JSON dalı denendi);
+  panel uyarısının tarayıcıdaki görünümü. Hız etkisi 8F.8'de ölçülecek.

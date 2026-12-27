@@ -224,9 +224,14 @@ fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
     ham_depoyu_bagla(arg, ayarlar, &mut isleyici);
     let log = &ayarlar.kaynaklar.log_yolu;
     let erisim = tek_seferlik_tara(Path::new(log), &mut isleyici);
-    let mut eksikler = json_kaynaklarini_tara(ayarlar, &mut isleyici);
+    // Yazılamayan alarm varken sonraki kaynağa geçilmez (F1); okunmayanlar yeniden taramada işlenir.
+    let mut eksikler = if isleyici.alarm_bekliyor() {
+        Vec::new()
+    } else {
+        json_kaynaklarini_tara(ayarlar, &mut isleyici)
+    };
     let site = ayarlar.kaynaklar.site_db.trim();
-    if ayarlar.hesap.aktif && !site.is_empty() {
+    if ayarlar.hesap.aktif && !site.is_empty() && !isleyici.alarm_bekliyor() {
         match SiteDbKaynagi::kur(ayarlar, &isleyici.durum) {
             Some(mut hesap) => {
                 println!("\nHesap alarmları (site veritabanı):");
@@ -239,8 +244,8 @@ fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
             None => eksikler.push(format!("site veritabanı: {site}")),
         }
     }
-    isleyici.ham_taramayi_bitir();
-    let mut kod = if eksikler.is_empty() { 0 } else { 3 };
+    let kaydedildi = isleyici.ham_taramayi_bitir();
+    let mut kod = if eksikler.is_empty() && kaydedildi { 0 } else { 3 };
     if let Err(hata) = erisim {
         eprintln!("Hata: '{}' okunamadı: {hata}", alert::kontrol_kacir(log));
         eksikler.push(format!("erişim logu: {log}"));
@@ -249,6 +254,10 @@ fn tek_seferlik_komutu(arg: &Argumanlar, ayarlar: &Ayarlar) -> i32 {
     ozet_yazdir(arg, &isleyici);
     for kaynak in eksikler {
         println!("  Okunamayan kaynak: {}", alert::kontrol_kacir(&kaynak));
+    }
+    if !kaydedildi {
+        println!("  {}", isleyici.kaydedilemeyen());
+        println!("  Tarama yarım kaldı: sorunu giderip yeniden tarayın (kaydedilenler tekrarlanmaz).");
     }
     kod
 }
@@ -295,7 +304,12 @@ async fn servis_komutu(arg: &Argumanlar, ayarlar: Ayarlar, panel: bool, bastan: 
     }
     // Panel yoksa `ayar_gonderici` burada düşer; servis döngüsü bunu fark edip ayar beklemez.
     let sonuc = servis::calistir(ayarlar.clone(), ayar_alici, &mut isleyici, bastan, panel).await;
-    isleyici.ham_bosalt();
+    if !isleyici.kaydi_bitir(1) {
+        eprintln!("Uyarı: {}", isleyici.kaydedilemeyen());
+        eprintln!(
+            "Log satırları yeniden başlatınca kayıtlı konumdan yeniden işlenir; site veritabanı alarmları kaybolur."
+        );
+    }
     if let Err(hata) = sonuc {
         eprintln!("Hata: '{}' okunamadı: {hata}", ayarlar.kaynaklar.log_yolu);
         return 1;
@@ -463,6 +477,9 @@ fn satirlari_tara(
                 let konum = olay_kaydi::Konum::dosya(parmak_izi, okuma.son_satir_basi());
                 if let Some(log) = isleyici.satir_isle_konumlu(&s, &konum).as_ref().and_then(|k| k.log()) {
                     sayac.ekle(log);
+                }
+                if !isleyici.okuma_surebilir() {
+                    break;
                 }
             }
             satir::Okunan::Uzun => {

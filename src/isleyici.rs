@@ -16,7 +16,7 @@ use crate::detectors::populasyon::PopulasyonDedektoru;
 use crate::detectors::sigma::SigmaDedektoru;
 use crate::detectors::tarama::TaramaDedektoru;
 use crate::detectors::{Alarm, Seviye, MAKS_DAYANAK};
-use crate::ham_depo::{HamDepo, HamDepoDurumu};
+use crate::ham_depo::{Bosluk, HamDepo, HamDepoDurumu};
 use crate::kurallar::KuralSeti;
 use crate::olay::{Kaynak, Olay, OlayDedektoru};
 use crate::olay_kaydi::{Konum, OlayKaydi, SaklananOlay};
@@ -24,7 +24,7 @@ use crate::parser::Parser;
 use crate::tls::TlsDedektoru;
 use chrono::{DateTime, FixedOffset, Local, TimeDelta};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,6 +44,8 @@ pub struct CalismaDurumu {
     pub telegram_dusen: AtomicU64,
     /// Ham olay deposuna yazılamayıp atılan olaylar (8.4; sessiz kayıp yok).
     pub ham_yazilamayan: AtomicU64,
+    /// Yazılmayı bekleyen kayıtlar (8F.1).
+    pub kayit: Mutex<BekleyenKayit>,
     /// Dedektör adı -> ürettiği alarm sayısı (bu çalıştırmada).
     pub alarm_sayilari: Mutex<BTreeMap<&'static str, u64>>,
     /// Son işlenen log satırının zamanı.
@@ -57,6 +59,16 @@ pub struct CalismaDurumu {
     pub beyaz_liste: Mutex<BTreeMap<String, u64>>,
     /// Kaynak sağlığı (8.13): kaynak başına son olay, son okuma, son hata, olay/sn, ayrıştırma hatası.
     pub saglik: Arc<crate::kaynak_sagligi::KaynakSagligi>,
+}
+
+/// Yazılamadığı için bekleyen alarm ve olaylar (8F.1; panelde görünür).
+#[derive(Debug, Clone, Default)]
+pub struct BekleyenKayit {
+    /// Sıradaki alarm. Sıfırdan büyükse kaynaklardan okuma durmuştur.
+    pub alarm: usize,
+    pub olay: usize,
+    pub baslangic: Option<DateTime<Local>>,
+    pub son_hata: Option<String>,
 }
 
 impl CalismaDurumu {
@@ -94,7 +106,7 @@ pub struct Isleyici {
     parser: Parser,
     dedektorler: Vec<KuruluDedektor>,
     beyaz_liste: BeyazListe,
-    kanallar: Vec<Box<dyn AlarmKanali>>,
+    alarmlar: AlarmGonderici,
     pub durum: Arc<CalismaDurumu>,
     /// İzlenen uygulamanın adı (olay kaydında; hesap varlığı = uygulama + kullanıcı, 8.2).
     uygulama: String,
@@ -122,6 +134,8 @@ pub struct OgrenmeOzeti {
     /// Ham depo temizliğinin sildiği en yeni olay (UTC ms).
     pub silinen_son_ms: Option<i64>,
     pub sinira_ulasti: bool,
+    /// Pencerede ham depoya yazılamamış olay (8F.1).
+    pub yazilamamis: i64,
 }
 
 /// Durum kurma penceresi P (D9): açık dedektörlerin en uzun penceresi ya da tekrar bastırma süresi, en çok 24
@@ -185,21 +199,156 @@ pub fn durum_kurma_uyarisi(
                 "dedektör durumu {kurulan} dakikayla kuruldu, gereken {gereken} dakika (eski olaylar saklama sınırıyla silinmiş)"
             ))
         }
+        _ if o.yazilamamis > 0 => Some(format!(
+            "dedektör durumu eksik olabilir: gereken {gereken} dakikada {} olay ham depoya yazılamamıştı",
+            o.yazilamamis
+        )),
         _ => None,
     }
 }
 
 struct HamYazici {
     depo: HamDepo,
+    /// Yazılana kadar burada durur; yazma başarısızsa konumlarla BİRLİKTE bekler. Yalnızca konum beklese olaylar
+    /// yeniden başlatmada hem depodan öğrenilir hem yeniden okunur, iki kez sayılırdı (8F.1).
     tampon: Vec<SaklananOlay>,
     /// Kaynak başına son işlenen satırın konumu; tamponla aynı işlemde yazılır (8.12, D9).
     konumlar: std::collections::BTreeMap<String, String>,
     ayar: HamDepoAyarlari,
     son_temizlik: Option<Instant>,
+    /// Son yazma başarısızsa hatası ve zamanı.
+    hata: Option<YazmaHatasi>,
+    /// `HAM_BEKLEME_SINIRI` aşıldığı için bırakılan olaylar; ilk başarılı yazmada kaydedilir.
+    bosluk: Option<Bosluk>,
+}
+
+/// Alarm kanalları (ayrı yapı: `isle_ortak` dedektörleri ödünç almışken de çağrılabilsin). Kalıcı kanala yazılamayan alarm sırada bekler; bildirim kanallarına yalnızca bir kez gidilir.
+struct AlarmGonderici {
+    kanallar: Vec<Box<dyn AlarmKanali>>,
+    /// Boş değilken ham olay ve konum da yazılmaz, servis kaynaklardan okumaz (8F.1, F1).
+    bekleyen: VecDeque<Alarm>,
+    hata: Option<YazmaHatasi>,
+}
+
+impl AlarmGonderici {
+    fn gonder(&mut self, alarm: Alarm) {
+        // Sırada bekleyen varken yeni alarm onu geçmesin (zincir sırası).
+        let sirada_var = !self.bekleyen.is_empty();
+        let mut yazilamadi = false;
+        for kanal in &mut self.kanallar {
+            if kanal.kalici() && sirada_var {
+                yazilamadi = true;
+                continue;
+            }
+            // Bir kanal başarısız olursa diğerleri yine denensin; program durmasın.
+            let Err(hata) = kanal.gonder(&alarm) else { continue };
+            if kanal.kalici() {
+                eprintln!("Uyarı: alarm kaydedilemedi ({hata}); yazılana kadar kaynaklardan okuma bekliyor");
+                self.hata = Some(YazmaHatasi::yeni(hata));
+                yazilamadi = true;
+            } else {
+                eprintln!("Uyarı: alarm gönderilemedi: {hata}");
+            }
+        }
+        if yazilamadi {
+            self.bekleyen.push_back(alarm);
+        }
+    }
+
+    /// Bekleyenleri sırayla yalnızca kalıcı kanala yazar; ilk hatada durur.
+    fn bekleyenleri_yaz(&mut self) {
+        let adet = self.bekleyen.len();
+        while let Some(alarm) = self.bekleyen.front() {
+            for kanal in self.kanallar.iter_mut().filter(|k| k.kalici()) {
+                if let Err(hata) = kanal.gonder(alarm) {
+                    self.hata = Some(YazmaHatasi::yeni(hata));
+                    return;
+                }
+            }
+            self.bekleyen.pop_front();
+        }
+        if adet > 0 {
+            println!("Bekleyen {adet} alarm kaydedildi; okuma sürüyor.");
+        }
+        self.hata = None;
+    }
+}
+
+impl HamYazici {
+    /// Tampondaki olayları, konumları ve varsa boşluğu tek işlemle yazar; zamanı geldiyse saklama temizliği yapar.
+    fn yaz(&mut self) {
+        if !self.tampon.is_empty() || !self.konumlar.is_empty() {
+            let konumlar = self.konumlar.iter().map(|(a, k)| (a.as_str(), k.as_str()));
+            if let Err(hata) = self.depo.yaz_toplu(&self.tampon, konumlar, self.bosluk) {
+                if self.hata.is_none() {
+                    eprintln!("Uyarı: ham olay deposuna yazılamadı, olaylar bellekte bekliyor: {hata}");
+                }
+                self.hata = Some(YazmaHatasi::yeni(hata));
+                return;
+            }
+            if self.hata.take().is_some() {
+                println!(
+                    "Ham olay deposuna yeniden yazılıyor ({} olay yazıldı).",
+                    self.tampon.len()
+                );
+            }
+            self.tampon.clear();
+            self.konumlar.clear();
+            self.bosluk = None;
+        }
+        if self.son_temizlik.is_none_or(|t| t.elapsed() >= HAM_TEMIZLIK_ARALIGI) {
+            self.son_temizlik = Some(Instant::now());
+            let kota = self.ayar.kota_mb.saturating_mul(1024 * 1024);
+            if let Err(hata) = self
+                .depo
+                .temizle(Local::now().fixed_offset(), self.ayar.saklama_gun, kota)
+            {
+                eprintln!("Uyarı: ham olay deposu temizlenemedi: {hata}");
+            }
+        }
+    }
+
+    /// Yazılamayan depo belleği doldurmasın: sınır aşılınca en eski olaylar bırakılır, boşluk not edilir.
+    /// Dönüş: bırakılan olay sayısı.
+    fn sinirla(&mut self) -> u64 {
+        if self.hata.is_none() || self.tampon.len() <= HAM_BEKLEME_SINIRI {
+            return 0;
+        }
+        let fazla = (self.tampon.len() - HAM_BEKLEME_SINIRI).max(HAM_TAMPON);
+        for o in self.tampon.drain(..fazla) {
+            Bosluk::ekle(&mut self.bosluk, &o.zaman);
+        }
+        fazla as u64
+    }
+}
+
+struct YazmaHatasi {
+    metin: String,
+    zaman: Instant,
+}
+
+impl YazmaHatasi {
+    fn yeni(h: impl std::fmt::Display) -> Self {
+        YazmaHatasi {
+            metin: h.to_string(),
+            zaman: Instant::now(),
+        }
+    }
+
+    /// Yeniden deneme zamanı gelmedi mi? Her deneme kilit süresince iş parçacığını tutar: her olayda denenmez.
+    fn erken(hata: &Option<Self>) -> bool {
+        hata.as_ref().is_some_and(|h| h.zaman.elapsed() < YAZMA_DENEME_ARALIGI)
+    }
 }
 
 /// Tampon bu kadar olay biriktirince yazılır (servis ayrıca periyodik boşaltır).
 const HAM_TAMPON: usize = 1_000;
+/// Ham depo yazılamazken bellekte en çok bu kadar olay bekler (F1); aşılırsa en eskiler `HAM_TAMPON`'luk bırakılır.
+const HAM_BEKLEME_SINIRI: usize = 20_000;
+/// Tek seferlik taramada yazılamayan kayıt için deneme sayısı (F1: bekleme sınırlı).
+const TARAMA_DENEMESI: u32 = 3;
+/// Başarısız yazmadan sonra yeniden denemeden önce beklenen süre.
+const YAZMA_DENEME_ARALIGI: Duration = Duration::from_secs(2);
 /// Ham depo saklama temizliği en çok bu aralıkla.
 const HAM_TEMIZLIK_ARALIGI: Duration = Duration::from_secs(600);
 
@@ -314,7 +463,11 @@ impl Isleyici {
             parser: Parser::new(),
             dedektorler: dedektor_listesi(ayarlar),
             beyaz_liste: beyaz_listeyi_kur(ayarlar),
-            kanallar,
+            alarmlar: AlarmGonderici {
+                kanallar,
+                bekleyen: VecDeque::new(),
+                hata: None,
+            },
             durum: Arc::new(CalismaDurumu::default()),
             uygulama: ayarlar.kaynaklar.uygulama.clone(),
             satir_no: 0,
@@ -325,12 +478,12 @@ impl Isleyici {
 
     /// Kurulu alarm kanallarının adları (başlangıçta ekrana yazılır).
     pub fn kanal_adlari(&self) -> Vec<&'static str> {
-        self.kanallar.iter().map(|k| k.ad()).collect()
+        self.alarmlar.kanallar.iter().map(|k| k.ad()).collect()
     }
 
     /// Sonradan bir alarm kanalı ekler (ör. işleyicinin durumuna ihtiyaç duyan Telegram kanalı).
     pub fn kanal_ekle(&mut self, kanal: Box<dyn AlarmKanali>) {
-        self.kanallar.push(kanal);
+        self.alarmlar.kanallar.push(kanal);
     }
 
     /// Yeni ayarları uygular. Yalnızca ayarı değişen dedektör yeniden kurulur (hafızası sıfırlanır);
@@ -404,7 +557,7 @@ impl Isleyici {
                 }
             }
             self.durum.alarm_say(kurulu.dedektor.dedektor_adi());
-            kanallara_gonder(&mut self.kanallar, &alarm);
+            self.alarmlar.gonder(alarm);
             gonderildi = true;
         }
         gonderildi
@@ -469,49 +622,100 @@ impl Isleyici {
             konumlar: Default::default(),
             ayar: ayar.clone(),
             son_temizlik: None,
+            hata: None,
+            bosluk: None,
         });
         self.ham_bosalt();
     }
 
-    /// Tek seferlik taramada son grup da süre ve kota denetiminden geçer.
-    pub fn ham_taramayi_bitir(&mut self) {
+    /// Tek seferlik taramada son grup da süre ve kota denetiminden geçer. Dönüş: bütün kayıtlar yazıldı mı?
+    pub fn ham_taramayi_bitir(&mut self) -> bool {
         if let Some(h) = self.ham.as_mut() {
             h.son_temizlik = None;
         }
-        self.ham_bosalt();
+        // Alarm bekliyorsa okurken zaten denendi.
+        self.kaydi_bitir(if self.alarm_bekliyor() { 1 } else { TARAMA_DENEMESI })
     }
 
-    /// Tampondaki olayları ham depoya yazar; zamanı geldiyse saklama temizliği yapar. Yazma hatası servisi
-    /// durdurmaz: uyarı + sayaç, o toplu iş atılır (bellek sınırlı kalsın).
+    /// Bekleyen alarmları, sonra tampondaki olayları ve konumları yazar (sıra: D9). Yazılamayan kayıt atılmaz,
+    /// sonraki çağrıda yeniden denenir.
     pub fn ham_bosalt(&mut self) {
-        let Some(h) = self.ham.as_mut() else { return };
-        if !h.tampon.is_empty() || !h.konumlar.is_empty() {
-            let tampon = std::mem::take(&mut h.tampon);
-            let konumlar: Vec<(String, String)> = std::mem::take(&mut h.konumlar).into_iter().collect();
-            if let Err(hata) = h.depo.yaz_konumlu(&tampon, &konumlar) {
-                self.durum
-                    .ham_yazilamayan
-                    .fetch_add(tampon.len() as u64, Ordering::Relaxed);
-                eprintln!(
-                    "Uyarı: ham olay deposuna yazılamadı ({} olay atıldı): {hata}",
-                    tampon.len()
-                );
+        self.kaydi_yaz(false);
+    }
+
+    /// Kapanışta ve tarama sonunda: beklemeden, en çok `deneme` kez. Dönüş: bekleyen kayıt kalmadı mı?
+    pub fn kaydi_bitir(&mut self, deneme: u32) -> bool {
+        for i in 0..deneme {
+            if i > 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            self.kaydi_yaz(true);
+            if !self.alarm_bekliyor() && self.ham.as_ref().is_none_or(|h| h.hata.is_none()) {
+                return true;
             }
         }
-        if h.son_temizlik.is_none_or(|t| t.elapsed() >= HAM_TEMIZLIK_ARALIGI) {
-            h.son_temizlik = Some(Instant::now());
-            let kota = h.ayar.kota_mb.saturating_mul(1024 * 1024);
-            if let Err(hata) = h.depo.temizle(Local::now().fixed_offset(), h.ayar.saklama_gun, kota) {
-                eprintln!("Uyarı: ham olay deposu temizlenemedi: {hata}");
-            }
+        false
+    }
+
+    /// Yazılamamış alarm var mı? Varken yeni satır okunmamalı: konum ilerlemez, satırlar dosyada bekler (F1).
+    pub fn alarm_bekliyor(&self) -> bool {
+        !self.alarmlar.bekleyen.is_empty()
+    }
+
+    /// Tek seferlik okuyucular her satırdan sonra sorar: yazılamayan alarm için kısa süre bekler, yine
+    /// yazılamazsa `false` (okuma durmalı).
+    pub fn okuma_surebilir(&mut self) -> bool {
+        if self.alarm_bekliyor() {
+            self.kaydi_bitir(TARAMA_DENEMESI);
         }
+        !self.alarm_bekliyor()
+    }
+
+    /// Yazılamamış kayıtların özeti (kapanış ve tarama sonu mesajı).
+    pub fn kaydedilemeyen(&self) -> String {
+        let k = self.durum.kayit.lock().map(|k| k.clone()).unwrap_or_default();
+        format!(
+            "Kaydedilemeyen: {} alarm, {} ham olay ({})",
+            k.alarm,
+            k.olay,
+            k.son_hata.unwrap_or_default()
+        )
+    }
+
+    fn kaydi_yaz(&mut self, zorla: bool) {
+        if zorla || !YazmaHatasi::erken(&self.alarmlar.hata) {
+            self.alarmlar.bekleyenleri_yaz();
+        }
+        let alarm_bekliyor = self.alarm_bekliyor();
+        if let Some(h) = self.ham.as_mut() {
+            if !alarm_bekliyor && (zorla || !YazmaHatasi::erken(&h.hata)) {
+                h.yaz();
+            }
+            self.durum.ham_yazilamayan.fetch_add(h.sinirla(), Ordering::Relaxed);
+        }
+        self.bekleyeni_bildir();
+    }
+
+    /// Bekleyen kayıt durumunu panele yansıtır.
+    fn bekleyeni_bildir(&self) {
+        let Ok(mut k) = self.durum.kayit.lock() else { return };
+        let ham_hatasi = self.ham.as_ref().and_then(|h| h.hata.as_ref());
+        let Some(hata) = self.alarmlar.hata.as_ref().or(ham_hatasi) else {
+            *k = BekleyenKayit::default();
+            return;
+        };
+        k.alarm = self.alarmlar.bekleyen.len();
+        k.olay = self.ham.as_ref().map_or(0, |h| h.tampon.len());
+        k.baslangic.get_or_insert_with(Local::now);
+        k.son_hata = Some(hata.metin.clone());
     }
 
     /// Dedektör dışından gelen alarm (kaynak sağlığı, 8.13): zenginleştirilip kanallara gönderilir.
     pub fn harici_alarm(&mut self, mut alarm: Alarm) {
         zenginlestir(&mut alarm, None);
         self.durum.alarm_say(alarm.tur);
-        kanallara_gonder(&mut self.kanallar, &alarm);
+        self.alarmlar.gonder(alarm);
+        self.ham_bosalt();
     }
 
     /// Kaynağın son işlenen satırının konumunu not eder (yalnızca dosya konumu; ham depo bağlıysa). Konum,
@@ -553,6 +757,7 @@ impl Isleyici {
                 None => ozet.atlanan += 1,
             });
         ozet.silinen_son_ms = h.depo.silinen_son_ms().unwrap_or(None);
+        ozet.yazilamamis = h.depo.bosluk_olaylari(bas, simdi.timestamp_millis()).unwrap_or(0);
         self.ham = Some(h);
         match sonuc {
             Ok(n) => ozet.sinira_ulasti = n >= MAKS_OGRENME,
@@ -642,9 +847,6 @@ impl Isleyici {
     }
 }
 
-/// Ayrı fonksiyon (metot değil): `satir_isle` içinde `self.dedektorler` ödünç alınmışken
-/// `self.kanallar`'ı ayrıca ödünç verebilmek için. Rust iki farklı alanı aynı anda ödünç
-/// vermeye izin verir, ama `&mut self` alan bir metodu çağırmaya izin vermez.
 /// Alarm türünün varsayılan seviyesi ve ATT&CK tekniği (tespit kataloğu, docs/tespit-katalogu.md). Dedektör
 /// kendisi verdiyse (ör. Sigma kuralı) o kullanılır. Doğrudan ATT&CK karşılığı olmayanlarda teknik boş.
 fn tur_tablosu(tur: &str) -> (Seviye, Option<&'static str>) {
@@ -713,15 +915,6 @@ impl Drop for Isleyici {
     }
 }
 
-fn kanallara_gonder(kanallar: &mut [Box<dyn AlarmKanali>], alarm: &Alarm) {
-    for kanal in kanallar.iter_mut() {
-        // Bir kanal başarısız olursa diğerleri yine denensin; program durmasın.
-        if let Err(hata) = kanal.gonder(alarm) {
-            eprintln!("Uyarı: alarm gönderilemedi: {hata}");
-        }
-    }
-}
-
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -736,6 +929,102 @@ mod testler {
                 format!("{ip} - - [28/Nov/2026:11:00:{i:02} +0300] \"POST /api/login HTTP/1.1\" 401 10 \"-\" \"izleme-botu/1.0\"")
             })
             .collect()
+    }
+
+    /// `acik` değilken yazamayan kalıcı kanal.
+    struct KayitKanali {
+        acik: Arc<std::sync::atomic::AtomicBool>,
+        yazilan: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl AlarmKanali for KayitKanali {
+        fn gonder(&mut self, alarm: &Alarm) -> std::io::Result<()> {
+            if !self.acik.load(Ordering::Relaxed) {
+                return Err(std::io::Error::other("disk dolu"));
+            }
+            self.yazilan.lock().unwrap().push(alarm.ip.clone());
+            Ok(())
+        }
+
+        fn ad(&self) -> &'static str {
+            "deneme"
+        }
+
+        fn kalici(&self) -> bool {
+            true
+        }
+    }
+
+    /// 8F.1: yazılamayan alarmlar geliş sırasıyla bekler; bildirim kanalı her alarmı bir kez görür.
+    #[test]
+    fn bekleyen_alarmlar_sirayla_yazilir_bildirim_tekrarlanmaz() {
+        let acik = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let yazilan = Arc::new(Mutex::new(Vec::new()));
+        let bildirim = crate::alert::AlarmToplayici::default();
+        let kayit = KayitKanali {
+            acik: acik.clone(),
+            yazilan: yazilan.clone(),
+        };
+        let mut i = Isleyici::new(&Ayarlar::default(), vec![Box::new(bildirim.clone()), Box::new(kayit)]);
+        for ip in ["203.0.113.1", "203.0.113.2"] {
+            for s in brute_satirlari(ip) {
+                i.satir_isle(&s);
+            }
+        }
+        assert!(i.alarm_bekliyor());
+        assert_eq!(i.durum.kayit.lock().unwrap().alarm, 2);
+        // Depo düzeldi ama yeniden deneme zamanı gelmedi: yeni alarm sırayı bozmaz.
+        acik.store(true, Ordering::Relaxed);
+        for s in brute_satirlari("203.0.113.3") {
+            i.satir_isle(&s);
+        }
+        assert!(yazilan.lock().unwrap().is_empty());
+        assert!(i.kaydi_bitir(1));
+        assert_eq!(*yazilan.lock().unwrap(), ["203.0.113.1", "203.0.113.2", "203.0.113.3"]);
+        assert_eq!(bildirim.0.lock().unwrap().len(), 3);
+        assert!(i.durum.kayit.lock().unwrap().son_hata.is_none());
+    }
+
+    /// 8F.1 (F1): ham depo yazılamazken bellek sınırlı kalır; bırakılan olayların aralığı depoya ve açılış
+    /// uyarısına geçer.
+    #[test]
+    fn ham_depo_yazilamazsa_sinirli_bekler_bosluk_kaydedilir() {
+        let d = std::env::temp_dir().join(format!("pg-bosluk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let yol = d.join("ham.db");
+        let mut i = Isleyici::new(&Ayarlar::default(), Vec::new());
+        i.ham_depo_bagla(HamDepo::ac(&yol).unwrap(), &HamDepoAyarlari::default());
+        let b = rusqlite::Connection::open(&yol).unwrap();
+        b.execute_batch("CREATE TRIGGER engel BEFORE INSERT ON olaylar BEGIN SELECT RAISE(ABORT, 'disk dolu'); END;")
+            .unwrap();
+        let gun = Local::now().format("%d/%b/%Y");
+        for n in 0..=HAM_BEKLEME_SINIRI {
+            let saat = if n < HAM_TAMPON { "01" } else { "03" };
+            i.satir_isle(&format!(
+                "192.0.2.1 - - [{gun}:{saat}:00:00 +0000] \"GET / HTTP/1.1\" 200 1 \"-\" \"x\""
+            ));
+        }
+        let kalan = HAM_BEKLEME_SINIRI + 1 - HAM_TAMPON;
+        assert_eq!(i.durum.kayit.lock().unwrap().olay, kalan);
+        assert_eq!(i.durum.ham_yazilamayan.load(Ordering::Relaxed), HAM_TAMPON as u64);
+        assert!(!i.kaydi_bitir(1));
+
+        b.execute_batch("DROP TRIGGER engel").unwrap();
+        assert!(i.kaydi_bitir(1));
+        assert_eq!(i.ham_durumu().unwrap().kayit, kalan as i64);
+        let iki = DateTime::parse_from_str(&format!("{gun} 02:00:00 +0000"), "%d/%b/%Y %H:%M:%S %z").unwrap();
+        let depo = HamDepo::salt_okunur_ac(&yol).unwrap();
+        let ms = iki.timestamp_millis();
+        assert_eq!(depo.bosluk_olaylari(0, ms).unwrap(), HAM_TAMPON as i64);
+        assert_eq!(depo.bosluk_olaylari(ms, i64::MAX).unwrap(), 0);
+
+        let saat = TimeDelta::hours(1);
+        let ozet = i.depodan_ogren(iki, saat);
+        let u = durum_kurma_uyarisi(ozet.as_ref(), iki, saat).unwrap();
+        assert!(u.contains("1000 olay ham depoya yazılamamıştı"), "{u}");
+        drop((i, b, depo));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     fn brute_alarmi(i: &Isleyici) -> u64 {

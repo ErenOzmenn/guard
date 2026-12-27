@@ -267,6 +267,9 @@ pub fn dosyayi_tara(yol: &Path, esleme: &Esleme, isleyici: &mut Isleyici) -> io:
             Okunan::Satir(s) => {
                 let konum = Konum::dosya(parmak, okuma.son_satir_basi());
                 satir_isle(esleme, &s, &konum, isleyici, &mut sayac, yol);
+                if !isleyici.okuma_surebilir() {
+                    break;
+                }
             }
             Okunan::Uzun => sayac.bozuk += 1,
         }

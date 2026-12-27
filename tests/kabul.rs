@@ -1120,3 +1120,187 @@ async fn etkin_depo_acilamadiysa_kapali_sayilmaz() {
     let yol = format!("/api/olaylar?bas={bas}&bitis={bitis}");
     assert_eq!(a.istek("GET", &yol, json!({})).await.0, 503);
 }
+
+// --- 8F.1: alarm, dayanak olayları ve konum birlikte kalıcı ---
+
+const KAYNAK: &str = "json:portfoy-demo";
+
+impl Ortam {
+    /// Tabloya yazmayı hemen başarısız kılar (dolu disk gibi); `engeli_kaldir` düzeltir.
+    fn yazmayi_engelle(&self, db: &str, tablo: &str) {
+        let sql = format!("CREATE TRIGGER engel BEFORE INSERT ON {tablo} BEGIN SELECT RAISE(ABORT, 'disk dolu'); END;");
+        self.db(db).execute_batch(&sql).unwrap();
+    }
+
+    fn engeli_kaldir(&self, db: &str) {
+        self.db(db).execute_batch("DROP TRIGGER engel").unwrap();
+    }
+
+    fn ham_say(&self, kosul: &str) -> i64 {
+        self.db("olaylar-ham.db")
+            .query_row(&format!("SELECT COUNT(*) FROM olaylar WHERE {kosul}"), [], |s| s.get(0))
+            .unwrap()
+    }
+
+    /// Servisi açar ve iki kaynağın birer işaret olayının kalıcı olmasını bekler: bundan sonrası canlı okunur.
+    fn canli_baslat(&mut self) {
+        self.baslat(&["--takip", "--bastan"]);
+        self.ekle("demo.jsonl", &[demo(500, true, "isaret", "192.0.2.9")]);
+        self.ekle("ornek.jsonl", &[ornek(500, true, "isaret", "192.0.2.9")]);
+        self.yetis(KAYNAK, "demo.jsonl");
+        self.yetis("json:ornek-uygulama", "ornek.jsonl");
+    }
+
+    /// Tam bir alarm var ve altı dayanağı da ham depoda.
+    fn tek_alarm_alti_dayanak(&self) {
+        let alarmlar = self.alarmlar();
+        assert_eq!(alarmlar.len(), 1, "{alarmlar:?}");
+        assert!(alarmlar[0].0.contains("/bir:"), "{alarmlar:?}");
+        assert_eq!(self.dayanak_olaylari(&alarmlar[0].1).len(), 6);
+    }
+}
+
+/// Beş başarısız ve bir başarılı giriş: tek `hesap_giris` alarmı.
+fn alarm_serisi() -> Vec<String> {
+    let mut seri = basarisizlar(100, "bir", "203.0.113.7");
+    seri.push(demo(90, true, "bir", "203.0.113.7"));
+    seri
+}
+
+#[tokio::test]
+async fn kalici_alarm_yazilamazsa_okuma_bekler() {
+    let mut o = Ortam::yeni("kalici-bekle");
+    let a = paneli_ac(&mut o).await;
+    a.kaynak_bekle(KAYNAK, "sağlıklı").await;
+    a.kaynak_bekle("json:ornek-uygulama", "sağlıklı").await;
+    o.yazmayi_engelle("olaylar.db", "alarmlar");
+    o.ekle("demo.jsonl", &alarm_serisi());
+    o.bekle("yazma hatası görülmedi", || {
+        o.oku("hata.txt").contains("disk dolu").then_some(())
+    });
+    o.ekle("demo.jsonl", &[demo(80, true, "sonra", "192.0.2.4")]);
+    o.ekle("ornek.jsonl", &[ornek(80, true, "baska", "192.0.2.5")]);
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(o.alarmlar().is_empty());
+    assert_eq!(
+        o.ham_say("eylem = 'authn_login_success'"),
+        0,
+        "olaylar alarmdan önce kalıcı oldu"
+    );
+    assert_eq!(o.konum("json:ornek-uygulama"), None, "alarm beklerken okuma sürdü");
+    let k = a.al("/api/durum").await["kayit"].clone();
+    assert_eq!(k["alarm"], 1, "{k}");
+    // Sonradan yazılan iki satır okunmadı: bekleyen yalnızca alarm serisi.
+    assert!(k["olay"].as_i64().unwrap() <= 6, "alarm beklerken okuma sürdü: {k}");
+    assert!(k["bekleme_sn"].as_i64().unwrap() >= 2, "{k}");
+    assert!(k["son_hata"].as_str().unwrap().contains("disk dolu"), "{k}");
+
+    o.engeli_kaldir("olaylar.db");
+    o.yetis(KAYNAK, "demo.jsonl");
+    o.yetis("json:ornek-uygulama", "ornek.jsonl");
+    o.tek_alarm_alti_dayanak();
+    assert_eq!(o.ham_say("1"), 8);
+    assert_eq!(
+        o.oku("cikti.txt").matches("/bir: 5 başarısız").count(),
+        1,
+        "ikinci bildirim"
+    );
+    let k = a.al("/api/durum").await["kayit"].clone();
+    assert_eq!((&k["alarm"], &k["son_hata"]), (&json!(0), &Value::Null), "{k}");
+}
+
+/// Alarm beklerken süreç öldürülür. Seriden önceki 3 başarısız giriş iki kez sayılırsa (depodan öğrenme + yeniden
+/// okuma) 6 olur ve sonraki başarılı giriş yanlış alarm üretir.
+#[test]
+fn kalici_alarm_beklerken_kesinti() {
+    let mut o = Ortam::yeni("kalici-kes");
+    o.canli_baslat();
+    o.yazmayi_engelle("olaylar.db", "alarmlar");
+    let mut satirlar = basarisizlar(120, "cift", "203.0.113.8")[..3].to_vec();
+    satirlar.extend(alarm_serisi());
+    o.ekle("demo.jsonl", &satirlar);
+    o.bekle("yazma hatası görülmedi", || {
+        o.oku("hata.txt").contains("disk dolu").then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(2500));
+    o.kes();
+    o.engeli_kaldir("olaylar.db");
+    o.baslat(&["--takip"]);
+    o.ekle("demo.jsonl", &[demo(80, true, "cift", "203.0.113.8")]);
+    o.yetis(KAYNAK, "demo.jsonl");
+    o.tek_alarm_alti_dayanak();
+    assert_eq!(o.ham_say("1"), 12);
+}
+
+/// Gerçek kilit: `olaylar.db` guard'ın kilit bekleme süresinden (15 sn) uzun kilitli kalır.
+#[test]
+fn kalici_alarm_deposu_uzun_kilit() {
+    let mut o = Ortam::yeni("kalici-kilit");
+    o.canli_baslat();
+    let kilit = o.db("olaylar.db");
+    kilit.execute_batch("BEGIN IMMEDIATE").unwrap();
+    o.ekle("demo.jsonl", &alarm_serisi());
+    o.bekle("kilit hatası görülmedi", || {
+        o.oku("hata.txt").contains("locked").then_some(())
+    });
+    drop(kilit);
+    o.yetis(KAYNAK, "demo.jsonl");
+    o.tek_alarm_alti_dayanak();
+}
+
+/// Yalnızca ham depo kilitli: alarm hemen yazılır (F1), olaylar kilit açılınca eksiksiz gelir.
+fn ham_depo_kilitliyken(ad: &str, kesinti: bool) {
+    let mut o = Ortam::yeni(ad);
+    o.canli_baslat();
+    let kilit = o.db("olaylar-ham.db");
+    kilit.execute_batch("BEGIN IMMEDIATE").unwrap();
+    o.ekle("demo.jsonl", &alarm_serisi());
+    o.bekle("tespit sürmedi", || (o.alarmlar().len() == 1).then_some(()));
+    o.ekle("ornek.jsonl", &[ornek(80, true, "baska", "192.0.2.5")]);
+    std::thread::sleep(Duration::from_millis(5000));
+    if kesinti {
+        o.kes();
+    }
+    drop(kilit);
+    if kesinti {
+        o.baslat(&["--takip"]);
+    }
+    o.yetis(KAYNAK, "demo.jsonl");
+    o.yetis("json:ornek-uygulama", "ornek.jsonl");
+    o.tek_alarm_alti_dayanak();
+    assert_eq!(o.ham_say("1"), 9);
+}
+
+#[test]
+fn kalici_ham_depo_kilitli() {
+    ham_depo_kilitliyken("ham-kilit", false);
+}
+
+#[test]
+fn kalici_ham_depo_kilitliyken_kesinti() {
+    ham_depo_kilitliyken("ham-kilit-kes", true);
+}
+
+/// Tek seferlik tarama: kayıt yazılamadıysa 3 ile biter; düzelince yeniden taramak eksiği tamamlar.
+#[test]
+fn kalici_tek_seferlik_tarama_eksik_kaydi_bildirir() {
+    for (db, tablo) in [("olaylar.db", "alarmlar"), ("olaylar-ham.db", "olaylar")] {
+        let o = Ortam::yeni(&format!("tara-{tablo}"));
+        assert_eq!(o.calistir(&[]).status.code(), Some(0));
+        o.ekle("demo.jsonl", &alarm_serisi());
+        o.ekle("demo.jsonl", &[demo(80, true, "sonra", "192.0.2.4")]);
+        o.yazmayi_engelle(db, tablo);
+        let c = o.calistir(&[]);
+        assert_eq!(c.status.code(), Some(3), "{tablo}");
+        let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
+        assert!(cikti.contains("Kaydedilemeyen"), "{cikti}");
+        // Alarm yazılamıyorsa okuma alarmın satırında durur; yalnızca ham depo yazılamıyorsa sürer.
+        let okunan = if tablo == "alarmlar" { ": 6 olay" } else { ": 7 olay" };
+        assert!(cikti.contains(okunan), "{cikti}");
+        assert_eq!(o.ham_say("1"), 0, "{tablo}");
+        o.engeli_kaldir(db);
+        assert_eq!(o.calistir(&[]).status.code(), Some(0));
+        o.tek_alarm_alti_dayanak();
+        assert_eq!(o.ham_say("1"), 7);
+    }
+}

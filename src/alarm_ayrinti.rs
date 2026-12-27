@@ -75,7 +75,7 @@ pub fn ayrinti(olay_db: &OlayDeposu, ham_yolu: Option<&Path>, id: i64) -> Result
         let o = depo.oku(k).map_err(|h| h.to_string())?;
         sonuc.dayanak.push(match o {
             Some(o) => gosterim(o),
-            None => serde_json::json!({ "kimlik": k, "durum": "ham depoda yok (silinmiş ya da yazılamamış)" }),
+            None => serde_json::json!({ "kimlik": k, "durum": eksik_nedeni(&depo, k) }),
         });
     }
     let Ok(zaman) = DateTime::parse_from_rfc3339(&sonuc.alarm.zaman) else {
@@ -197,6 +197,17 @@ pub fn komut(olay_db: &Path, ham_yolu: Option<&Path>, id: i64, cikti: &mut dyn s
     0
 }
 
+/// Dayanak olay ham depoda neden yok? Kimliğin ilk 48 biti olay zamanıdır (UTC ms).
+fn eksik_nedeni(depo: &HamDepo, kimlik: &str) -> &'static str {
+    let ms = kimlik.get(..12).and_then(|k| i64::from_str_radix(k, 16).ok());
+    // Eski ham depoda `bosluklar` tablosu yoktur (salt-okunur açılış oluşturmaz): bilinmiyor sayılır.
+    if ms.is_some_and(|ms| depo.bosluk_olaylari(ms, ms).is_ok_and(|n| n > 0)) {
+        "ham depoda yok (o sırada ham depo yazılamıyordu)"
+    } else {
+        "ham depoda yok (silinmiş ya da yazılamamış)"
+    }
+}
+
 #[cfg(test)]
 mod testler {
     use super::*;
@@ -306,5 +317,19 @@ mod testler {
         assert_eq!(a.dayanak[0]["durum"], "ham depoda yok (silinmiş ya da yazılamamış)");
         assert_eq!(a.dayanak[0]["kimlik"], a.alarm.dayanak[0].as_str());
         let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    }
+
+    /// 8F.1: yazılamadığı bilinen dayanak, silinmiş olandan ayrılır.
+    #[test]
+    fn eksik_dayanagin_nedeni() {
+        let mut d = HamDepo::bellekte().unwrap();
+        let mut bosluk = None;
+        crate::ham_depo::Bosluk::ekle(&mut bosluk, "2026-12-27T10:00:00+03:00");
+        d.yaz_toplu(&[], std::iter::empty(), bosluk).unwrap();
+        let ms = bosluk.unwrap().ilk_ms;
+        let kimlik = |ms: i64| format!("{ms:012x}{}", "0".repeat(20));
+        assert!(eksik_nedeni(&d, &kimlik(ms)).contains("yazılamıyordu"));
+        assert!(eksik_nedeni(&d, &kimlik(ms + 1)).contains("silinmiş"));
+        assert!(eksik_nedeni(&d, "ğ").contains("silinmiş"));
     }
 }

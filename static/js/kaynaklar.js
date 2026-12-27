@@ -35,6 +35,7 @@ async function depoyuYenile() {
 
 function kaynaklariYaz(d) {
   mesajYaz($("#kay-bekleyen"), "uyari", (d.kaynaklar.yeniden_baslatma || []).join(" "));
+  mesajYaz($("#kay-yazilamayan"), "hata", yazilamayanMetni(d.kayit));
   kaynakYaz("#kay-log-durum", "#kay-log", d.kaynaklar.log_durumu, d.kaynaklar.log_yolu);
   kaynakYaz("#kay-db-durum", "#kay-db", d.kaynaklar.site_db_durumu, d.kaynaklar.site_db || "(ayarlanmadı)");
   // Kuyruk taşmasıyla atılan Telegram mesajları da görünür (7.10).
@@ -48,6 +49,15 @@ function kaynaklariYaz(d) {
   const toplam = beyaz.reduce((t, [, n]) => t + n, 0);
   $("#beyaz-durum").textContent = beyaz.length ? `${toplam} satır atlandı` : "eşleşme yok";
   $("#beyaz-ayrinti").textContent = beyaz.map(([kural, n]) => `${kural}: ${n}`).join(" · ");
+}
+
+/** Yazılamayan kayıtlar (8F.1): alarm bekliyorsa okuma durmuştur, yalnızca ham olay bekliyorsa tespit sürer. */
+function yazilamayanMetni(k) {
+  if (!k || !k.son_hata) return "";
+  const sonuc = k.alarm
+    ? `${k.alarm} alarm kaydedilemedi; yazılana kadar kaynaklardan okuma durdu.`
+    : `Ham olay deposuna yazılamıyor; tespit sürüyor, ${k.olay} olay bellekte bekliyor.`;
+  return `${sonuc} Bekleme: ${k.bekleme_sn} sn. Son hata: ${k.son_hata}`;
 }
 
 /** Kaynak sağlığı tablosu (8.13). Bütün değerler textContent ile (kaynak adı ayardan gelir). */

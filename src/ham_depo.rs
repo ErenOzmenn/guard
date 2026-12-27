@@ -39,6 +39,33 @@ pub struct DepoSatiri {
     pub ayrinti: String,
 }
 
+/// Ham depo uzun süre yazılamadığı için bellekten bırakılan olaylar (8F.1, F1): zaman aralığı (UTC ms) ve sayı.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bosluk {
+    pub ilk_ms: i64,
+    pub son_ms: i64,
+    pub adet: u64,
+}
+
+impl Bosluk {
+    /// Bırakılan olayı boşluğa ekler.
+    pub fn ekle(bosluk: &mut Option<Bosluk>, zaman: &str) {
+        let ms = zaman_ms(zaman);
+        let b = bosluk.get_or_insert(Bosluk {
+            ilk_ms: ms,
+            son_ms: ms,
+            adet: 0,
+        });
+        b.ilk_ms = b.ilk_ms.min(ms);
+        b.son_ms = b.son_ms.max(ms);
+        b.adet += 1;
+    }
+}
+
+fn zaman_ms(zaman: &str) -> i64 {
+    DateTime::parse_from_rfc3339(zaman).map_or(0, |z| z.timestamp_millis())
+}
+
 pub struct HamDepo {
     baglanti: Connection,
 }
@@ -140,6 +167,13 @@ impl HamDepo {
                  anahtar TEXT PRIMARY KEY,
                  deger   INTEGER NOT NULL
              );
+             -- Yazılamadığı için hiç saklanmayan olayların aralıkları (8F.1): eksik dayanağın nedeni bilinsin.
+             CREATE TABLE IF NOT EXISTS bosluklar (
+                 id     INTEGER PRIMARY KEY,
+                 ilk_ms INTEGER NOT NULL,
+                 son_ms INTEGER NOT NULL,
+                 adet   INTEGER NOT NULL
+             );
              -- IP ve hesap indeksi YOK (8.4 ölçümü: rastgele sıralı indeksler yazmayı yavaşlatıyor). Bir
              -- varlığın son kayıtları zaman aralığıyla (idx_ham_ms) daraltılarak aranır; kapsamlı arama ayrı aşama.
              ",
@@ -154,9 +188,20 @@ impl HamDepo {
         self.yaz_konumlu(olaylar, &[])
     }
 
+    #[cfg(test)]
+    pub fn yaz_konumlu(&mut self, olaylar: &[SaklananOlay], konumlar: &[(String, String)]) -> rusqlite::Result<usize> {
+        self.yaz_toplu(olaylar, konumlar.iter().map(|(a, k)| (a.as_str(), k.as_str())), None)
+    }
+
     /// Olayları ve kaynakların yeni konumlarını (kaynak, `Konum` metni) TEK işlemle yazar (8.12, D9): konum ancak
     /// o konuma kadarki olaylarla birlikte kalıcı olur. Alarmlar bundan önce `olaylar.db`'ye yazılmış olmalı.
-    pub fn yaz_konumlu(&mut self, olaylar: &[SaklananOlay], konumlar: &[(String, String)]) -> rusqlite::Result<usize> {
+    /// `bosluk`: bu yazmadan önce bellekten bırakılan olaylar, aynı işlemde kaydedilir (8F.1).
+    pub fn yaz_toplu<'a>(
+        &mut self,
+        olaylar: &[SaklananOlay],
+        konumlar: impl Iterator<Item = (&'a str, &'a str)>,
+        bosluk: Option<Bosluk>,
+    ) -> rusqlite::Result<usize> {
         let islem = self.baglanti.transaction()?;
         let mut yeni = 0;
         {
@@ -166,9 +211,7 @@ impl HamDepo {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )?;
             for o in olaylar {
-                let ms = DateTime::parse_from_rfc3339(&o.zaman)
-                    .map(|z| z.timestamp_millis())
-                    .unwrap_or(0);
+                let ms = zaman_ms(&o.zaman);
                 yeni += ekle.execute(params![
                     o.kimlik,
                     ms,
@@ -192,6 +235,12 @@ impl HamDepo {
                 konum.execute(params![kaynak, k])?;
             }
         }
+        if let Some(b) = bosluk {
+            islem.execute(
+                "INSERT INTO bosluklar (ilk_ms, son_ms, adet) VALUES (?1, ?2, ?3)",
+                params![b.ilk_ms, b.son_ms, i64::try_from(b.adet).unwrap_or(i64::MAX)],
+            )?;
+        }
         islem.commit()?;
         Ok(yeni)
     }
@@ -205,6 +254,15 @@ impl HamDepo {
                 |s| s.get(0),
             )
             .optional()
+    }
+
+    /// `[bas_ms, bitis_ms]` aralığına değen boşluklarda yazılamamış olay sayısı (8F.1).
+    pub fn bosluk_olaylari(&self, bas_ms: i64, bitis_ms: i64) -> rusqlite::Result<i64> {
+        self.baglanti.query_row(
+            "SELECT COALESCE(SUM(adet), 0) FROM bosluklar WHERE son_ms >= ?1 AND ilk_ms <= ?2",
+            params![bas_ms, bitis_ms],
+            |s| s.get(0),
+        )
     }
 
     /// Temizliğin (süre ya da kota) sildiği en yeni olayın zamanı (UTC ms). Hiç silinmediyse `None`.

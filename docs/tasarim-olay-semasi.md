@@ -176,7 +176,21 @@ Kesinti analizi:
 | 1'den önce | konum eski; toplu iş yeniden işlenir | alarm bir kez yazılır |
 | 1 ile 2 arasında | konum eski; toplu iş yeniden işlenir, alarm aynı `parmak_izi` ile yeniden üretilir | `INSERT OR IGNORE` → tek alarm |
 | 2'den sonra | konum yeni | alarm zaten yazılı |
-| "konum yazıldı, alarm yazılmadı" | **oluşamaz**: konum, alarm yazıldıktan sonra ayrı (ham depo) işlemde ilerler | - |
+| 1'de alarm yazılamıyor (kilit, dolu disk) | olaylar ve konum da yazılmamıştır; toplu iş yeniden işlenir | tek alarm (8F.1) |
+| 2'de ham depo yazılamıyor | konum eski; toplu iş yeniden işlenir | alarm tekilleşir, dayanak olaylar tamamlanır |
+
+**Yazma hatası (8F.1).** 8.12'deki ilk sürüm "konum yazıldı, alarm yazılmadı" durumunu oluşamaz sayıyordu; yanlıştı: yazılamayan
+alarm yalnızca uyarı basıyor, konum ilerliyordu. Şimdi:
+
+- Alarm yazılamazsa sırada bekler; ham olaylar ve konum da yazılmaz, servis kaynaklardan okumaz (satırlar dosyada durur).
+  Bedeli: sorun sürdükçe yeni saldırı görülmez; panelin Kaynaklar ekranı ve hata çıktısı bunu söyler.
+- Olaylar ve konum **birlikte** bekler. Yalnızca konum beklese olaylar yeniden başlatmada hem depodan öğrenilir hem yeniden
+  okunur, iki kez sayılırdı.
+- Yeniden deneme yalnızca kayıt kanalına gider: konsol, panel ve Telegram aynı süreçte ikinci kez bildirmez.
+- Yalnızca ham depo yazılamazsa tespit sürer, en çok 20.000 olay bellekte bekler. Aşılırsa en eskiler bırakılır; aralığı ve
+  sayısı `bosluklar` tablosuna yazılır, alarm ayrıntısı ve açılış uyarısı bunu söyler.
+- Konumla geri getirilemeyenler: site veritabanı ve kaynak sağlığı alarmları. Bunlar beklerken süreç ölürse kaybolur. Ham depo
+  kapalıysa konum hiç saklanmadığı için log alarmları da öyledir.
 
 - İki dosya arasında atomik işlem varsayılmaz. SQLite belgesine göre ekli (ATTACH) veritabanları arasında işlem,
   WAL kipinde ya da ana veritabanı bellekteyse dosyalar arasında atomik değildir

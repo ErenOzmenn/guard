@@ -16,7 +16,7 @@
 
 | No | Karar | Durum |
 |---|---|---|
-| F1 | Alarm deposu yazılamıyorsa okuma bekler. Yalnızca ham depo yazılamıyorsa tespit sürer; sınırlı bekletme dolunca eksik dayanak açıkça kaydedilir. | öneri, 8F.1 başlarken kesinleşir |
+| F1 | Alarm deposu yazılamıyorsa okuma bekler. Yalnızca ham depo yazılamıyorsa tespit sürer; sınırlı bekletme dolunca eksik dayanak açıkça kaydedilir. | kesin (kullanıcı onayı, 2026-12-27) |
 | F2 | Varsayılan `site` adı bugünkü olay kimliklerini korur; yalnızca başka uygulama adları yeni biçimi alır. | öneri, 8F.3 başlarken kesinleşir |
 
 ## Sıra ve sahip
@@ -79,7 +79,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
   kaydedilsin; denetim kaydı yazılamıyorsa ayar DEĞİŞMEZ (bugünkü kural korunur). Test: başarılı yazma, dosya yazma hatası
   ve yalnızca istek kalmış kayıt ayırt edilir; hiçbirinde gerçekleşmemiş değişiklik "başarılı" görünmez; `--dogrula` sağlam.
 
-### [ ] 8F.1 Alarm, dayanak ve konum birlikte kalıcı (Y1, Y2)
+### [x] 8F.1 Alarm, dayanak ve konum birlikte kalıcı (Y1, Y2)
 - **Bugün:** alarm yazılamazsa yalnızca uyarı basılır (`kanallara_gonder`), konum ilerler. Deney: 15 sn'yi aşan kilitte 0 alarm,
   yeniden başlatınca da 0. Ham depo 2,3 sn kilitli kalınca 8 olaydan 2'si, 6 dayanaktan 0'ı kaldı. Tek seferlik tarama alarmı
   yazamasa da 0 dönüyor. D9'daki "oluşamaz" satırı yanlış.

@@ -17,6 +17,12 @@ pub trait AlarmKanali {
 
     /// Kanalın kısa adı (testlerde ve günlükte hangi kanalların kurulduğunu görmek için).
     fn ad(&self) -> &'static str;
+
+    /// Alarmın kalıcı kaydı bu kanalda mı? Kayıt yazılamazsa alarm yazılana kadar bekletilir (8F.1); bildirim
+    /// kanallarının (konsol, panel, Telegram) hatası izlemeyi bekletmez.
+    fn kalici(&self) -> bool {
+        false
+    }
 }
 
 /// Alarmları YALNIZCA bellekte toplayan kanal (replay ve değerlendirme): hiçbir dış kanala yazmaz.

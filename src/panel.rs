@@ -529,6 +529,7 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         .into_iter()
         .map(|(tur, adet)| json!({ "tur": tur, "adet": adet }))
         .collect();
+    let kayit = c.kayit.lock().map(|k| k.clone()).unwrap_or_default();
     let bu_oturum = c.alarm_sayilari.lock().map(|s| s.clone()).unwrap_or_default();
     let log_durumu = if c.saglik.okunamiyor(crate::isleyici::KAYNAK_ERISIM_LOGU) {
         String::from("hata: kaynak okunamıyor")
@@ -549,6 +550,12 @@ async fn api_durum(State(d): State<Arc<PanelDurumu>>) -> Response {
         "yeni_alarm": depo.yeni_alarm_sayisi().unwrap_or(0),
         // Ekranlar bu değişince yenilenir: başka bir analistin yaptığı değişiklik de görünsün.
         "son_eylem": depo.son_eylem().ok().flatten().map_or(0, |(_, id, _)| id),
+        "kayit": {
+            "alarm": kayit.alarm,
+            "olay": kayit.olay,
+            "bekleme_sn": kayit.baslangic.map_or(0, |b| (Local::now() - b).num_seconds()),
+            "son_hata": kayit.son_hata,
+        },
         "kaynak_sagligi": c.saglik.ozet(Local::now().fixed_offset()),
         "kaynaklar": {
             "yeniden_baslatma": yeniden_baslatma_uyarilari(&d, &ayarlar),

@@ -181,7 +181,11 @@ silinir; eski log incelemek için önce `ham_depo.saklama_gun` uzatılmalıdır.
 | 0 | Etkin kaynakların tümü okundu. Boş `kaynaklar.site_db` veya kapalı hesap analizi site veritabanını tarama dışında bırakır. |
 | 1 | Erişim logu okunamadı veya tarama başlatılamadı. Erişim logu hatası varsa ek kaynaklar da eksik olsa sonuç 1 olur. |
 | 2 | Komut satırı seçenekleri geçersiz. |
-| 3 | Kısmi sonuç. Erişim logu okundu ancak en az bir JSON olay dosyası veya etkin site veritabanı okunamadı. |
+| 3 | Kısmi sonuç. Erişim logu okundu ancak en az bir JSON olay dosyası veya etkin site veritabanı okunamadı; ya da bulunan alarm veya dayanak olayları kaydedilemedi (kilitli veritabanı, dolu disk). |
+
+**Kayıt yazılamazsa:** `olaylar.db` yazılamıyorken guard alarmı bekletir ve yeni satır okumaz; düzelince kaldığı yerden sürer.
+Yalnızca ham depo yazılamıyorsa tespit sürer, olaylar bellekte bekler (en çok 20.000). İkisi de Kaynaklar ekranında görünür.
+Tek seferlik tarama birkaç denemeden sonra 3 koduyla biter; yeniden taramak eksiği tamamlar.
 
 Ayarlar `ayarlar.json`'da tutulur. Dosya yoksa varsayılanlar kullanılır. Panel kaydederken her değeri doğrular.
 Panel portu, ham depoyu açma veya kapama, depo yolu ve JSON kaynakları guard yeniden başlatılınca değişir.
@@ -275,6 +279,8 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
   açıklamadadır.
 - Alarm metninde URL'nin sorgu değerleri ve token benzeri yol parçaları `***` olur; kural dışı bir yerde duran sır
   (ör. kullanıcı adı alanı) maskelenmez. Maskelemeden önce kaydedilmiş alarmlar değiştirilmedi (zincir korunur).
+- `olaylar.db` yazılamadığı sürece guard yeni saldırıları görmez (alarm kaybetmemek için bilerek). Bu sırada süreç ölürse log
+  alarmları yeniden üretilir, site veritabanı ve kaynak sağlığı alarmları kaybolur.
 - Bellek: yukarıdaki "Mimari" notundaki sayıca sınırsız yapılar (brute force ve tarama dedektörlerinin IP sayısı).
 - Sigma: yalnızca web sunucusu alt kümesi; değerler log'da yazıldığı haliyle (URL çözümü yok) karşılaştırılır;
   ölçüm döngüsel (örnek kurallar ve üreteç aynı kişiden), SigmaHQ kurallarıyla uyumluluk ölçülmedi.

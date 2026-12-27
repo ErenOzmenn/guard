@@ -333,15 +333,26 @@ pub async fn calistir(
     let mut ayar_kanali_acik = true;
     // Ham olay deposu tamponu: dolunca zaten yazılır; sakin trafikte de en geç 2 sn'de bir (8.4).
     let mut ham_zamanlayici = tokio::time::interval(Duration::from_secs(2));
+    // Kilitli depoda deneme 15 sn sürebilir: kaçan tikler peş peşe gelip Ctrl+C'yi bekletmesin.
+    ham_zamanlayici.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut saglik_zamanlayici = tokio::time::interval(Duration::from_secs(30));
 
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
 
+    let mut bekliyordu = false;
     loop {
+        // Yazılamayan alarm varken hiçbir kaynaktan okunmaz (8F.1, F1): satırlar kuyrukta ve dosyada bekler.
+        // Yazma `ham_zamanlayici` ile yeniden denenir; ayar değişikliği ve Ctrl+C çalışmaya devam eder.
+        let bekliyor = isleyici.alarm_bekliyor();
+        if bekliyordu && !bekliyor {
+            // Birikmiş satırlar okunmadan "kaynak sessiz" uyarısı çıkmasın.
+            saglik_zamanlayici.reset();
+        }
+        bekliyordu = bekliyor;
         tokio::select! {
             // JSON kaynağı satırı (8.8). Bütün kaynak görevleri biterse dal kapanır.
-            j = json.alici.recv(), if json_acik => match j {
+            j = json.alici.recv(), if json_acik && !bekliyor => match j {
                 Some((sira, satir, konum)) => {
                     if let (Some((yol, esleme)), Some(sayac)) = (json.eslemeler.get(sira), json.sayaclar.get_mut(sira)) {
                         let (olay, bozuk) = (sayac.olay, sayac.bozuk);
@@ -358,7 +369,7 @@ pub async fn calistir(
                 None => json_acik = false,
             },
             // Yeni log satırı. `if log_acik`: takip durduysa bu dal beklenmez.
-            satir = alici.recv(), if log_acik => match satir {
+            satir = alici.recv(), if log_acik && !bekliyor => match satir {
                 Some((satir, konum)) => {
                     let ad = crate::isleyici::KAYNAK_ERISIM_LOGU;
                     match isleyici.satir_isle_konumlu(&satir, &konum) {
@@ -386,7 +397,7 @@ pub async fn calistir(
 
             _ = ham_zamanlayici.tick() => isleyici.ham_bosalt(),
             // Kaynak sağlığı (8.13): yeni açılan uyarılar alarm olarak.
-            _ = saglik_zamanlayici.tick() => {
+            _ = saglik_zamanlayici.tick(), if !bekliyor => {
                 for alarm in durum.saglik.denetle(chrono::Local::now().fixed_offset()) {
                     // Konsol da alarm kanalı. Açılış uyarısını burada bir daha yazma.
                     isleyici.harici_alarm(alarm);
@@ -394,12 +405,12 @@ pub async fn calistir(
             }
             // İlk açılışı normal kontrol aralığından bağımsız dene. Diğer kaynaklar ve Ctrl+C beklemez.
             _ = tokio::time::sleep_until(site_deneme),
-                if hesap.is_none() && ayarlar.hesap.aktif && !ayarlar.kaynaklar.site_db.trim().is_empty() => {
+                if !bekliyor && hesap.is_none() && ayarlar.hesap.aktif && !ayarlar.kaynaklar.site_db.trim().is_empty() => {
                 hesap = SiteDbKaynagi::kur_ve_ogret(&ayarlar, isleyici);
                 site_deneme = tokio::time::Instant::now() + takip::YENIDEN_DENEME;
                 zamanlayici.reset();
             }
-            _ = zamanlayici.tick(), if hesap.is_some() => {
+            _ = zamanlayici.tick(), if hesap.is_some() && !bekliyor => {
                 if let Some(h) = hesap.as_mut() {
                     h.kontrol_et(isleyici);
                 }

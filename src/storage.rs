@@ -785,6 +785,10 @@ impl AlarmKanali for OlayDeposu {
         "olay_deposu"
     }
 
+    fn kalici(&self) -> bool {
+        true
+    }
+
     fn gonder(&mut self, alarm: &Alarm) -> io::Result<()> {
         self.kaydet(alarm).map_err(io::Error::other)
     }
