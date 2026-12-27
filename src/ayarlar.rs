@@ -161,15 +161,18 @@ impl Default for PopulasyonAyarlari {
     }
 }
 
-/// Oturum ele geçirme dedektörü (log satırında oturum özeti alanı gerekir; bkz. parser).
 /// Hesap tabanlı giriş tespiti (8.11): aynı uygulamada aynı hesapta, pencere içinde en az `esik` başarısız
-/// girişten sonra başarılı giriş.
+/// girişten sonra başarılı giriş. Yavaş tahmin: yavaş pencerede en az `yavas_esik` ayrı zamanda denemeden sonra
+/// hesabın tanımadığı bir IP'den başarılı giriş.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HesapGirisAyarlari {
     pub aktif: bool,
     pub esik: usize,
     pub pencere_dk: i64,
+    pub yavas_esik: usize,
+    /// 0: yavaş tahmin aranmaz.
+    pub yavas_pencere_dk: i64,
 }
 
 impl Default for HesapGirisAyarlari {
@@ -178,10 +181,13 @@ impl Default for HesapGirisAyarlari {
             aktif: true,
             esik: 5,
             pencere_dk: 15,
+            yavas_esik: 5,
+            yavas_pencere_dk: 360,
         }
     }
 }
 
+/// Oturum ele geçirme dedektörü (log satırında oturum özeti alanı gerekir; bkz. parser).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OturumAyarlari {
@@ -626,6 +632,13 @@ impl Ayarlar {
         }
         if !(1..=1440).contains(&hg.pencere_dk) {
             h.push("Hesap giriş penceresi 1-1440 dk olmalı.".to_string());
+        }
+        let maks_yavas = crate::detectors::hesap_giris::MAKS_OTURUS;
+        if !(2..=maks_yavas).contains(&hg.yavas_esik) {
+            h.push(format!("Hesap giriş yavaş tahmin eşiği 2-{maks_yavas} olmalı."));
+        }
+        if !(0..=1440).contains(&hg.yavas_pencere_dk) {
+            h.push("Hesap giriş yavaş tahmin penceresi 0-1440 dk olmalı (0 = kapalı).".to_string());
         }
 
         let t = &self.tarama;

@@ -103,6 +103,18 @@ const AYAR_SEMASI = [
     ],
   },
   {
+    baslik: "Hesaba şifre tahmini",
+    aciklama: "Bir hesapta çok sayıda yanlış şifreden sonra başarılı giriş. Uygulamanın güvenlik logu ya da site veritabanı gerekir.",
+    alanlar: [
+      { yol: "hesap_giris.aktif", ad: "Açık", tip: "onay" },
+      { yol: "hesap_giris.esik", ad: "Yanlış deneme eşiği", tip: "sayi", min: 2, max: 100 },
+      { yol: "hesap_giris.pencere_dk", ad: "Pencere (dk)", tip: "sayi", min: 1, max: 1440 },
+      { altBaslik: "Yavaş tahmin (seyrek denemeler, sonra tanınmayan IP'den giriş)" },
+      { yol: "hesap_giris.yavas_esik", ad: "Ayrı deneme zamanı eşiği", tip: "sayi", min: 2, max: 20, yardim: "2 dakikadan sık denemeler tek zaman sayılır." },
+      { yol: "hesap_giris.yavas_pencere_dk", ad: "Yavaş pencere (dk)", tip: "sayi", min: 0, max: 1440, yardim: "0 = kapalı. Uzatmak açılışta geçmişten öğrenmeyi de uzatır." },
+    ],
+  },
+  {
     baslik: "Beyaz liste",    aciklama: "Eşleşen satırlar hiçbir dedektöre gitmez (alarm üretmez), ama kaç satır atlandığı Kaynaklar ekranında görünür. Geniş kurallar (ör. '/' ya da 'Mozilla') her şeyi körleştirir; user-agent kolayca taklit edilir.",
     alanlar: [
       { yol: "beyaz_liste.ipler", ad: "IP / CIDR", tip: "liste", genis: true, yardim: "Virgülle ayrılmış. Örn. 192.0.2.10, 198.51.100.0/24, 2001:db8::/32" },

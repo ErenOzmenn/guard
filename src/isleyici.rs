@@ -166,7 +166,7 @@ pub fn ogrenme_penceresi(a: &Ayarlar) -> TimeDelta {
         sn.extend([a.id_tarama.pencere_sn, a.id_tarama.tekrar_dk * 60]);
     }
     if a.hesap_giris.aktif {
-        sn.push(a.hesap_giris.pencere_dk * 60);
+        sn.extend([a.hesap_giris.pencere_dk, a.hesap_giris.yavas_pencere_dk].map(|d| d * 60));
     }
     if a.sigma.aktif {
         sn.push(a.sigma.tekrar_sn);
@@ -1436,11 +1436,15 @@ mod testler {
     fn ogrenme_penceresi_ayarlardan() {
         let mut a = Ayarlar::default();
         let varsayilan = ogrenme_penceresi(&a);
-        assert!(varsayilan >= TimeDelta::minutes(a.hesap_giris.pencere_dk));
+        assert_eq!(
+            varsayilan,
+            TimeDelta::minutes(a.hesap_giris.yavas_pencere_dk),
+            "en uzun pencere"
+        );
         a.hesap_giris.pencere_dk = 1440 * 3;
         assert_eq!(ogrenme_penceresi(&a), TimeDelta::hours(24));
         a.hesap_giris.aktif = false;
-        assert_eq!(ogrenme_penceresi(&a), varsayilan);
+        assert!(ogrenme_penceresi(&a) < varsayilan);
     }
 
     /// 8.12: kota temizliği pencereden olay sildiyse açılışta depodan öğrenme uyarı verecek özeti döner.

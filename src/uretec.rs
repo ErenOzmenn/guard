@@ -621,6 +621,15 @@ impl Rastgele {
 // - zor:ayni_ad: birinci uygulamada `admin`e 6-15 başarısız giriş, hemen ardından İKİNCİ uygulamada `admin` başarılı.
 // - hesap_giris/yavas: 6-15 deneme, araları 4-10 dk (varsayılan pencere 15 dk).
 
+//
+// `yavas` istenirse `zor`a EK olarak, ayrı rastgele akış ve yalnızca bu bölümlerde geçen hesaplarla (öncekilerin
+// sonucu değişmez):
+// - hesap_giris/cok_yavas (aralar 15-45 dk), yavas_dagitik (4-30 dk, her deneme başka IP), yavas_sahipli (10-30 dk,
+//   hesabın sahibi arada kendi IP'sinden giriyor).
+// - zor:eski_istemci: kayıtlı eski şifreyi 5-30 dk arayla 6-20 kez deneyen istemci, sonra kullanıcı giriyor.
+// - zor:birakan: 2-3 ayrı oturuşta 2-4 hata, aralar 1-3 saat, sonra giriş.
+//   İkisinde de her beş kullanıcıdan biri yeni bir IP'den girer (".../yeni_ip"); hepsinin önceki bir girişi var.
+
 /// JSON senaryosundaki saldırı türü (guard'ın alarm türüyle aynı).
 pub const HESAP_GIRIS_TURU: &str = "hesap_giris";
 /// Saldırıların hedeflediği hesaplar (normal kullanıcılardan ayrı adlar).
@@ -658,7 +667,9 @@ struct GirisOlayi {
 }
 
 /// Güvenlik logunu üretir (zaman sıralı). Süre ve bölüm sayısı erişim loguyla aynı ayarlardan türer.
-pub fn uret_json(ayar: &UretecAyari, zor: bool) -> Vec<JsonSatir> {
+/// `yavas`, `zor`u da açar.
+pub fn uret_json(ayar: &UretecAyari, zor: bool, yavas: bool) -> Vec<JsonSatir> {
+    let zor = zor || yavas;
     let mut r = Rastgele::new(ayar.tohum ^ 0x4A53_4F4E_0811_0811);
     let hiz = if ayar.ortalama_hiz.is_finite() && ayar.ortalama_hiz > 0.0 {
         ayar.ortalama_hiz
@@ -801,6 +812,91 @@ pub fn uret_json(ayar: &UretecAyari, zor: bool) -> Vec<JsonSatir> {
                 etiket: normal("ortak-admin", "zor:ayni_ad"),
                 ikinci_uygulama: true,
             });
+        }
+    }
+
+    if yavas {
+        let mut r = Rastgele::new(ayar.tohum ^ 0x5941_5641_5301_2028);
+        const DK: u64 = 60_000;
+        let turler = [
+            ("cok_yavas", 15, 45),
+            ("yavas_dagitik", 4, 30),
+            ("yavas_sahipli", 10, 30),
+        ];
+        for (t, (not, en_az, en_cok)) in turler.into_iter().enumerate() {
+            for k in 0..adet {
+                let bolum = adet * (2 + t as u32) + k + 1;
+                let hesap = format!("hedef-{bolum}");
+                let sahip_ip = format!("192.0.2.{}", k % 250 + 1);
+                let etiket = JsonEtiket {
+                    tur: HESAP_GIRIS_TURU,
+                    bolum,
+                    hesap: hesap.clone(),
+                    not,
+                };
+                let mut ms = r.aralik(0, sure_ms);
+                ekle(
+                    ms.saturating_sub(r.aralik(60, 3 * 1440) * DK),
+                    &hesap,
+                    &sahip_ip,
+                    true,
+                    normal(&hesap, "zor:onceki"),
+                );
+                let deneme = r.aralik(6, 15);
+                for d in 0..deneme {
+                    let ip = if not == "yavas_dagitik" {
+                        format!("203.0.113.{}", (u64::from(bolum) * 7 + d * 13) % 250 + 1)
+                    } else {
+                        format!("203.0.113.{}", bolum % 250 + 1)
+                    };
+                    ekle(ms, &hesap, &ip, false, etiket.clone());
+                    let ara = r.aralik(en_az * DK, en_cok * DK);
+                    if not == "yavas_sahipli" && d == deneme / 2 {
+                        ekle(ms + ara / 2, &hesap, &sahip_ip, true, normal(&hesap, "zor:sahip"));
+                    }
+                    ms += ara;
+                }
+                ekle(ms, &hesap, &format!("203.0.113.{}", bolum % 250 + 1), true, etiket);
+            }
+        }
+        for k in 0..adet * 2 {
+            let istemci = k < adet;
+            let yeni = k % 5 == 0;
+            let not = match (istemci, yeni) {
+                (true, false) => "zor:eski_istemci",
+                (true, true) => "zor:eski_istemci/yeni_ip",
+                (false, false) => "zor:birakan",
+                (false, true) => "zor:birakan/yeni_ip",
+            };
+            let hesap = format!("yavas-k{k:03}");
+            let ip = format!("198.51.100.{}", k % 250 + 1);
+            let mut ms = r.aralik(0, sure_ms);
+            ekle(
+                ms.saturating_sub(r.aralik(60, 3 * 1440) * DK),
+                &hesap,
+                &ip,
+                true,
+                normal(&hesap, "zor:onceki"),
+            );
+            if istemci {
+                for _ in 0..r.aralik(6, 20) {
+                    ekle(ms, &hesap, &ip, false, normal(&hesap, not));
+                    ms += r.aralik(5 * DK, 30 * DK);
+                }
+            } else {
+                let oturus = r.aralik(2, 3);
+                for o in 0..oturus {
+                    for _ in 0..r.aralik(2, 4) {
+                        ekle(ms, &hesap, &ip, false, normal(&hesap, not));
+                        ms += r.aralik(5_000, 60_000);
+                    }
+                    if o + 1 < oturus {
+                        ms += r.aralik(60 * DK, 180 * DK);
+                    }
+                }
+            }
+            let son_ip = if yeni { format!("192.0.2.{}", k % 250 + 1) } else { ip };
+            ekle(ms, &hesap, &son_ip, true, normal(&hesap, not));
         }
     }
 

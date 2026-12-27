@@ -1388,3 +1388,22 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - Uçtan uca (geçici klasör, canlı kipte site + guard, aynı saldırı): önce `hesap_giris` 2 ve bakımla birlikte `hesap_riski` 3; sonra
   `brute_force`, `hesap_giris`, `hesap_riski` birer alarm, bakımdan sonra yeni alarm yok.
 - Demo sitede geri çekilmiş beş paket güncellendi.
+
+### 2026-12-28 — Yavaş şifre tahmini (`hesap_giris`)
+- Kullanıcı kararı: guard izleme aracı kalır; engelleme ileride ayrı bir projede yapılır (dil kararı o zaman).
+- Bugün: 15 dk'ya 5 deneme sığmayan tahmin görünmüyor (1/250). Yalnızca pencereyi büyütmek, gün içinde yanılan gerçek kullanıcıyı
+  da alarma çevirir. Hesabın sahibi arada girerse seri sıfırlanıyor, bu da saldırganı gizliyor.
+- Tasarım (hızlı kural aynen kalır, yanına ikinci koşul):
+  - Aralarında 2 dk'dan az boşluk olan başarısızlar tek "oturuş" sayılır. Yavaş pencerede en az N ayrı oturuştan sonra hesabın
+    TANIMADIĞI bir IP'den başarılı giriş alarm verir (kural `guard:hesap_giris:yavas`, orta seviye).
+  - Tanınan IP: hesaba son 7 günde alarmsız giriş yapmış IP. Bellekte durur; yeniden başlatınca yalnızca öğrenme penceresi kadarı
+    geri gelir. Unutmak alarmı azaltmaz, artırır.
+  - Başarılı giriş yalnızca kendi IP'sinin oturuşlarını siler; başkasının denemeleri kalır.
+  - Ayrı haritalar, ayrı üst sınırlar: uydurma adlarla yavaş harita dolsa da hızlı kural etkilenmez.
+- Ölçüm: `loggen --json-yavas` (`--json-zor` üstüne, ayrı hesaplarla): çok yavaş, dağıtık yavaş, sahibi arada giren saldırı; eski
+  şifreyi deneyip duran istemci ve bırakıp sonra dönen kullanıcı (bir kısmı yeni IP'den girer).
+- Beklenti (ölçümden önce): 4-10 dk aralıklı saldırının neredeyse tamamı; tanınan IP'den giren masum kullanıcıda 0 yanlış alarm;
+  eski istemciden sonra yeni IP'den giren kullanıcıda alarm KAÇINILMAZ. Pencere ve N ölçümle seçilecek.
+- Sonuç: yavaş saldırı 1/250 → 242/250, yeni üç saldırı türü 750/750; ek yanlış alarm yalnızca beklenen durumda (50/50).
+  Ayrıntı `docs/olcumler.md`. Hızlı kuralın sonuçları sütun sütun aynı. Ayarlar panele eklendi (bu kuralın ayarı panelde hiç yoktu).
+- Yayında (C.16): ortak `demo` hesabı sürekli denenirse yeni ziyaretçinin girişi yavaş tahmin alarmı verebilir.

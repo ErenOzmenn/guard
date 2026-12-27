@@ -181,12 +181,12 @@ fn zincir_bolumu_tek_ip_uc_asama_sirali_ve_varsayilanda_yok() {
 
 #[test]
 fn json_senaryosu_tekrarlanabilir_ve_erisim_logundan_bagimsiz() {
-    let a = uret_json(&kucuk(7), false);
-    assert_eq!(a, uret_json(&kucuk(7), false));
-    assert_ne!(a, uret_json(&kucuk(8), false));
+    let a = uret_json(&kucuk(7), false, false);
+    assert_eq!(a, uret_json(&kucuk(7), false, false));
+    assert_ne!(a, uret_json(&kucuk(8), false, false));
     // Erişim logu JSON üretiminden etkilenmez (ayrı rastgele akış): önce/sonra aynı.
     let (once, _) = hepsi(&kucuk(7));
-    let _ = uret_json(&kucuk(7), false);
+    let _ = uret_json(&kucuk(7), false, false);
     assert_eq!(once, hepsi(&kucuk(7)).0);
 }
 
@@ -195,7 +195,7 @@ fn json_senaryosu_demo_eslemesiyle_okunur_ve_etiketleri_tutarli() {
     use crate::json_kaynak::{Ceviri, Esleme};
     use crate::olay_kaydi::Konum;
     let esleme = Esleme::metinden(include_str!("../kaynaklar/portfoy-demo.json")).unwrap();
-    let satirlar = uret_json(&kucuk(42), false);
+    let satirlar = uret_json(&kucuk(42), false, false);
     let mut onceki = None;
     let mut bolumler = std::collections::BTreeMap::<u32, (u32, u32)>::new();
     let mut notlar = std::collections::BTreeSet::new();
@@ -232,8 +232,8 @@ fn json_senaryosu_demo_eslemesiyle_okunur_ve_etiketleri_tutarli() {
 /// 8.20: zor bölümler temel olayları değiştirmez (çıkarılınca aynı sıra kalır); üç yeni senaryo da üretilir.
 #[test]
 fn json_zor_senaryo_temel_olaylari_degistirmez() {
-    let temel = uret_json(&kucuk(42), false);
-    let zor = uret_json(&kucuk(42), true);
+    let temel = uret_json(&kucuk(42), false, false);
+    let zor = uret_json(&kucuk(42), true, false);
     let yeni = ["zor:israrci", "zor:ayni_ad", "yavas"];
     let kalan: Vec<_> = zor.iter().filter(|s| !yeni.contains(&s.etiket.not)).cloned().collect();
     assert_eq!(kalan, temel);
@@ -245,4 +245,30 @@ fn json_zor_senaryo_temel_olaylari_degistirmez() {
     assert!(ikinci
         .iter()
         .all(|s| s.etiket.not == "zor:ayni_ad" && s.metin.contains("authn_login_success")));
+}
+
+/// Yavaş bölümler `zor` olaylarını değiştirmez ve başka hesap kullanır; altı yeni senaryo da üretilir.
+#[test]
+fn json_yavas_senaryo_oncekileri_degistirmez() {
+    let zor = uret_json(&kucuk(42), true, false);
+    let hepsi = uret_json(&kucuk(42), false, true);
+    let yeni_mi = |s: &&JsonSatir| s.etiket.hesap.starts_with("hedef-") || s.etiket.hesap.starts_with("yavas-k");
+    let kalan: Vec<_> = hepsi.iter().filter(|s| !yeni_mi(s)).cloned().collect();
+    assert_eq!(kalan, zor);
+    for not in [
+        "cok_yavas",
+        "yavas_dagitik",
+        "yavas_sahipli",
+        "zor:sahip",
+        "zor:eski_istemci",
+        "zor:birakan",
+    ] {
+        assert!(hepsi.iter().any(|s| s.etiket.not == not), "{not} yok");
+    }
+    let bolumler: std::collections::BTreeSet<u32> = hepsi.iter().map(|s| s.etiket.bolum).collect();
+    assert_eq!(
+        bolumler.len() as u32,
+        bolumler.last().unwrap() + 1,
+        "bölüm numaraları kesintisiz (0 = normal)"
+    );
 }

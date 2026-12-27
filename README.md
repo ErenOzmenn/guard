@@ -82,7 +82,7 @@ Ayrıntılı tablo (katman, MITRE ATT&CK v20.1 eşlemesi, ölçülen sonuç, sı
 | `oturum_ele_gecirme` | Aynı oturum farklı makine + tarayıcıdan; çıkıştan sonra yeniden kullanım |
 | `id_tarama` | Kısa sürede çok sayıda farklı ve ardışık ID (IDOR) |
 | `hesap_riski` | Hatalı girişler → yeni IP'den giriş → şifre değişikliği → olağan dışı büyük işlem |
-| `hesap_giris` | Aynı uygulamada aynı hesapta, pencere içinde ≥ N başarısız girişten sonra başarılı giriş (T1110; hesap = uygulama + kullanıcı, JSON uygulama loglarından) |
+| `hesap_giris` | Aynı uygulamada aynı hesapta, pencere içinde ≥ N başarısız girişten sonra başarılı giriş (T1110; hesap = uygulama + kullanıcı). Yavaş tahmin: 6 saatte ≥ 5 ayrı zamanda denemeden sonra hesabın tanımadığı IP'den giriş |
 | `tls_sertifika` | Sertifika süresi dolmuş/doluyor, ad uyuşmuyor |
 | `kaynak_sagligi` | Kaynak okunamıyor (dosya yok, izin yok, okuma hatası) ya da ayarlanan sürede (`log_sessizlik_dk`, JSON kaynağında `sessizlik_dk`) olay gelmedi; düzelince kapanır, panelde "Kaynak sağlığı" tablosu |
 | `sigma` | Kullanıcının Sigma kuralları (web sunucusu alt kümesi; varsayılan kapalı) |
@@ -246,8 +246,8 @@ Hepsi komut, tohum ve makine bilgisiyle tekrarlanabilir: [docs/olcumler.md](docs
 |---|---|
 | Credential stuffing (5 tohum, 50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **50/50** (hepsi popülasyon kuralıyla) |
 | Password spraying (50 bölüm) | per-IP brute force **0/50**; + `dagitik_giris` **38/50** (36'sı yavaş tek-IP kuralıyla, 5'i popülasyon kuralıyla; herhangi bir alarmla fark edilen 40/50) |
-| `hesap_giris` (JSON loglar, 5 tohum, 250 bölüm) | tek ve dağıtık IP'den tahmin: **249/250**; 15 dk'lık pencereye sığmayan **yavaş tahmin: 1/250** (bilinen körlük) |
-| `hesap_giris` yanlış alarm | şifresini 5-9 kez yanlış yazan gerçek kullanıcı: 244/250 (log bu ikisini ayıramaz, karar analistin); iki uygulamada aynı hesap adı: 0/250 |
+| `hesap_giris` (JSON loglar, 5 tohum, 250 bölüm) | tek ve dağıtık IP'den tahmin: **249/250**; aralar 4-10 dk olan **yavaş tahmin: 242/250** (yavaş kuraldan önce 1/250); saatlere yayılan, dağıtık yavaş ve sahibi arada giren saldırı: 750/750 |
+| `hesap_giris` yanlış alarm | şifresini 5-9 kez yanlış yazan gerçek kullanıcı: 244/250 (log bu ikisini ayıramaz, karar analistin); eski şifreyi deneyip duran cihazdan sonra yeni IP'den giren kullanıcı: 50/50, tanıdık IP'den giren: 0/200; iki uygulamada aynı hesap adı: 0/250 |
 | `dagitik_giris` yanlış pozitif | **0** / 10 M satır (5 M dağıtık saldırılı + 5 M saldırısız) |
 | İlk alarm gecikmesi (ortanca) | stuffing 137-181 sn, spray 17-25 dk |
 | Korelasyon: çok aşamalı saldırı (5 tohum, 250 bölüm) | **250/250** bölümün en az iki aşaması tek zincirde; zincirlerin 245/252'si tek bir saldırıya ait (7 karışık zincirin hepsi iki saldırının aynı IP'yi paylaşması), normal trafik alarmı içeren zincir 0 |
@@ -286,8 +286,9 @@ ayrıca raporlanır; tanımlar [docs/kiyas.md](docs/kiyas.md)'de.
   ölçüm döngüsel (örnek kurallar ve üreteç aynı kişiden), SigmaHQ kurallarıyla uyumluluk ölçülmedi.
 - Korelasyon yalnızca kaynak IP üzerinden bağlar: saldırgan IP değiştirirse zincir kopar, paylaşılan IP (NAT)
   farklı kişileri tek zincirde gösterebilir; hesap üzerinden bağlama yok.
-- `hesap_giris` yavaş tahmine kör ve şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki
-  tablo). "Hesap ele geçirildi" demez, "bak" der.
+- `hesap_giris` şifresini eşik kadar yanlış yazan gerçek kullanıcıda da alarm verir (yukarıdaki tablo). "Hesap ele
+  geçirildi" demez, "bak" der. 6 saate 5 deneme sığmayacak kadar yavaş, başarıya ulaşmayan ya da hesabın tanıdığı IP'den
+  gelen (aynı ağ) tahmini görmez. Tanıdık IP listesi bellekte: yeniden başlatma en çok öğrenme penceresini geri getirir.
 - Vaka kanıtı ve üstlenme tabloları hash zincirinin dışında; zincirde yapılan işlemin kaydı var.
 - Yeni bağlanan bir kaynağın ilk satırları okunup konum yazılmadan (en çok 2 sn) süreç ölürse o satırlar yeniden
   okunmayabilir. Kayıtlı konum yoksa açılışta var olan dosyanın sonundan başlanır.

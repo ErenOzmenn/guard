@@ -16,6 +16,7 @@
 //!                      <ad>-etiketler.csv (sütunlar aynı, ip yerine hesap). Erişim logunu değiştirmez.
 //!   --json-zor   JSON senaryosuna zor bölümler ekle (8.20): ısrarcı kullanıcı, iki uygulamada aynı ad,
 //!                yavaş saldırı. Temel olaylar değişmez.
+//!   --json-yavas  `--json-zor`a ek olarak saatlere yayılan saldırılar ve onlara benzeyen masum kullanıcılar.
 //!
 //! etiketler.csv sütunları: satir,etiket,tur,bolum,ip,not
 //!   satir: 1'den başlayan satır numarası; etiket: normal|saldiri; tur: normal ya da saldırı türü;
@@ -49,6 +50,7 @@ fn calistir() -> Result<(), String> {
     let mut etiket_yolu: Option<PathBuf> = None;
     let mut json_cikti: Option<PathBuf> = None;
     let mut json_zor = false;
+    let mut json_yavas = false;
 
     let mut argumanlar = std::env::args().skip(1);
     while let Some(a) = argumanlar.next() {
@@ -64,6 +66,7 @@ fn calistir() -> Result<(), String> {
             "--turler" => ayar.turler = turleri_oku(&deger()?)?,
             "--json-cikti" => json_cikti = Some(PathBuf::from(deger()?)),
             "--json-zor" => json_zor = true,
+            "--json-yavas" => json_yavas = true,
             diger => return Err(format!("bilinmeyen seçenek: {diger}")),
         }
     }
@@ -128,16 +131,16 @@ fn calistir() -> Result<(), String> {
         println!("{tur:<15} {bolum:>8} {satir:>10}");
     }
     if let Some(yol) = json_cikti {
-        json_yaz(&ayar, json_zor, &yol)?;
+        json_yaz(&ayar, json_zor, json_yavas, &yol)?;
     }
     Ok(())
 }
 
 /// Uygulama güvenlik logu senaryosu ve etiketleri (8.11).
-fn json_yaz(ayar: &UretecAyari, zor: bool, yol: &std::path::Path) -> Result<(), String> {
+fn json_yaz(ayar: &UretecAyari, zor: bool, yavas: bool, yol: &std::path::Path) -> Result<(), String> {
     let ad = yol.file_stem().and_then(|s| s.to_str()).unwrap_or("guvenlik");
     let etiket_yolu = yol.with_file_name(format!("{ad}-etiketler.csv"));
-    let satirlar = uret_json(ayar, zor);
+    let satirlar = uret_json(ayar, zor, yavas);
     let mut log = BufWriter::new(File::create(yol).map_err(|h| format!("{}: {h}", yol.display()))?);
     let mut csv = BufWriter::new(File::create(&etiket_yolu).map_err(|h| format!("{}: {h}", etiket_yolu.display()))?);
     let yaz = |log: &mut BufWriter<File>, csv: &mut BufWriter<File>| -> io::Result<u32> {

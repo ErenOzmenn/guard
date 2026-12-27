@@ -1032,8 +1032,8 @@ pub fn degerlendir_json(log: &Path, etiket_yolu: &Path, ayarlar: &Ayarlar, ayar_
     println!();
     println!("- Satır: {} (eşlenmeyen {})", d.satir, d.eslenmeyen);
     println!(
-        "- Ayarlar: {ayar_kaynagi}; hesap_giris eşik {}, pencere {} dk",
-        a.esik, a.pencere_dk
+        "- Ayarlar: {ayar_kaynagi}; hesap_giris eşik {}, pencere {} dk; yavaş eşik {}, pencere {} dk",
+        a.esik, a.pencere_dk, a.yavas_esik, a.yavas_pencere_dk
     );
     println!();
     println!("| Kural | Alarm | Bölüm | Yakalanan | Recall | YP | YP (zor:unutkan) | YP (zor:nat) |");
@@ -1392,8 +1392,8 @@ mod testler {
             tohum: 11,
             ..Default::default()
         };
-        let uret = |zor: bool| {
-            let uretilen = crate::uretec::uret_json(&ayar, zor);
+        let uret = |zor: bool, yavas: bool| {
+            let uretilen = crate::uretec::uret_json(&ayar, zor, yavas);
             let satirlar: Vec<String> = uretilen.iter().map(|s| s.metin.clone()).collect();
             let mut csv = String::from("satir,etiket,tur,bolum,hesap,not\n");
             for (i, s) in uretilen.iter().enumerate() {
@@ -1410,7 +1410,7 @@ mod testler {
             }
             (satirlar, etiketleri_oku(&csv).unwrap())
         };
-        let (satirlar, etiketler) = uret(false);
+        let (satirlar, etiketler) = uret(false, false);
         let varsayilan = crate::ayarlar::HesapGirisAyarlari::default();
         let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
         assert_eq!(d.satir, satirlar.len());
@@ -1426,14 +1426,31 @@ mod testler {
             "satır/etiket sayısı"
         );
         // 8.20 zor senaryo: eşiğin üstünde yanılan gerçek kullanıcı alarm verir (kabul edilmiş sınır); iki
-        // uygulamadaki aynı ad birleşmez; temel saldırılar yine yakalanır, yavaş saldırıların bir kısmı kaçar.
-        let (satirlar, etiketler) = uret(true);
+        // uygulamadaki aynı ad birleşmez; temel saldırılar yine yakalanır.
+        let (satirlar, etiketler) = uret(true, false);
         let varsayilan = crate::ayarlar::HesapGirisAyarlari::default();
         let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
         assert_eq!(d.normal_giris["zor:ayni_ad"], 10);
         assert_eq!(d.yanlis.keys().collect::<Vec<_>>(), ["zor:israrci"], "{d:?}");
         assert_eq!(d.yanlis["zor:israrci"], d.normal_giris["zor:israrci"]);
-        let (bolum, yakalanan) = d.saldiri["yavas"];
-        assert!(bolum == 10 && yakalanan < bolum, "{d:?}");
+        assert_eq!(d.saldiri["yavas"], (10, 10), "{d:?}");
+        // Saatlere yayılan saldırılar yakalanır; masumlardan yalnızca eski istemciden sonra YENİ IP'den giren alarm
+        // verir (kabul edilmiş sınır). Yavaş kural kapalıyken aynı saldırılar görünmez.
+        let (satirlar, etiketler) = uret(false, true);
+        let yavaslar = ["cok_yavas", "yavas_dagitik", "yavas_sahipli"];
+        let d = degerlendir_json_hesapla(&satirlar, &etiketler, &varsayilan).unwrap();
+        for not in yavaslar {
+            assert_eq!(d.saldiri[not], (10, 10), "{not}: {d:?}");
+        }
+        let yanlis: Vec<_> = d.yanlis.keys().map(String::as_str).collect();
+        assert_eq!(yanlis, ["zor:eski_istemci/yeni_ip", "zor:israrci"], "{d:?}");
+        let kapali = crate::ayarlar::HesapGirisAyarlari {
+            yavas_pencere_dk: 0,
+            ..varsayilan
+        };
+        let d = degerlendir_json_hesapla(&satirlar, &etiketler, &kapali).unwrap();
+        for not in yavaslar {
+            assert_eq!(d.saldiri[not], (10, 0), "{not}: {d:?}");
+        }
     }
 }

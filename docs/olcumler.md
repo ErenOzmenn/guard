@@ -478,3 +478,34 @@ tepe bellek 85-86 MB. Eski sürüm en eski 5 M olayı 16,4 ve 17,1 sn'de öğren
 artırmadı. Bu sürede kaynaklar izlenmez; okuma kayıtlı konumdan sürer.
 
 Ölçülmedi: gerçek trafik, canlı takibin üst sınırı, aynı depoya aynı anda yazan iki süreç, varsayılan dışı uygulama adında hız.
+
+## Yavaş şifre tahmini (5 tohum, 2026-12-28)
+
+Komut: `loggen --satir 1000000 --tohum <t> --json-cikti y.jsonl --json-yavas`, sonra `portfoy-guard --degerlendir-json`. 5 tohumun
+toplamı. "Yalnız pencere": yavaş kural yok, eski kuralın penceresi 15 dk yerine 360 dk (basit çözüm, kıyas için).
+
+| Saldırı (yakalanan / bölüm) | Önce | Yalnız pencere 360 dk | Yavaş kural |
+|---|---:|---:|---:|
+| Tek IP + dağıtık (hızlı) | 249 / 250 | 249 / 250 | 249 / 250 |
+| Yavaş (4-10 dk) | 1 / 250 | 242 / 250 | **242 / 250** |
+| Çok yavaş (15-45 dk) | 0 / 250 | 250 / 250 | **250 / 250** |
+| Dağıtık yavaş (4-30 dk, her deneme başka IP) | 0 / 250 | 250 / 250 | **250 / 250** |
+| Yavaş, hesabın sahibi arada giriyor | 0 / 250 | 116 / 250 | **250 / 250** |
+
+| Masum (yanlış alarm / giriş) | Önce | Yalnız pencere 360 dk | Yavaş kural |
+|---|---:|---:|---:|
+| Eski şifreyi deneyen cihaz, sonra aynı IP'den giriş | 0 / 200 | 200 / 200 | **0 / 200** |
+| Aynısı, yeni IP'den giriş | 0 / 50 | 50 / 50 | 50 / 50 |
+| Bırakıp saatler sonra dönen, aynı IP | 0 / 200 | 186 / 200 | **0 / 200** |
+| Aynısı, yeni IP | 0 / 50 | 49 / 50 | **0 / 50** |
+| Saldırı sürerken giren hesap sahibi | 0 / 250 | 196 / 250 | **0 / 250** |
+| `--json-zor` sütunları (hatasız, 1-2 yanlış, unutkan, NAT, aynı ad, ısrarcı) | 249 | 249 | 249 (sütun sütun aynı) |
+
+- Kaçan 8 yavaş bölümün hepsinde, saldırı sürerken aynı hesaba başka bir bölüm başarılı girmiş ve geriye 5'ten az deneme kalmış.
+- Ayar taraması (pencere 120-1440 dk, eşik 4-6): 360 dk ve üstünde sonuç eşikten neredeyse bağımsız; 180 dk'da çok yavaş saldırı
+  235/250, 120 dk'da 16/250 (eşik 5). Masum sütunlar 120 dk eşik 6 dışında hep aynı. Ölçümden önce konan 360 dk / 5 kaldı.
+- Eski cihazdan sonra yeni IP'den giriş, logda saldırıyla aynı görünür; ayrılamaz.
+- **Senaryolar ve kural aynı kişiden, veri sentetik:** oranlar gerçek sitenin oranı değildir. 6 saate 5 deneme sığmayan saldırı,
+  başarıya ulaşmayan tahmin ve kurbanla aynı IP'den gelen saldırı bu kuralla görünmez.
+- Varsayılan öğrenme penceresi 6 saate çıktı: açılış yoğun sitede uzar (üst sınır ölçülmüştü: 5 M olay 16-19 sn). Hız etkisi ayrıca
+  ölçülmedi; kural yalnızca giriş olaylarında çalışır, erişim logu satırlarında erken döner.
