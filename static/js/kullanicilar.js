@@ -32,7 +32,8 @@ async function eylemleriYukle() {
 async function kullaniciIstegi(yol, metot, govde, basari) {
   try {
     const r = await api(yol, { metot, govde });
-    mesajYaz($("#kullanici-mesaj"), "basari", r.sifre ? `${basari} Şifre (bir daha gösterilmez): ${r.sifre}` : basari);
+    const sifre = r.sifre ? ` Şifre (bir daha gösterilmez): ${r.sifre}` : "";
+    mesajYaz($("#kullanici-mesaj"), "basari", `${basari}${sifre}${r.uyari ? ` ${r.uyari}` : ""}`);
   } catch (h) {
     mesajYaz($("#kullanici-mesaj"), "hata", h.message);
   }

@@ -171,8 +171,8 @@ impl GirisYoneticisi {
     }
 
     /// Kullanıcı listesini değiştirir: dosyanın güncel hali okunur, `islem` uygulanır, en az bir yönetici
-    /// kaldığı denetlenir, eylem denetim kaydına yazılır (`denetle`, 8.15), dosya yazılır, etkilenen oturumlar
-    /// kapatılır. Denetim kaydı yazılamazsa değişiklik YAPILMAZ.
+    /// kaldığı denetlenir, istek denetim kaydına yazılır (`denetle`, 8.15), dosya yazılır, etkilenen oturumlar
+    /// kapatılır. Denetim kaydı yazılamazsa değişiklik YAPILMAZ. Sonucu çağıran kaydeder.
     fn degistir(
         &self,
         islem: impl FnOnce(&mut Vec<Kullanici>) -> Result<(), String>,

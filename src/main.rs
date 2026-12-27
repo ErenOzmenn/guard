@@ -125,10 +125,10 @@ async fn main() {
 }
 
 /// `--kullanici-ekle` ve `--kullanici-sifirla`: ayar dosyasını açmaz; eylemi denetim kaydına (olay veritabanı)
-/// yazar, yazamazsa kullanıcıyı değiştirmez. Başka komutta None.
+/// yazar, yazamazsa kullanıcıyı değiştirmez. Önce istek, dosya yazıldıktan sonra sonuç kaydedilir. Başka komutta None.
 fn kullanici_komutu(arg: &Argumanlar) -> Option<i32> {
     let (yol, eski) = (arg.kullanici_yolu(), arg.eski_sifre_yolu());
-    let kaydet = |ad: &str, eylem: &str, ayrinti: &str| {
+    let kaydet = |ad: &str, eylem: &str, sonuc: &str, ayrinti: &str| {
         OlayDeposu::ac(&arg.db_yolu)
             .and_then(|d| {
                 d.eylem_kaydet(&eylem::Eylem {
@@ -136,7 +136,7 @@ fn kullanici_komutu(arg: &Argumanlar) -> Option<i32> {
                     rol: "-",
                     eylem,
                     nesne: &ad.trim().to_ascii_lowercase(),
-                    sonuc: eylem::BASARILI,
+                    sonuc,
                     ayrinti,
                     not_metni: None,
                 })
@@ -144,17 +144,29 @@ fn kullanici_komutu(arg: &Argumanlar) -> Option<i32> {
             .map(|_| ())
             .map_err(|h| format!("denetim kaydı yazılamadı ({}): {h}", arg.db_yolu.display()))
     };
-    let (ad, sonuc) = match &arg.komut {
-        Komut::KullaniciEkle { ad, rol } => {
-            let iz = || kaydet(ad, "kullanici_ekle", &format!("rol: {}", rol.ad()));
-            (ad, giris::yerelden_ekle(&yol, &eski, ad, *rol, iz))
-        }
-        Komut::KullaniciSifirla(ad) => {
-            let iz = || kaydet(ad, "kullanici_sifre_sifirla", "");
-            (ad, giris::yerelden_sifirla(&yol, &eski, ad, iz))
-        }
+    let (ad, eylem, ayrinti) = match &arg.komut {
+        Komut::KullaniciEkle { ad, rol } => (ad, "kullanici_ekle", format!("rol: {}", rol.ad())),
+        Komut::KullaniciSifirla(ad) => (ad, "kullanici_sifre_sifirla", String::new()),
         _ => return None,
     };
+    let mut istendi = false;
+    let iz = || {
+        kaydet(ad, eylem, eylem::ISTENDI, &ayrinti)?;
+        istendi = true;
+        Ok(())
+    };
+    let sonuc = match &arg.komut {
+        Komut::KullaniciEkle { rol, .. } => giris::yerelden_ekle(&yol, &eski, ad, *rol, iz),
+        _ => giris::yerelden_sifirla(&yol, &eski, ad, iz),
+    };
+    let kayit = match &sonuc {
+        Ok(_) => kaydet(ad, eylem, eylem::BASARILI, &ayrinti),
+        Err(h) if istendi => kaydet(ad, eylem, eylem::BASARISIZ, h),
+        Err(_) => Ok(()),
+    };
+    if let Err(h) = kayit {
+        eprintln!("Uyarı: işlemin sonucu kaydedilemedi, kayıtta yalnızca istek var: {h}");
+    }
     Some(match sonuc {
         Ok(sifre) => {
             println!("Kullanıcı: {}", ad.trim().to_ascii_lowercase());

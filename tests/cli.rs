@@ -62,11 +62,25 @@ fn kullanici_ekleme_ve_sifirlama() {
         "şifre düz metin yazıldı"
     );
     assert_eq!(calistir(&d, &["--kullanici-sifirla", "yok"]).status.code(), Some(1));
-    // İki işlem de denetim kaydında (8.15).
+    // Dosya yazılamazsa kayıtta "basarili" görünmez.
+    let gecici = d.join("panel-kullanicilar.json.tmp");
+    std::fs::create_dir(&gecici).unwrap();
+    assert_eq!(calistir(&d, &["--kullanici-sifirla", "ayse"]).status.code(), Some(1));
+    let db = rusqlite::Connection::open(d.join("olaylar.db")).unwrap();
+    let kayitlar: String = db
+        .query_row(
+            "SELECT GROUP_CONCAT(sonuc, ' ') FROM (SELECT sonuc FROM eylemler ORDER BY id)",
+            [],
+            |s| s.get(0),
+        )
+        .unwrap();
+    drop(db);
+    assert_eq!(kayitlar, "istendi basarili istendi basarili istendi basarisiz");
+    // Hepsi denetim zincirinde (8.15).
     let c = calistir(&d, &["--dogrula"]);
     let cikti = String::from_utf8_lossy(&c.stdout).into_owned();
     assert_eq!(c.status.code(), Some(0), "{cikti}");
-    assert!(cikti.contains("Eylem zinciri SAĞLAM: 2 kayıt"), "{cikti}");
+    assert!(cikti.contains("Eylem zinciri SAĞLAM: 6 kayıt"), "{cikti}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

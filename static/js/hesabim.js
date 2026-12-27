@@ -18,9 +18,9 @@ async function sifreDegistir(olay) {
     return;
   }
   try {
-    await api("/api/sifre", { metot: "POST", govde: { eski: v.eski, yeni: v.yeni } });
+    const r = await api("/api/sifre", { metot: "POST", govde: { eski: v.eski, yeni: v.yeni } });
     form.reset();
-    mesajYaz(mesaj, "basari", "Şifre değiştirildi. Diğer oturumların kapatıldı.");
+    mesajYaz(mesaj, "basari", `Şifre değiştirildi. Diğer oturumların kapatıldı.${r.uyari ? ` ${r.uyari}` : ""}`);
   } catch (h) {
     mesajYaz(mesaj, "hata", h.message);
   }

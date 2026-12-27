@@ -391,12 +391,12 @@ async fn api_sifre(
     Json(istek): Json<SifreIstegi>,
 ) -> Response {
     let anahtar = istek_anahtari(&basliklar).unwrap_or_default();
-    let iz = || eylem_yaz(&d, &ben, "sifre_degistir", &ben.ad, eylem::BASARILI, "");
+    let iz = || eylem_yaz(&d, &ben, "sifre_degistir", &ben.ad, eylem::ISTENDI, "");
     let sonuc = d
         .giris
         .sifre_degistir(&ben.ad, istek.eski, istek.yeni, &anahtar, iz)
         .await;
-    kullanici_cevabi(&d, &ben, "sifre_degistir", &ben.ad, sonuc.map(|()| None))
+    kullanici_cevabi(&d, &ben, "sifre_degistir", &ben.ad, "", sonuc.map(|()| None))
 }
 
 // Kullanıcı yönetimi (8.14): yetki `guvenlik` katmanında denetlenir (yalnızca yönetici).
@@ -413,18 +413,28 @@ async fn api_eylemler(State(d): State<Arc<PanelDurumu>>) -> Response {
     }
 }
 
-/// Kullanıcı işleminin cevabı (varsa üretilen şifreyle). Başarısız işlem de denetim kaydına yazılır; başarılı
-/// olan, değişiklikten önce yazılmıştır.
+/// Kullanıcı işleminin sonucunu denetim kaydına yazar ve cevabı (varsa üretilen şifreyle) hazırlar. İstek,
+/// değişiklikten önce yazılmıştır (8F.7 kalıbı): gerçekleşmemiş değişiklik "basarili" görünmez.
 fn kullanici_cevabi(
     d: &PanelDurumu,
     ben: &Kimlik,
     eylem: &str,
     nesne: &str,
+    ayrinti: &str,
     sonuc: Result<Option<String>, String>,
 ) -> Response {
     match sonuc {
-        Ok(Some(sifre)) => Json(json!({ "sifre": sifre })).into_response(),
-        Ok(None) => Json(json!({ "tamam": true })).into_response(),
+        Ok(sifre) => {
+            let mut cevap = match sifre {
+                Some(s) => json!({ "sifre": s }),
+                None => json!({ "tamam": true }),
+            };
+            if eylem_yaz(d, ben, eylem, nesne, eylem::BASARILI, ayrinti).is_err() {
+                cevap["uyari"] =
+                    json!("Değişiklik yapıldı ama sonucu denetim kaydına yazılamadı; kayıtta yalnızca istek var.");
+            }
+            Json(cevap).into_response()
+        }
         Err(h) => {
             let _ = eylem_yaz(d, ben, eylem, nesne, eylem::BASARISIZ, &h);
             hata(StatusCode::BAD_REQUEST, h)
@@ -445,9 +455,9 @@ async fn api_kullanici_ekle(
     Json(istek): Json<YeniKullanici>,
 ) -> Response {
     let ayrinti = format!("rol: {}", istek.rol.ad());
-    let iz = || eylem_yaz(&d, &ben, "kullanici_ekle", &istek.ad, eylem::BASARILI, &ayrinti);
+    let iz = || eylem_yaz(&d, &ben, "kullanici_ekle", &istek.ad, eylem::ISTENDI, &ayrinti);
     let sonuc = d.giris.kullanici_ekle(&istek.ad, istek.rol, iz).await;
-    kullanici_cevabi(&d, &ben, "kullanici_ekle", &istek.ad, sonuc.map(Some))
+    kullanici_cevabi(&d, &ben, "kullanici_ekle", &istek.ad, &ayrinti, sonuc.map(Some))
 }
 
 async fn api_kullanici_sifirla(
@@ -455,9 +465,9 @@ async fn api_kullanici_sifirla(
     Extension(ben): Extension<Kimlik>,
     Path(ad): Path<String>,
 ) -> Response {
-    let iz = || eylem_yaz(&d, &ben, "kullanici_sifre_sifirla", &ad, eylem::BASARILI, "");
+    let iz = || eylem_yaz(&d, &ben, "kullanici_sifre_sifirla", &ad, eylem::ISTENDI, "");
     let sonuc = d.giris.sifre_sifirla(&ad, iz).await;
-    kullanici_cevabi(&d, &ben, "kullanici_sifre_sifirla", &ad, sonuc.map(Some))
+    kullanici_cevabi(&d, &ben, "kullanici_sifre_sifirla", &ad, "", sonuc.map(Some))
 }
 
 #[derive(Deserialize)]
@@ -472,9 +482,9 @@ async fn api_kullanici_rol(
     Json(istek): Json<RolIstegi>,
 ) -> Response {
     let ayrinti = format!("yeni rol: {}", istek.rol.ad());
-    let iz = || eylem_yaz(&d, &ben, "kullanici_rol", &ad, eylem::BASARILI, &ayrinti);
+    let iz = || eylem_yaz(&d, &ben, "kullanici_rol", &ad, eylem::ISTENDI, &ayrinti);
     let sonuc = d.giris.rol_degistir(&ad, istek.rol, iz);
-    kullanici_cevabi(&d, &ben, "kullanici_rol", &ad, sonuc.map(|()| None))
+    kullanici_cevabi(&d, &ben, "kullanici_rol", &ad, &ayrinti, sonuc.map(|()| None))
 }
 
 async fn api_kullanici_sil(
@@ -482,9 +492,9 @@ async fn api_kullanici_sil(
     Extension(ben): Extension<Kimlik>,
     Path(ad): Path<String>,
 ) -> Response {
-    let iz = || eylem_yaz(&d, &ben, "kullanici_sil", &ad, eylem::BASARILI, "");
+    let iz = || eylem_yaz(&d, &ben, "kullanici_sil", &ad, eylem::ISTENDI, "");
     let sonuc = d.giris.kullanici_sil(&ad, iz);
-    kullanici_cevabi(&d, &ben, "kullanici_sil", &ad, sonuc.map(|()| None))
+    kullanici_cevabi(&d, &ben, "kullanici_sil", &ad, "", sonuc.map(|()| None))
 }
 
 /// Son denetim sonucu (zincir ve çapa ayrı), arka plan görevinin önbelleğinden. İstek doğrulama ÇALIŞTIRMAZ.
@@ -1535,6 +1545,7 @@ mod testler {
             ozet,
             [
                 "ayse yonetici giris panel basarili",
+                "ayse yonetici kullanici_ekle ali istendi",
                 "ayse yonetici kullanici_ekle ali basarili",
                 "ali analist giris panel basarili",
                 "ali - giris panel basarisiz",
@@ -1635,6 +1646,55 @@ mod testler {
         assert_eq!(ayar_eylemleri(&durum), ["istendi"]);
         assert_eq!(durum.ayarlar.borrow().brute_force.esik, 12);
         assert!(durum.ayarlar_yolu.is_file());
+    }
+
+    fn kullanici_eylemleri(durum: &PanelDurumu) -> Vec<String> {
+        let b = rusqlite::Connection::open(&durum.db_yolu).unwrap();
+        let mut s = b
+            .prepare("SELECT eylem || ' ' || sonuc FROM eylemler WHERE eylem <> 'giris' ORDER BY id")
+            .unwrap();
+        let l = s.query_map([], |r| r.get(0)).unwrap();
+        l.map(Result::unwrap).collect()
+    }
+
+    /// Kullanıcı dosyası yazılamazsa kayıtta hiçbir an "basarili" görünmez (8F.7'nin kullanıcı karşılığı).
+    #[tokio::test]
+    async fn kullanici_dosyasi_yazilamazsa_basarili_gorunmez() {
+        let (adres, durum, sifre) = sunucu("kullanici-dosya").await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        // Geçici dosyanın yerinde bir klasör var: okuma çalışır, yazma çalışmaz.
+        std::fs::create_dir(durum.db_yolu.with_file_name("panel-kullanicilar.json.tmp")).unwrap();
+        let g = json!({ "ad": "ali", "rol": "analist" });
+        assert_eq!(gonder(&adres, &yonetici, "POST", "/api/kullanicilar", g).await.0, 400);
+        assert_eq!(
+            kullanici_eylemleri(&durum),
+            ["kullanici_ekle istendi", "kullanici_ekle basarisiz"]
+        );
+        assert_eq!(durum.giris.listele().len(), 1);
+    }
+
+    /// Değişiklik yapıldı ama sonucu kaydedilemedi: iz olarak istek kalır, kullanıcı uyarılır, şifre yine döner.
+    #[tokio::test]
+    async fn kullanici_sonucu_yazilamazsa_istek_kalir() {
+        let (adres, durum, sifre) = sunucu("kullanici-sonuc").await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        rusqlite::Connection::open(&durum.db_yolu)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER dolu BEFORE INSERT ON eylemler WHEN NEW.sonuc = 'basarili'
+                 BEGIN SELECT RAISE(ABORT, 'disk dolu'); END;",
+            )
+            .unwrap();
+        let g = json!({ "ad": "ali", "rol": "analist" });
+        let (kod, c) = gonder(&adres, &yonetici, "POST", "/api/kullanicilar", g).await;
+        assert_eq!(kod, 200, "{c}");
+        assert!(c["sifre"].is_string());
+        assert!(
+            c["uyari"].to_string().contains("denetim kaydına yazılamadı"),
+            "uyarı yok"
+        );
+        assert_eq!(kullanici_eylemleri(&durum), ["kullanici_ekle istendi"]);
+        assert_eq!(durum.giris.listele().len(), 2);
     }
 
     /// Listede olmayan değiştirici uç (ileride eklenip unutulan dahil) yönetici ister.
