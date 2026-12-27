@@ -1280,3 +1280,16 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
   durma alıyor. Geçici kopyada sahte bir origin'e karşı denendi: temiz commit gitti; zorla eklenen `.db`, belgeleme dışı bir IP, token
   biçimi ve commit edilmemiş değişiklik push'u durdurdu (çıkış 1); token ekrana yazılmadı; projenin son 10 commit'i yanlış
   alarm vermedi. Desen dışı bir sır biçimini (ör. düz metin şifre) yakalamaz: dosyaları adıyla ekleme kuralı sürüyor.
+
+### 2026-12-27 — 8F.7 Küçük düzeltmeler
+- Kullanıcı görevi GPT yerine Claude'a verdi.
+- Plan (a): `pencere_olaylari` sınırdaki olayın yerini `ms` indeksinden bulur, oradan artan sırayla okur; satırlar belleğe
+  toplanmaz. Uyarı artık pencerenin sonunun değil başının eksik olabileceğini söyler.
+- Plan (b): ayar kaydında önce `istendi`, dosya yazıldıktan sonra `basarili` ya da `basarisiz` yazılır. İstek yazılamazsa
+  ayar değişmez. Sonuç yazılamazsa ayar değişmiştir: kayıtta yalnızca `istendi` kalır, cevap bunu uyarıyla söyler.
+- Önce düşen testler: `pencere_siniri_en_yenileri_verir` (en eskiler geldi), `durum_kurma_uyarilari`,
+  `ayar_dosyasi_yazilamazsa_basarili_gorunmez` (`basarili, basarisiz` yazılmıştı), `ayar_sonucu_yazilamazsa_istek_kalir`,
+  `eylemler_denetim_kaydinda` (listeye `istendi` eklendi).
+- Bilerek bozma: sınırın bir kayması, aynı andaki olayda sınır, isteğin "basarili" yazılması, istek hatasının yutulması ve
+  uyarının kaldırılması testlerce yakalandı.
+- Denenmedi: 5 milyon olayla sınırın süresi (8F.8'de ölçülecek). Kullanıcı işlemlerindeki aynı sıra "Bulunanlar"a yazıldı.

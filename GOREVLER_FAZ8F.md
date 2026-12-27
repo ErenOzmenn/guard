@@ -26,7 +26,7 @@
 | 8F.6 tarama sonu temizlik ve çıkış kodu | GPT, 1. | yok |
 | 8F.4 geç gelen kaynak | GPT, 2. | yok |
 | 8F.5 etkin ve kaydedilen ayar | GPT, 3. | yok |
-| 8F.7 küçük düzeltmeler | GPT, 4. | yok |
+| 8F.7 küçük düzeltmeler | Claude (kullanıcı kararı, 2026-12-27) | yok |
 | 8F.1 kalıcılık | Claude | 8F.4-8F.7 incelendikten sonra |
 | 8F.2 tekrar kararı ve göç | Claude | 8F.1 |
 | 8F.3 uygulama kimliği | Claude | 8F.2 |
@@ -71,7 +71,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 - **Testler:** açık→kapalı, kapalı→açık, yol değişimi ve JSON listesi değişimi; her biri yeniden başlatmadan önce (durum
   gerçeği söyler, uyarı var) ve sonra (yeni ayar geçerli, kapalıyken olay yazılmaz).
 
-### [ ] 8F.7 Küçük düzeltmeler
+### [x] 8F.7 Küçük düzeltmeler
 - **(a) En yeni olaylar:** `HamDepo::pencere_olaylari` sınıra ulaşınca en ESKİ olayları alıyor. En yeni `limit` olayı alsın,
   dedektörlere yine zaman sırasıyla versin; 5 milyon olayı belleğe toplamasın. Uyarı metni (`durum_kurma_uyarisi`) buna göre.
   Test: küçük sınırla en yeniler, artan sırada.
@@ -119,3 +119,6 @@ sonuç türleri (Faz 9 planı).
 - 2026-12-17 — DÜZELTİLDİ. `tests/cli.rs`, `acikla_alarm_dayanak_olaylari_gosterir`: tarih 30 Kasım 2026'ya sabitti. Deneyle görüldü:
   30 günden eskiyince test kırılmıyor, dayanaklar silinmiş olsa da geçiyordu (yalnızca "5 gösteriliyor" yazısına bakıyordu).
   Tarih bugüne göre yapıldı, dayanak içeriği de denetleniyor.
+- 2026-12-27 — `src/giris.rs`, `degistir`: kullanıcı ekleme, silme, rol ve şifre değişiminde "basarili" eylemi dosya
+  yazılmadan ÖNCE kaydediliyor (8F.7'deki ayar kaydıyla aynı kalıp). Dosya yazılamazsa kayıtta önce "basarili", sonra
+  "basarisiz" kalır. Kod okunarak bulundu, denenmedi. Üretmek için: kullanıcı dosyasını yazılamaz yapıp panelden kullanıcı ekle.

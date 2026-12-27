@@ -174,7 +174,7 @@ pub fn durum_kurma_uyarisi(
     let gereken = pencere.num_minutes();
     if o.sinira_ulasti {
         return Some(format!(
-            "dedektör durumu ilk {MAKS_OGRENME} olayla kuruldu (sınır); gereken {gereken} dakikanın sonu eksik olabilir"
+            "dedektör durumu en yeni {MAKS_OGRENME} olayla kuruldu (sınır); gereken {gereken} dakikanın başı eksik olabilir"
         ));
     }
     let bas = (simdi - pencere).timestamp_millis();
@@ -1047,7 +1047,8 @@ mod testler {
             sinira_ulasti: true,
             ..Default::default()
         };
-        assert!(durum_kurma_uyarisi(Some(&sinir), simdi, p).unwrap().contains("sınır"));
+        let u = durum_kurma_uyarisi(Some(&sinir), simdi, p).unwrap();
+        assert!(u.contains("en yeni") && u.contains("başı eksik"), "{u}");
     }
 
     /// 8.12: öğrenme penceresi açık dedektörlerin en uzun penceresi, en çok 24 saat.

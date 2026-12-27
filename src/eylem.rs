@@ -16,6 +16,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::Serialize;
 use serde_json::Value;
 
+/// İşlemden önce yazılan istek (8F.7). Arkasından sonuç gelmemişse işlemin yapılıp yapılmadığı bilinmiyor.
+pub const ISTENDI: &str = "istendi";
 pub const BASARILI: &str = "basarili";
 pub const BASARISIZ: &str = "basarisiz";
 /// Yetki denetiminin geri çevirdiği istek.

@@ -227,18 +227,33 @@ impl HamDepo {
         Ok(())
     }
 
-    /// `bas_ms` (UTC ms) ve sonrasındaki olaylar, zaman sırasıyla (durum kurma, 8.12). En çok `limit` olay.
+    /// `bas_ms` (UTC ms) ve sonrasındaki olaylar, zaman sırasıyla (durum kurma, 8.12). `limit` aşılırsa en yeni
+    /// `limit` olay: dedektör durumunu son olaylar belirler. Olaylar belleğe toplanmaz.
     pub fn pencere_olaylari(
         &self,
         bas_ms: i64,
         limit: usize,
         mut her: impl FnMut(DepoSatiri),
     ) -> rusqlite::Result<usize> {
+        if limit == 0 {
+            return Ok(0);
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // En yeniden geriye sayıp `limit`inci olayın yeri (yalnızca indeks gezilir). Yoksa hepsi sığıyor.
+        let (ilk_ms, ilk_id) = self
+            .baglanti
+            .query_row(
+                "SELECT ms, id FROM olaylar WHERE ms >= ?1 ORDER BY ms DESC, id DESC LIMIT 1 OFFSET ?2",
+                params![bas_ms, limit - 1],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or((bas_ms, i64::MIN));
         let mut s = self.baglanti.prepare(
             "SELECT kimlik, zaman, kaynak, uygulama, kategori, eylem, sonuc, kaynak_ip, kullanici, makine, ayrinti
-               FROM olaylar WHERE ms >= ?1 ORDER BY ms, id LIMIT ?2",
+               FROM olaylar WHERE ms >= ?1 AND (ms > ?1 OR id >= ?2) ORDER BY ms, id LIMIT ?3",
         )?;
-        let mut satirlar = s.query(params![bas_ms, i64::try_from(limit).unwrap_or(i64::MAX)])?;
+        let mut satirlar = s.query(params![ilk_ms, ilk_id, limit])?;
         let mut adet = 0;
         while let Some(r) = satirlar.next()? {
             her(DepoSatiri {
@@ -740,6 +755,35 @@ mod testler {
         assert_eq!(adet, 2);
         assert_eq!(yollar, ["\"/b\"", "\"/c\""]);
         assert_eq!(d.pencere_olaylari(0, 1, |_| {}).unwrap(), 1, "limit");
+    }
+
+    /// 8F.7: sınır aşılınca en YENİ olaylar gelir, yine zaman sırasıyla; aynı andaki olaylarda da sınır tam uygulanır.
+    #[test]
+    fn pencere_siniri_en_yenileri_verir() {
+        let mut d = HamDepo::ac(Path::new(":memory:")).unwrap();
+        d.yaz(&[
+            olay(4, z(0), "/d"),
+            olay(1, z(-3), "/a"),
+            olay(2, z(-1), "/b"),
+            olay(3, z(-1), "/c"),
+        ])
+        .unwrap();
+        let yollar = |bas: i64, limit: usize| {
+            let mut y = Vec::new();
+            let adet = d
+                .pencere_olaylari(bas, limit, |s| {
+                    let a: serde_json::Value = serde_json::from_str(&s.ayrinti).unwrap();
+                    y.push(a["yol"].as_str().unwrap().to_string());
+                })
+                .unwrap();
+            assert_eq!(adet, y.len());
+            y
+        };
+        assert_eq!(yollar(0, 2), ["/c", "/d"]);
+        assert_eq!(yollar(0, 3), ["/b", "/c", "/d"]);
+        assert_eq!(yollar(0, 4), ["/a", "/b", "/c", "/d"]);
+        assert_eq!(yollar(z(-1).timestamp_millis(), 10), ["/b", "/c", "/d"]);
+        assert!(yollar(0, 0).is_empty());
     }
 
     /// 8.12: erişim logu ve JSON olayı depodan aynı kimlik ve alanlarla geri kurulur; site DB olayı kurulmaz.

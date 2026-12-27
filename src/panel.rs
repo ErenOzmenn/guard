@@ -1023,21 +1023,20 @@ async fn api_ayarlari_kaydet(
         let json = |a: &Ayarlar| serde_json::to_value(a).unwrap_or_default();
         eylem::ayar_farki(&json(&d.ayarlar.borrow()), &json(&yeni))
     };
-    if let Err(h) = eylem_yaz(&d, &ben, "ayar_degistir", "ayarlar", eylem::BASARILI, &fark) {
+    // Önce istek, dosya yazıldıktan sonra sonuç (8F.7): gerçekleşmemiş değişiklik "basarili" görünmesin. İstek
+    // yazılamıyorsa ayar değişmez.
+    let iz = |sonuc: &str, ayrinti: &str| eylem_yaz(&d, &ben, "ayar_degistir", "ayarlar", sonuc, ayrinti);
+    if let Err(h) = iz(eylem::ISTENDI, &fark) {
         return hata(StatusCode::INTERNAL_SERVER_ERROR, h);
     }
     if let Err(h) = yeni.kaydet(&d.ayarlar_yolu) {
-        let _ = eylem_yaz(
-            &d,
-            &ben,
-            "ayar_degistir",
-            "ayarlar",
-            eylem::BASARISIZ,
-            "dosyaya yazılamadı",
-        );
+        let _ = iz(eylem::BASARISIZ, "dosyaya yazılamadı");
         return hata(StatusCode::INTERNAL_SERVER_ERROR, format!("ayarlar kaydedilemedi: {h}"));
     }
     d.ayarlar.send_replace(yeni.clone());
+    if iz(eylem::BASARILI, &fark).is_err() {
+        uyarilar.push("Ayar değişti ama sonucu denetim kaydına yazılamadı; kayıtta yalnızca istek var.".to_string());
+    }
     Json(json!({ "ayarlar": yeni, "uyarilar": uyarilar })).into_response()
 }
 
@@ -1535,6 +1534,7 @@ mod testler {
                 "(bilinmeyen) - giris panel basarisiz",
                 "ali analist yetki_reddi PUT /api/ayarlar reddedildi",
                 "ali analist yetki_reddi GET /api/eylemler reddedildi",
+                "ayse yonetici ayar_degistir ayarlar istendi",
                 "ayse yonetici ayar_degistir ayarlar basarili",
                 "ayse yonetici kullanici_sil ayse basarisiz",
                 "ali analist cikis panel basarili",
@@ -1575,6 +1575,59 @@ mod testler {
         let g = json!({ "ad": "ali", "rol": "analist" });
         assert_eq!(gonder(&adres, &yonetici, "POST", "/api/kullanicilar", g).await.0, 400);
         assert_eq!(durum.giris.listele().len(), 1);
+    }
+
+    /// Ayar değişikliğinin denetim kaydındaki sonuçları, eskiden yeniye; zincir sağlam olmalı.
+    fn ayar_eylemleri(durum: &PanelDurumu) -> Vec<String> {
+        let capa = durum.db_yolu.with_extension("capa");
+        assert_eq!(denetim::denetle(&durum.db_yolu, &capa).eylem.durum, "saglam");
+        let b = rusqlite::Connection::open(&durum.db_yolu).unwrap();
+        let mut s = b
+            .prepare("SELECT sonuc FROM eylemler WHERE eylem = 'ayar_degistir' ORDER BY id")
+            .unwrap();
+        let sonuclar = s.query_map([], |r| r.get(0)).unwrap();
+        sonuclar.map(Result::unwrap).collect()
+    }
+
+    fn esik_ayari(esik: usize) -> serde_json::Value {
+        let mut a = Ayarlar::default();
+        a.brute_force.esik = esik;
+        serde_json::to_value(&a).unwrap()
+    }
+
+    /// 8F.7: dosya yazılamazsa kayıtta hiçbir an "basarili" görünmez, çalışan ayar da değişmez.
+    #[tokio::test]
+    async fn ayar_dosyasi_yazilamazsa_basarili_gorunmez() {
+        let (adres, durum, sifre) = sunucu("ayar-dosya").await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        std::fs::create_dir(&durum.ayarlar_yolu).unwrap();
+        let (kod, _) = gonder(&adres, &yonetici, "PUT", "/api/ayarlar", esik_ayari(12)).await;
+        assert_eq!(kod, 500);
+        assert_eq!(ayar_eylemleri(&durum), ["istendi", "basarisiz"]);
+        assert_eq!(*durum.ayarlar.borrow(), Ayarlar::default());
+    }
+
+    /// 8F.7: ayar yazıldıktan sonra sonuç kaydedilemezse iz olarak istek kalır ve kullanıcı uyarılır.
+    #[tokio::test]
+    async fn ayar_sonucu_yazilamazsa_istek_kalir() {
+        let (adres, durum, sifre) = sunucu("ayar-sonuc").await;
+        let yonetici = giris_yap(&adres, &sifre).await;
+        rusqlite::Connection::open(&durum.db_yolu)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER dolu BEFORE INSERT ON eylemler WHEN NEW.sonuc = 'basarili'
+                 BEGIN SELECT RAISE(ABORT, 'disk dolu'); END;",
+            )
+            .unwrap();
+        let (kod, cevap) = gonder(&adres, &yonetici, "PUT", "/api/ayarlar", esik_ayari(12)).await;
+        assert_eq!(kod, 200, "{cevap}");
+        assert!(
+            cevap["uyarilar"].to_string().contains("denetim kaydına yazılamadı"),
+            "{cevap}"
+        );
+        assert_eq!(ayar_eylemleri(&durum), ["istendi"]);
+        assert_eq!(durum.ayarlar.borrow().brute_force.esik, 12);
+        assert!(durum.ayarlar_yolu.is_file());
     }
 
     /// Listede olmayan değiştirici uç (ileride eklenip unutulan dahil) yönetici ister.
