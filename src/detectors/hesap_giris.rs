@@ -4,7 +4,8 @@
 //
 // Hesap anahtarı (uygulama, kullanıcı): iki bağımsız uygulamanın `admin`'i ayrı hesaptır. Aynı uygulamanın aynı
 // girişini iki kaynak görebilir (demo site: site DB ve JSON güvenlik logu). Çift sayılmasın diye başarılı giriş
-// yalnızca KENDİ kaynağındaki başarısızlarla değerlendirilir.
+// yalnızca KENDİ kaynağındaki başarısızlarla değerlendirilir; alarm veren girişin öbür kaynaktaki kopyası susar.
+// İki kaynağın uygulama adı aynı olmalı (`kaynaklar.uygulama` ve eşlemedeki `uygulama`).
 
 use super::injection::guvenli_ozet;
 use super::{son_kimlikler, zaman_listesi, Alarm, AlarmEki, Seviye};
@@ -21,6 +22,9 @@ const MAKS_HESAP: usize = 50_000;
 /// Bu kadar olayda bir, penceresi dolmuş hesaplar silinir.
 const TEMIZLIK_ARALIGI: u64 = 1_000;
 
+/// İki kaynağın aynı giriş için yazdığı zamanlar en çok bu kadar ayrılır (site veritabanı saniyeye yuvarlar).
+const KOPYA_FARKI: TimeDelta = TimeDelta::seconds(2);
+
 type Zaman = DateTime<FixedOffset>;
 
 struct Basarisiz {
@@ -30,10 +34,18 @@ struct Basarisiz {
     kimlik: OlayKimligi,
 }
 
+/// Alarm veren başarılı giriş.
+struct SonAlarm {
+    zaman: Zaman,
+    kaynak: String,
+    ip: Option<String>,
+}
+
 pub struct HesapGirisDedektoru {
     ayarlar: HesapGirisAyarlari,
     /// (uygulama, kullanıcı) → pencere içindeki başarısız girişler (eskiden yeniye).
     hesaplar: HashMap<(String, String), VecDeque<Basarisiz>>,
+    son_alarmlar: HashMap<(String, String), SonAlarm>,
     sayac: u64,
 }
 
@@ -42,6 +54,7 @@ impl HesapGirisDedektoru {
         HesapGirisDedektoru {
             ayarlar,
             hesaplar: HashMap::new(),
+            son_alarmlar: HashMap::new(),
             sayac: 0,
         }
     }
@@ -54,6 +67,7 @@ impl HesapGirisDedektoru {
         let sinir = simdi - self.pencere();
         self.hesaplar
             .retain(|_, liste| liste.back().is_some_and(|b| b.zaman >= sinir));
+        self.son_alarmlar.retain(|_, a| a.zaman >= sinir);
     }
 
     fn degerlendir(&mut self, k: &OlayKaydi) -> Option<Alarm> {
@@ -106,6 +120,22 @@ impl HesapGirisDedektoru {
         if seri.len() < self.ayarlar.esik {
             return None;
         }
+        let anahtar = (k.uygulama.clone(), kullanici.to_string());
+        if self
+            .son_alarmlar
+            .get(&anahtar)
+            .is_some_and(|a| a.kaynak != k.kaynak && a.ip == k.kaynak_ip && (a.zaman - k.zaman).abs() <= KOPYA_FARKI)
+        {
+            return None;
+        }
+        self.son_alarmlar.insert(
+            anahtar,
+            SonAlarm {
+                zaman: k.zaman,
+                kaynak: k.kaynak.clone(),
+                ip: k.kaynak_ip.clone(),
+            },
+        );
         Some(self.alarm(k, kullanici, &seri))
     }
 
@@ -325,6 +355,42 @@ mod testler {
         }
         olaylar.push(giris("bir", "admin", "203.0.113.10", true, 60, 100));
         assert!(calistir(&olaylar).is_empty(), "3 gerçek başarısız, eşik 5");
+    }
+
+    fn site_kopyasi(o: &OlayKaydi) -> OlayKaydi {
+        let mut k = o.clone();
+        k.kaynak = String::from("site_db");
+        k.kimlik = OlayKimligi::hesapla("site_db", &Konum::db("giris_denemeleri", 7), &o.zaman);
+        // Site veritabanı saniyenin kesirini yazmaz.
+        k.zaman -= TimeDelta::milliseconds(700);
+        k
+    }
+
+    /// Aynı girişi iki kaynak görünce tek alarm; hangisinin önce geldiği fark etmez.
+    #[test]
+    fn iki_kaynagin_gordugu_giris_tek_alarm() {
+        let json = senaryo("bir", 5, 120);
+        let site: Vec<OlayKaydi> = json.iter().map(site_kopyasi).collect();
+        for sira in [[&json, &site], [&site, &json]] {
+            let olaylar: Vec<OlayKaydi> = sira.into_iter().flatten().cloned().collect();
+            assert_eq!(calistir(&olaylar).len(), 1);
+        }
+    }
+
+    /// Kopya sayılmaz: başka IP, zaman farkı, aynı kaynaktan ikinci saldırı.
+    #[test]
+    fn ayri_girisler_kopya_sayilmaz() {
+        let json = senaryo("bir", 5, 120);
+        let site: Vec<OlayKaydi> = json.iter().map(site_kopyasi).collect();
+        let mut baska_ip = site.clone();
+        baska_ip[5].kaynak_ip = Some(String::from("203.0.113.98"));
+        let mut gec = site.clone();
+        gec[5].zaman += TimeDelta::seconds(10);
+        let mut ayni_kaynak = json.clone();
+        ayni_kaynak[5].zaman += TimeDelta::seconds(1);
+        for ikinci in [baska_ip, gec, ayni_kaynak] {
+            assert_eq!(calistir(&[json.clone(), ikinci].concat()).len(), 2);
+        }
     }
 
     #[test]
