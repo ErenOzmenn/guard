@@ -95,3 +95,9 @@ Ayrıntılar:
   der. Elle bozulmuş JSON listeyi düşürmez, "(kanıt okunamadı)" görünür.
 - 7.5 göçü yalnızca `alarmlar`'ı yeniden kurar; kanıt tablosu göçten sonra oluşturulur, `alarm_id` korunduğu için
   eşleşme bozulmaz.
+
+## 8F.2 (2026-12-27): karar parmak iziyle
+
+Yukarıdaki dört alanlı anahtar artık tablo kısıtı değil, yalnızca parmak izi olmayan kayıtları kapsayan kısmi indeks
+(`idx_alarmlar_parmak_izsiz`). Göç aynı adımlarla, iki eski anahtarı da (üç ve dört alanlı) tek seferde kaldırır; sürüm 2
+sütunları eklendikten sonra çalışır ve indeksleri, tetikleyicileri aynı işlemde kurar. Bir açılışta en çok bir yedek alınır.

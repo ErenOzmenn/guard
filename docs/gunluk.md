@@ -1307,3 +1307,18 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
   (3 başarısız giriş iki kez sayıldı, yanlış alarm çıktı) ve taramanın durmaması yakalandı.
 - Test edilmedi: beklerken site veritabanı, erişim logu ve sağlık dallarının durması (aynı koşul, yalnızca JSON dalı denendi);
   panel uyarısının tarayıcıdaki görünümü. Hız etkisi 8F.8'de ölçülecek.
+
+### 2026-12-27 — 8F.2 Tekrar kararı yalnızca parmak iziyle
+- Plan: `alarmlar` tablosundaki `UNIQUE (tur, ip, zaman, aciklama)` kısıtı, yalnızca parmak izi olmayan kayıtları kapsayan
+  kısmi indekse döner; parmak izli alarmda tekrar kararını parmak izi verir.
+- Tuzak: eski sürümün parmak izsiz kaydettiği alarm, log yeniden taranınca parmak iziyle gelir ve ikinci kez yazılırdı. Bu
+  yüzden parmak izli alarm, parmak izsiz kayıtlarla eski anahtara göre de karşılaştırılır.
+- Göç: 7.5 kalıbı (yedek, `BEGIN IMMEDIATE`, tabloyu yeniden kurma, sayım). Tek göç iki eski anahtarı da kaldırır ve sürüm 2
+  göçünden sonra çalışır; 7.5'in ayrı göçü ona katılır.
+- Önce düşen test: `ayni_saniyede_iki_seri_iki_alarm` (gerçek programla 2 yerine 1 alarm). Göç testleri eski kodla ayrıca
+  çalıştırılmadı (yeni göç işlevini çağırıyorlar).
+- Bilerek bozma: eski kayıtla karşılaştırmanın kaldırılması, kimlik sayacının korunmaması, indeksin bütün kayıtlara
+  uygulanması, bir sütunun kopyalanmaması ve yedeğin atlanması yakalandı.
+- Yan düzeltme: `KILIT_BEKLEME` yorumu 8F.1 öncesi davranışı anlatıyordu.
+- Denenmedi: gerçek `olaylar.db` ile göç (testler geçici dosyalarda). Göç süresi 8F.8'de yeniden ölçülecek: tablo artık
+  sürüm 1 dosyada da yeniden kuruluyor, 8.20'deki rakam eskidi.

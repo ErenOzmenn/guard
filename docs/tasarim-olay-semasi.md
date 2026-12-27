@@ -107,7 +107,10 @@ Alarma eklenen alanlar:
 
 - **Tekrar anahtarı:** yeni kayıtlarda `parmak_izi` (UNIQUE kısmi indeks, `WHERE parmak_izi IS NOT NULL`). Aynı
   satırdan aynı kural iki kez alarm üretemez; yeniden işleme (D9) tekrar alarm yazmaz. Eski `(tur, ip, zaman,
-  aciklama)` anahtarı tablo kısıtı olarak kalır (tablo yeniden kurulmaz); bilinen yan etkisi 7.5'teki gibi.
+  aciklama)` anahtarı 8F.2'den beri yalnızca parmak izsiz kayıtlarda geçerli (kısmi indeks); tablo kısıtıyken aynı
+  saniyedeki iki ayrı seriden birini düşürüyordu. Parmak izli alarm, eski sürümün parmak izsiz kaydıyla da bu dört alandan
+  karşılaştırılır. Sınır: olay kimliği dosyanın parmak izine ve konumuna bağlıdır; aynı log başı kesilmiş ya da
+  birleştirilmiş başka bir dosya olarak taranırsa alarmlar yeniden yazılır.
 - **Dayanak takibi:** tetikleyen olayı işleyici kendisi ekler (dedektör değişikliği gerekmez). Toplu
   dedektörler (brute force, tarama/çok 404, popülasyon, ID tarama, oturum, hesap) penceredeki olayların
   kimliklerini mevcut kuyruklarının yanında tutar (u128, kuyruk sınırları aynı); alarmda son 50'yi verir.

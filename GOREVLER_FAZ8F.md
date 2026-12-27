@@ -92,7 +92,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 - **Testler:** iki kilit ayrı ayrı, süreç sürerken ve kesilerek: tek alarm, 6/6 dayanak, 8 olay, çift sayım yok; ikinci
   kaynağın olayları karışmaz; sınır dolunca F1'deki davranış.
 
-### [ ] 8F.2 Tekrar kararı yalnızca parmak iziyle (Y3)
+### [x] 8F.2 Tekrar kararı yalnızca parmak iziyle (Y3)
 - **Bugün:** tablo kısıtı `UNIQUE (tur, ip, zaman, aciklama)` hâlâ geçerli; aynı saniyedeki iki ayrı seri konsolda 2, kayıtta 1 alarm.
 - **Yap:** eski anahtar yalnızca parmak izi olmayan kayıtlara uygulanır (kısmi indeks). Tablo 7.5 göçünün kalıbıyla, yedekli ve
   tek işlemde yeniden kurulur.

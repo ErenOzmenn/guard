@@ -1304,3 +1304,19 @@ fn kalici_tek_seferlik_tarama_eksik_kaydi_bildirir() {
         assert_eq!(o.ham_say("1"), 7);
     }
 }
+
+/// 8F.2: aynı hesaba, aynı zaman damgalarıyla iki ayrı seri: iki alarm. Yeniden tarama tekrar yazmaz.
+#[test]
+fn ayni_saniyede_iki_seri_iki_alarm() {
+    let o = Ortam::yeni("iki-seri");
+    let seri = alarm_serisi();
+    o.ekle("demo.jsonl", &seri);
+    o.ekle("demo.jsonl", &seri);
+    for _ in 0..2 {
+        assert_eq!(o.calistir(&[]).status.code(), Some(0));
+        let alarmlar = o.alarmlar();
+        assert_eq!(alarmlar.len(), 2, "{alarmlar:?}");
+        assert_eq!(alarmlar[0].0, alarmlar[1].0);
+        assert_ne!(alarmlar[0].1, alarmlar[1].1, "dayanaklar ayrı olmalı");
+    }
+}
