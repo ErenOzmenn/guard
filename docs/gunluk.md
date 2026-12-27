@@ -1354,3 +1354,19 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
 - `213c99c` push'unda CI clippy adımında düştü; yerelde 1.100 ile temizdi. CI `stable` kullanıyor, 22 Aralık'ta 1.101 çıktı.
 - 1.101 yan yana kurulup hata üretildi: `items_after_test_module` (`src/alert.rs`, test modülü dosyanın ortasında). Modül dosya
   sonuna taşındı, davranış değişmedi. Kontrol 1.100 ve 1.101 ile çalıştırıldı.
+
+### 2026-12-28 — Canlıya hazırlık, Aşama 1: demo site
+- Kullanıcı kararı: yayında demo site olacak; görevler ve C1-C4 kararları `GOREVLER_CANLI.md`'de. Kod `../portfoy-demo`'da.
+- Plan: yeni davranışlar `PORTFOY_DEMO_CANLI=1` ile açılır (canlı kip); yerel kullanım ve verisi değişmez.
+  - C.1/C.2: ortak hesap dışındakiler rastgele şifre alır, ortak hesabın şifresi değişmez, çerez `Secure`.
+  - C.3: aynı anda çalışan Argon2 sayısı sınırlı; izin, istemci bağlantıyı kesse de iş bitene kadar tutulur.
+  - C.4: her gece (ve açılışta) ortak hesabın işlemleri sıfırlanır, 30 günden eski kayıtlar silinir. Numaralar geri dönmez
+    (AUTOINCREMENT): guard tabloları numarayla izliyor.
+  - C.5: var olmayan kullanıcı adı yerine çalışma başına rastgele anahtarlı özet yazılır; aynı ad aynı özeti verir.
+  - C.6: uyarı, aydınlatma sayfası, güvenlik başlıkları. İletişim bilgisi ortam değişkeninden, yoksa canlı kip açılmaz.
+- Sonuç (portfoy-demo 627a316, 3ff8620, 1c39f15, 99139e8, 7c5fb7e; 31 test): her davranışın testi önce düştü. Bilerek bozmalardan
+  biri yakalanmadı (numaraların geri dönmesi); test güçlendirildi, sonra yakalandı.
+- Uçtan uca (geçici klasör, canlı kipte site + guard): README şifreleri 401, ortak hesap açık ve şifresi değişmiyor, eski kayıt dosyada
+  iz bırakmadan silindi; silmeden sonra guard yeni girişleri kaçırmadı (6 başarısız + 1 başarılı, üç kaynakta da), alarmlar çıktı.
+- Giriş yağmuru: 100 eşzamanlı istekte tepe bellek 387 MB → 88 MB.
+- Kalanlar `GOREVLER_CANLI.md` "Aşama 1'den kalanlar"da. Aşama 2 (Linux kurulum dosyaları) kullanıcı onayıyla başlar.
