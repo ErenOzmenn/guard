@@ -60,11 +60,14 @@ senin bilgisayarın ─► SSH tüneli ─► guard paneli (127.0.0.1:8080) ◄�
 
 ## Aşama 1'den kalanlar
 
-- **Çift alarm (C.8'de karar):** guard hem `site.db`'yi hem JSON güvenlik logunu izlerse aynı saldırıdan ikişer `hesap_giris` ve
-  `hesap_riski` alarmı çıkıyor (uçtan uca denemede görüldü). Canlıda giriş olayları için tek kaynak seçilmeli.
+- **Çift alarm: DÜZELTİLDİ (2026-12-28).** İki sebep vardı: `hesap_giris` aynı girişi iki kaynaktan ayrı sayıyordu; demo sitenin gece
+  bakımı başlangıç işlemlerini yeniden ekleyip `hesap_riski` alarmı ürettiriyordu. **C.8'de** guard ayarına
+  `kaynaklar.uygulama = "portfoy-demo"` yazılmalı (eşlemedeki adla aynı), yoksa kopya tanınmaz.
+- **Ortak hesapta `hesap_riski` gürültüsü (C.16):** her ziyaretçi `demo` hesabına başka IP'den girer; "yeni IP" ve "farklı IP'lerden
+  giriş" puanları kısa sürede birkaç ziyaretçiyle eşiği aşabilir. Puan hesabından çıkarıldı, denenmedi; yayında puanlar ayarlanmalı.
 - **Log dosyaları 30 gün (C.9):** aydınlatma metni 30 gün diyor; site yalnızca veritabanını temizler. Döndürme süresi buna uymalı.
-- **Bağımlılıklar (yayından önce):** demo sitenin `cargo audit` çıktısında geri çekilmiş (yanked) sürümler var: `serde`, `serde_core`,
-  `serde_derive` 1.0.229, `sha2` 0.11.2, `pin-project-lite` 0.2.18. Neden geri çekildikleri incelenmedi, güncellenmedi.
+- **Bağımlılıklar: GÜNCELLENDİ (2026-12-28).** Geri çekilmiş beş paket yeni sürümde; kalan tek `cargo audit` uyarısı `chrono`
+  (bakımı bırakılmış). Paketlerin neden geri çekildiği incelenmedi.
 - **Gece bakımı saati** testle, açılıştaki bakım gerçek programla denendi; gece 04:00'ü bekleyerek denenmedi.
 - **Aydınlatma metni** hukuki denetimden geçmedi; iletişim bilgisi yayında ortam değişkeniyle verilecek.
 

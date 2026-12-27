@@ -1370,3 +1370,21 @@ bekleyen değişiklikleri kayıt yanıtında ve Kaynaklar ekranında gösterece�
   iz bırakmadan silindi; silmeden sonra guard yeni girişleri kaçırmadı (6 başarısız + 1 başarılı, üç kaynakta da), alarmlar çıktı.
 - Giriş yağmuru: 100 eşzamanlı istekte tepe bellek 387 MB → 88 MB.
 - Kalanlar `GOREVLER_CANLI.md` "Aşama 1'den kalanlar"da. Aşama 2 (Linux kurulum dosyaları) kullanıcı onayıyla başlar.
+
+### 2026-12-28 — Yayından önce geliştirme: açık sorunlar
+- Kullanıcı kararı: önce geliştirme, sonra en ucuz sunucuda 1-2 aylık deneme.
+- Çift alarm yeniden üretildi. İki ayrı sebep var, dünkü "iki kaynak yüzünden ikişer" kaydı `hesap_riski` için YANLIŞTI:
+  - `hesap_giris`: aynı site iki adla görünüyor (`site/demo`, `portfoy-demo/demo`) ve kural her kaynağı ayrı sayıyor.
+  - `hesap_riski`: yalnızca `site.db`'yi okur. Fazlası demo sitenin gece bakımından: başlangıç işlemleri silinip yeniden ekleniyor,
+    guard bunu "olağan dışı işlem" sayıyor.
+- Plan:
+  - `hesap_giris`: başarılı giriş alarm verdiyse, başka kaynaktan gelen aynı girişin kopyası (aynı uygulama, hesap ve IP, en çok 2 sn
+    fark) ikinci alarm vermez. Aynı ad için `kaynaklar.uygulama` eşlemedeki adla aynı yazılır.
+  - Demo: bakım başlangıç işlemlerini yerinde bırakır, yalnızca eklenenleri siler; yeni satır oluşmaz.
+  - `giris.rs`: 8F.7 kalıbı (önce "istendi", dosya yazılınca "basarili"); panelde ve komut satırında.
+  - `depodan_ogren`: yalnızca bu guard'ın izlediği kaynakların olayları. Bilinen sınır: uygulama adı değiştirilen ilk açılışta eski
+    adla yazılmış web olaylarından öğrenilmez (okuma konumu yine sürer).
+- Sonuç: her düzeltmenin testi önce düştü. Bilerek bozmalardan biri (JSON kaynağı süzgeci) yakalanmadı, test eklendi.
+- Uçtan uca (geçici klasör, canlı kipte site + guard, aynı saldırı): önce `hesap_giris` 2 ve bakımla birlikte `hesap_riski` 3; sonra
+  `brute_force`, `hesap_giris`, `hesap_riski` birer alarm, bakımdan sonra yeni alarm yok.
+- Demo sitede geri çekilmiş beş paket güncellendi.

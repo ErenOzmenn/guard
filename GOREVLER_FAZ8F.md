@@ -128,7 +128,7 @@ sonra DURUR.** 8F.1-8F.3 alarm kaydına, zincire ve olay kimliğine dokunur; kul
 | Öğrenme sınırı (8F.7a) | `pencere_siniri_en_yenileri_verir` | en eski olaylar | en yeni olaylar | 5 M olayda açılış 16-19 sn |
 | Ayar kaydı (8F.7b) | `ayar_dosyasi_yazilamazsa_basarili_gorunmez`, `ayar_sonucu_yazilamazsa_istek_kalir` | yazılmadan "başarılı" | önce istek, sonra sonuç | Kullanıcı işlemlerinde aynı kalıp duruyor ("Bulunanlar") |
 
-Açık kalan iki sorun "Bulunanlar"da (2026-12-27); ikisi de kod okunarak bulundu, denenmedi.
+"Bulunanlar"daki iki sorun 2026-12-28'de testle üretilip düzeltildi.
 
 ## 8F dışında (bilerek)
 Yavaş saldırı kuralı, hesap bazlı korelasyon, kanıt içeriğini zincire bağlama, `chrono` geçişi, tek çekirdek takılması, SDK'nın
@@ -140,9 +140,9 @@ sonuç türleri (Faz 9 planı).
 - 2026-12-17 — DÜZELTİLDİ. `tests/cli.rs`, `acikla_alarm_dayanak_olaylari_gosterir`: tarih 30 Kasım 2026'ya sabitti. Deneyle görüldü:
   30 günden eskiyince test kırılmıyor, dayanaklar silinmiş olsa da geçiyordu (yalnızca "5 gösteriliyor" yazısına bakıyordu).
   Tarih bugüne göre yapıldı, dayanak içeriği de denetleniyor.
-- 2026-12-27 — `src/giris.rs`, `degistir`: kullanıcı ekleme, silme, rol ve şifre değişiminde "basarili" eylemi dosya
+- 2026-12-27 — DÜZELTİLDİ (2026-12-28). `src/giris.rs`, `degistir`: kullanıcı ekleme, silme, rol ve şifre değişiminde "basarili" eylemi dosya
   yazılmadan ÖNCE kaydediliyor (8F.7'deki ayar kaydıyla aynı kalıp). Dosya yazılamazsa kayıtta önce "basarili", sonra
   "basarisiz" kalır. Kod okunarak bulundu, denenmedi. Üretmek için: kullanıcı dosyasını yazılamaz yapıp panelden kullanıcı ekle.
-- 2026-12-27 — `src/isleyici.rs`, `depodan_ogren`: açılışta depodaki BÜTÜN uygulamaların olaylarından öğreniliyor. Aynı depoyu
+- 2026-12-27 — DÜZELTİLDİ (2026-12-28). `src/isleyici.rs`, `depodan_ogren`: açılışta depodaki BÜTÜN uygulamaların olaylarından öğreniliyor. Aynı depoyu
   paylaşan iki guard'da web dedektörleri (IP'ye göre sayar, uygulamaya bakmaz) öbür uygulamanın olaylarını da sayabilir;
   yeniden başlatma sonrası sayım normalden farklı olur. Kod okunarak bulundu, denenmedi.
